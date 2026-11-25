@@ -26,6 +26,7 @@
 
 #define EXYNOS850_MBOX_INTGR0		0x8	/* Interrupt Generation Register 0	*/
 #define EXYNOS850_MBOX_INTMR1		0x24	/* Interrupt Mask Register 1		*/
+#define EXYNOS990_MBOX_INTMR0		0x10	/* Interrupt Mask Register 0		*/
 
 #define EXYNOS850_MBOX_INTMR1_MASK	GENMASK(15, 0)
 #define EXYNOS850_MBOX_INTGR0_MASK	GENMASK(31, 16)
@@ -39,6 +40,7 @@
  * @intgr_shift:	shift to apply to the value written to IRQ generation
  *			register.
  * @intmr:		offset to the IRQ mask register.
+ * @intmr1:		optional secondary IRQ mask register offset.
  * @intmr_mask:		value to write to the mask register to mask out all
  *			interrupts.
  * @num_chans:		number of channels the mailbox can support (hardware
@@ -48,6 +50,7 @@ struct exynos_mbox_driver_data {
 	u32 intgr;
 	u32 intgr_shift;
 	u32 intmr;
+	u32 intmr1;
 	u32 intmr_mask;
 	int num_chans;
 };
@@ -69,6 +72,15 @@ static const struct exynos_mbox_driver_data exynos850_mbox_data = {
 	.intgr_shift = 16,
 	.intmr = EXYNOS850_MBOX_INTMR1,
 	.intmr_mask = EXYNOS850_MBOX_INTMR1_MASK,
+	.num_chans = EXYNOS850_MBOX_CHAN_COUNT,
+};
+
+static const struct exynos_mbox_driver_data exynos990_mbox_data = {
+	.intgr = EXYNOS850_MBOX_INTGR0,
+	.intgr_shift = 16,
+	.intmr = EXYNOS990_MBOX_INTMR0,
+	.intmr1 = EXYNOS850_MBOX_INTMR1,
+	.intmr_mask = EXYNOS_MBOX_INTMR0_MASK,
 	.num_chans = EXYNOS850_MBOX_CHAN_COUNT,
 };
 
@@ -136,6 +148,10 @@ static const struct of_device_id exynos_mbox_match[] = {
 		.compatible = "samsung,exynos850-mbox",
 		.data = &exynos850_mbox_data
 	},
+	{
+		.compatible = "samsung,exynos990-mbox",
+		.data = &exynos990_mbox_data
+	},
 	{},
 };
 MODULE_DEVICE_TABLE(of, exynos_mbox_match);
@@ -187,6 +203,8 @@ static int exynos_mbox_probe(struct platform_device *pdev)
 
 	/* Mask out all interrupts. We support just polling channels for now. */
 	writel(data->intmr_mask, exynos_mbox->regs + data->intmr);
+	if (data->intmr1)
+		writel(data->intmr_mask, exynos_mbox->regs + data->intmr1);
 
 	return devm_mbox_controller_register(dev, mbox);
 }
