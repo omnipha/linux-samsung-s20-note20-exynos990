@@ -2317,7 +2317,37 @@ A single 6 GiB sequential read of `/dev/sda32` ran cleanly without `SYSTEM_BUS_F
 
 ---
 
-## Candidate diag23 (Issue #20): Stock Firmware Reserved-Memory Coverage in Device Tree
+## Fallback Candidate diag23 (Issue #20): SWIOTLB 256 MiB Expansion & Supervision Polling
+
+### Objective
+Fallback candidate preserving SWIOTLB expansion to 256 MiB (`swiotlb=131072`) to test whether the parallel read stall on diag22d was due to default SWIOTLB pool exhaustion (64 MiB pool vs UFS queue depth 32 x 4 MiB chunks):
+1. Cmdline parameter `swiotlb=131072` in `arch/arm64/boot/dts/exynos/exynos990.dtsi` (`chosen` node).
+2. Supervision loop polling fix in `c2s-rescue/initramfs/init`: replace blocking `wait -n` with 1-second polling (`sleep 1`) so `/run/go-rootfs` triggers are processed promptly.
+3. Retain diag22d baseline: 32-bit DMA mask, HS Gear 3 link cap, stock IO coherency, rescue boot menu default.
+4. Preserved in branch `fallback/diag23-swiotlb-256m` and artifacts directory `/tmp/opencode/c2s-diag23-out`.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag23-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag23 fallback, signed) | 61,865,984 B | `38745a1450a5a2dcbf71a0177fc871b3043f208c6e4b5f33d9655c99be0a4d78` |
+| `Image` (diag23) | 14,961,152 B | `222cf5a850af6587c43b7df4edc7b1f7b83d3d7dbcdc3f43365f2ad5bc00167f` |
+| `DTB` | 149,168 B | `403c0a6e68b1dd19c1ff2a4a203d644171da3e7a48c7b9104aa4e932d8e35a1a` |
+| `initramfs` | 3,375,005 B | `a6ce17d9fe489411a3e8734aa1ff23f02c6793531e51dad56711237c781f7798` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok.
+
+### Verification
+* `verify.sh`: **445 passed, 0 failed**.
+* Gate: `chosen` node cmdline contains `swiotlb=131072`.
+* Gate: `init: supervision loop does not block on wait -n`.
+* Gate: `init: supervision loop polls with sleep 1`.
+* Gate: `set_dma_mask` callback wired in `ufs_hba_exynos_ops`.
+* Gate: `CONFIG_SWIOTLB=y` in kernel config.
+
+---
+
+## Candidate diag24 (Issue #21): Stock Firmware Reserved-Memory Coverage in Device Tree
 
 ### Objective
 Precedent from Exynos 9820 (`linux-exynos9820` commit `4335ac7b`, issue #44): random slab corruption and crashes under system load occurred because firmware-owned `debug_snapshot` and hardware logger regions were missing from DTS `reserved-memory`, causing the Linux buddy allocator to allocate kernel slabs and page tables in memory clobbered by Samsung EL3 / S2MPU.
@@ -2351,12 +2381,12 @@ On Exynos 990 (`c2s`), TWRP stock 4.19 measurements (`iomem-full.txt` and `stock
 3. **Retain separate supervision loop poll fix**: 1-second polling (`sleep 1`) in `/init` so `/run/go-rootfs` triggers are processed within ~1-2s.
 4. **No swiotlb size change**: Default swiotlb size preserved.
 
-### Artifacts (build host, `/tmp/opencode/c2s-diag23-out`)
+### Artifacts (build host, `/tmp/opencode/c2s-diag24-out`)
 
 | Artifact | Size | sha256 |
 |---|---|---|
-| `boot.img` (diag23, signed) | 61,865,984 B | `ff83d52610286093d8b010ccc5e968a13e9087a3ee2afe031c8c8e91b5d3557a` |
-| `Image` (diag23) | 14,961,152 B | `2bd9668c554896d8d0df42328e829f2bd9713e2d2584e0cc095a6ec7ca75ebe0` |
+| `boot.img` (diag24, signed) | 61,865,984 B | `cd227edb4293eb175c21f3aaa2b44f9dc7f5b8047216f03b94a081a87db1a5b1` |
+| `Image` (diag24) | 14,961,152 B | `2bd9668c554896d8d0df42328e829f2bd9713e2d2584e0cc095a6ec7ca75ebe0` |
 | `DTB` | 154,437 B | `ac70815693a9f531632aa0ed2df48fdd3e9c73737b804552dfcf8d955fae3983` |
 | `initramfs` | 3,375,005 B | `a6ce17d9fe489411a3e8734aa1ff23f02c6793531e51dad56711237c781f7798` |
 
