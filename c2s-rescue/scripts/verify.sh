@@ -2364,8 +2364,8 @@ check "regulator-g3d present" \
 	grep -q "s_vdd_buck1" "${DTB_TXT}"
 check "gpu_opp_table present" \
 	grep -q "opp-table-gpu" "${DTB_TXT}"
-# diag27 (issue #22): prove /soc@0/gpu@18500000 is disabled in the compiled DTB
-_check_gpu_disabled() {
+# diag28 (issue #22): prove /soc@0/gpu@18500000 is enabled (status="okay") in the compiled DTB
+_check_gpu_enabled() {
 	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
 import sys
 sys.path.insert(0, sys.argv[2])
@@ -2375,56 +2375,97 @@ for n in root.walk():
     if n.path == '/soc@0/gpu@18500000':
         st = n.prop('status')
         val = fdt.s(st) if st is not None else '<absent>'
-        if val == 'disabled':
-            print('OK /soc@0/gpu@18500000 status="disabled"')
+        if val == 'okay':
+            print('OK /soc@0/gpu@18500000 status="okay"')
             sys.exit(0)
-        print('BAD /soc@0/gpu@18500000 status=%r, want "disabled"' % (val,))
+        print('BAD /soc@0/gpu@18500000 status=%r, want "okay"' % (val,))
         sys.exit(1)
 print('BAD /soc@0/gpu@18500000 node not found')
 sys.exit(1)
 PYEOF
 }
-_gpu_dis_out=$(_check_gpu_disabled "${DTB}" 2>&1) && \
-	ok "DT GPU disabled gate (diag27, issue #22): ${_gpu_dis_out}" || \
-	bad "DT GPU disabled gate (diag27, issue #22) failed: ${_gpu_dis_out}"
-# Negative controls for DT GPU disabled gate: prove status="okay" and omitted status are rejected
-_neg_gpu_en_dts=$(mktemp)
-_neg_gpu_en_dtb=$(mktemp)
-python3 - "${DTB_TXT}" "${_neg_gpu_en_dts}" "okay" <<'PYEOF'
+_gpu_en_out=$(_check_gpu_enabled "${DTB}" 2>&1) && \
+	ok "DT GPU enabled gate (diag28, issue #22): ${_gpu_en_out}" || \
+	bad "DT GPU enabled gate (diag28, issue #22) failed: ${_gpu_en_out}"
+# Negative controls for DT GPU enabled gate: prove status="disabled" and omitted status are rejected
+_neg_gpu_dis_dts=$(mktemp)
+_neg_gpu_dis_dtb=$(mktemp)
+python3 - "${DTB_TXT}" "${_neg_gpu_dis_dts}" <<'PYEOF'
 import re, sys
 txt = open(sys.argv[1]).read()
-mode = sys.argv[3]
 def repl(m):
-    block = m.group(0)
-    if mode == 'okay':
-        return re.sub(r'status\s*=\s*"disabled";', 'status = "okay";', block, count=1)
-    return re.sub(r'\s*status\s*=\s*"disabled";', '', block, count=1)
+    return re.sub(r'status\s*=\s*"okay";', 'status = "disabled";', m.group(0), count=1)
 out, n = re.subn(r'gpu@18500000\s*\{[^}]*\}', repl, txt, count=1)
 assert n == 1, 'gpu@18500000 block not found in decompiled DTS'
 open(sys.argv[2], 'w').write(out)
 PYEOF
-dtc -I dts -O dtb -o "${_neg_gpu_en_dtb}" "${_neg_gpu_en_dts}" 2>/dev/null
-if _neg_gpu_en_out=$(_check_gpu_disabled "${_neg_gpu_en_dtb}" 2>&1); then
-	bad "DT GPU disabled negative control (status=okay) failed: gate unexpectedly passed (${_neg_gpu_en_out})"
+dtc -I dts -O dtb -o "${_neg_gpu_dis_dtb}" "${_neg_gpu_dis_dts}" 2>/dev/null
+if _neg_gpu_dis_out=$(_check_gpu_enabled "${_neg_gpu_dis_dtb}" 2>&1); then
+	bad "DT GPU enabled negative control (status=disabled) failed: gate unexpectedly passed (${_neg_gpu_dis_out})"
 else
-	ok "DT GPU disabled negative control: status=\"okay\" on gpu@18500000 is rejected (gate is sensitive)"
+	ok "DT GPU enabled negative control: status=\"disabled\" on gpu@18500000 is rejected (gate is sensitive)"
 fi
-python3 - "${DTB_TXT}" "${_neg_gpu_en_dts}" "absent" <<'PYEOF'
+python3 - "${DTB_TXT}" "${_neg_gpu_dis_dts}" <<'PYEOF'
 import re, sys
 txt = open(sys.argv[1]).read()
 def repl(m):
-    return re.sub(r'\s*status\s*=\s*"disabled";', '', m.group(0), count=1)
+    return re.sub(r'\s*status\s*=\s*"okay";', '', m.group(0), count=1)
 out, n = re.subn(r'gpu@18500000\s*\{[^}]*\}', repl, txt, count=1)
 assert n == 1, 'gpu@18500000 block not found in decompiled DTS'
 open(sys.argv[2], 'w').write(out)
 PYEOF
-dtc -I dts -O dtb -o "${_neg_gpu_en_dtb}" "${_neg_gpu_en_dts}" 2>/dev/null
-if _neg_gpu_abs_out=$(_check_gpu_disabled "${_neg_gpu_en_dtb}" 2>&1); then
-	bad "DT GPU disabled negative control (absent status) failed: gate unexpectedly passed (${_neg_gpu_abs_out})"
+dtc -I dts -O dtb -o "${_neg_gpu_dis_dtb}" "${_neg_gpu_dis_dts}" 2>/dev/null
+if _neg_gpu_abs_out=$(_check_gpu_enabled "${_neg_gpu_dis_dtb}" 2>&1); then
+	bad "DT GPU enabled negative control (absent status) failed: gate unexpectedly passed (${_neg_gpu_abs_out})"
 else
-	ok "DT GPU disabled negative control: omitted status on gpu@18500000 is rejected (gate is sensitive)"
+	ok "DT GPU enabled negative control: omitted status on gpu@18500000 is rejected (gate is sensitive)"
 fi
-rm -f "${_neg_gpu_en_dts}" "${_neg_gpu_en_dtb}"
+rm -f "${_neg_gpu_dis_dts}" "${_neg_gpu_dis_dtb}"
+# diag28 (issue #22): prove exynos990_cfg keeps G3D PD always-on (GENPD_FLAG_ALWAYS_ON)
+EXYNOS_PD_SRC="${REPO_DIR}/drivers/pmdomain/samsung/exynos-pm-domains.c"
+_check_pd_always_on() {
+	python3 - "$1" <<'PYEOF'
+import re, sys
+src = open(sys.argv[1]).read()
+m = re.search(r'exynos990_cfg\s*=\s*\{([^}]*)\};', src, re.S)
+if not m:
+    print('BAD exynos990_cfg not found')
+    sys.exit(1)
+cfg = m.group(1)
+if not re.search(r'\.local_pwr_cfg\s*=\s*0x1\b', cfg):
+    print('BAD exynos990_cfg missing .local_pwr_cfg = 0x1')
+    sys.exit(1)
+if not re.search(r'\.always_on\s*=\s*true\b', cfg):
+    print('BAD exynos990_cfg missing .always_on = true')
+    sys.exit(1)
+if 'GENPD_FLAG_ALWAYS_ON' not in src:
+    print('BAD GENPD_FLAG_ALWAYS_ON not set in exynos-pm-domains.c')
+    sys.exit(1)
+if not re.search(r'if\s*\(\s*!on\s*\)\s*\{[^}]*exynos_pd_power_on\(&pd->pd\)', src, re.S):
+    print('BAD exynos_pd_probe does not power on !on domain before pm_genpd_init')
+    sys.exit(1)
+print('OK exynos990_cfg local_pwr_cfg=0x1 always_on=true + pre-init power_on + GENPD_FLAG_ALWAYS_ON')
+sys.exit(0)
+PYEOF
+}
+_pd_aon_out=$(_check_pd_always_on "${EXYNOS_PD_SRC}" 2>&1) && \
+	ok "Exynos990 PD always-on gate (diag28, issue #22): ${_pd_aon_out}" || \
+	bad "Exynos990 PD always-on gate (diag28, issue #22) failed: ${_pd_aon_out}"
+# Negative controls for Exynos990 PD always-on gate
+_neg_pd_src=$(mktemp)
+grep -v 'always_on.*=.*true' "${EXYNOS_PD_SRC}" > "${_neg_pd_src}"
+if _neg_out=$(_check_pd_always_on "${_neg_pd_src}" 2>&1); then
+	bad "Exynos990 PD always-on negative control (missing always_on) failed: ${_neg_out}"
+else
+	ok "Exynos990 PD always-on negative control: missing always_on=true is rejected (gate is sensitive)"
+fi
+grep -v 'GENPD_FLAG_ALWAYS_ON' "${EXYNOS_PD_SRC}" > "${_neg_pd_src}"
+if _neg_out=$(_check_pd_always_on "${_neg_pd_src}" 2>&1); then
+	bad "Exynos990 PD always-on negative control (missing GENPD_FLAG_ALWAYS_ON) failed: ${_neg_out}"
+else
+	ok "Exynos990 PD always-on negative control: missing GENPD_FLAG_ALWAYS_ON is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_pd_src}"
 # Negative control for pd_g3d DT gate: prove missing power domain is detected
 _neg_pd_dts=$(mktemp)
 grep -v "samsung,exynos990-pd" "${DTB_TXT}" > "${_neg_pd_dts}"

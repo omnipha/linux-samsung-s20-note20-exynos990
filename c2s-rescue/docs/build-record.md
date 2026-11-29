@@ -2518,3 +2518,38 @@ Decompiled DTB diff vs `diag26`: strictly one line (`status = "okay";` -> `statu
 * Negative controls: both `status="okay"` and omitted `status` on `/soc@0/gpu@18500000` rejected.
 * `prove-authorized-keys.sh`: PASS (matches operator key fingerprint).
 * Unproven on device: awaiting coordinator hardware test (>5 min SSH stability + `greetd`/`phosh` logs without GPU).
+
+
+---
+
+## Candidate diag28 (Issue #22, related #10, #18): Re-Enable GPU + Keep `pd_g3d` Always-On
+
+### Objective
+Following hardware acceptance of `diag27` (29 Nov: Debian 13 + systemd + SSH 22/2222 continuously reachable >2 min with GPU disabled, `greetd`/`phoc`/`phosh` running), re-enable `gpu@18500000` (`status = "okay";`) and fix the root cause of `"panfrost 18500000.gpu: gpu soft reset timed out, attempting hard reset"` (strictly one fix variable; `dma-coherent` and TZPC SMC / devfreq parity kept separate for `diag29`/`diag30`):
+1. **Keep `samsung,exynos990-pd` (`pd_g3d`, `0x15862200`) always-on once powered up (`drivers/pmdomain/samsung/exynos-pm-domains.c`)**:
+   - `panfrost_probe()` arms 50 ms runtime-PM autosuspend (`panfrost_drv.c:991-995`); `pd_ignore_unused` (`drivers/pmdomain/core.c:1361-1379`) does **not** block `genpd_runtime_suspend()` from calling `exynos_pd_power_off(&pd_g3d)`.
+   - Stock c2s DT (`pd-embedded_g3d@15862200`) requires both `need_smc = <0x18410204>` (TZPC save/restore) and `cal_id = <0xb1380008>` (CMU_G3D restore) across power cycles; mainline lacks both a `cmu_g3d` clock driver and PMUCAL, and `r8s` (`r8s-gpu-nopm.service`) independently measured bus-transaction stalls from G3D power-domain cycling.
+   - `exynos990_cfg` now sets `.always_on = true`; `exynos_pd_probe()` ensures the domain is powered on before `pm_genpd_init()` (required by `core.c:2449-2453`) and sets `GENPD_FLAG_ALWAYS_ON`, preventing `genpd_power_off()` (`core.c:972`) from powering off `pd_g3d`.
+2. **Re-enable `&gpu` in `arch/arm64/boot/dts/exynos/exynos990-c2s.dts`**: `status = "okay";` (`DTB` byte-identical to `diag26`, `initramfs` byte-identical to `diag26`/`diag27`).
+3. **Host verification gates + negative controls (`c2s-rescue/scripts/verify.sh`)**:
+   - FDT positive gate proving `/soc@0/gpu@18500000` has `status = "okay"` + negative controls (`status = "disabled"`, omitted `status`).
+   - Driver source gate proving `exynos990_cfg` has `.local_pwr_cfg = 0x1` and `.always_on = true`, pre-init `exynos_pd_power_on(&pd->pd)`, and `GENPD_FLAG_ALWAYS_ON`, plus negative controls for missing `.always_on = true` and missing `GENPD_FLAG_ALWAYS_ON`.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag28-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag28, signed) | 61,865,984 B | `588695ad09bb31d5004493753f1161e3b2479f69deeeb60f69f6645330a9eb5a` |
+| `Image` (diag28) | 14,961,152 B | `e1d081138153c67acf6a8e9c66106418e677401e386c629cf37a6dea1bec68c2` |
+| `DTB` (identical to diag26) | 154,437 B | `ac70815693a9f531632aa0ed2df48fdd3e9c73737b804552dfcf8d955fae3983` |
+| `initramfs` (identical to diag26/27) | 3,376,395 B | `9441c1938ea01b84e1a1cdb70f9b7c1d754beaa21f24ea63f6d1917ef6cb30ce` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 154,437 B == kbuild DTB.
+
+### Verification
+* `verify.sh`: **467 passed, 0 failed**.
+* Gate: `DT GPU enabled gate (diag28, issue #22): OK /soc@0/gpu@18500000 status="okay"`.
+* Gate: `Exynos990 PD always-on gate (diag28, issue #22): OK exynos990_cfg local_pwr_cfg=0x1 always_on=true + pre-init power_on + GENPD_FLAG_ALWAYS_ON`.
+* Negative controls verified for all gates.
+* `prove-authorized-keys.sh`: PASS (matches operator key fingerprint).
+* Unproven on device: awaiting coordinator hardware test (Debian 13 SSH >5 min + panfrost active without soft-reset timeout).
