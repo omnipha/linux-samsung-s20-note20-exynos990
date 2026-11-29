@@ -77,7 +77,8 @@ for s in ARCH_EXYNOS USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_RNDIS
          INPUT_TOUCHSCREEN TOUCHSCREEN_S6SY761 \
          DRM DRM_SIMPLEDRM DRM_FBDEV_EMULATION DRM_PANFROST \
          EXT4_FS EXT4_FS_POSIX_ACL CGROUPS CGROUP_PIDS CGROUP_DEVICE \
-         CGROUP_CPUACCT CGROUP_SCHED AUTOFS_FS SECCOMP SWIOTLB; do
+         CGROUP_CPUACCT CGROUP_SCHED AUTOFS_FS SECCOMP SWIOTLB \
+         PCI PCI_MSI PCIEPORTBUS PCI_EXYNOS; do
 	require_cfg "$s" y
 done
 # Negative control for CONFIG_EXT4_FS gate: prove that an unset CONFIG_EXT4_FS
@@ -225,6 +226,17 @@ if printf '%s\n' "${_neg_panfrost_out}" | grep -q "FAIL: CONFIG_DRM_PANFROST"; t
 	ok "CONFIG_DRM_PANFROST negative control: unset symbol is rejected (gate is sensitive)"
 else
 	bad "CONFIG_DRM_PANFROST negative control failed: ${_neg_panfrost_out}"
+fi
+# Negative control for CONFIG_PCI_EXYNOS gate (diag29, issue #11):
+_neg_pcie_cfg=$(mktemp)
+grep -v "^CONFIG_PCI_EXYNOS=" "${CONFIG}" > "${_neg_pcie_cfg}"
+echo "# CONFIG_PCI_EXYNOS is not set" >> "${_neg_pcie_cfg}"
+_neg_pcie_out=$(CONFIG="${_neg_pcie_cfg}" require_cfg PCI_EXYNOS y)
+rm -f "${_neg_pcie_cfg}"
+if printf '%s\n' "${_neg_pcie_out}" | grep -q "FAIL: CONFIG_PCI_EXYNOS"; then
+	ok "CONFIG_PCI_EXYNOS negative control: unset symbol is rejected (gate is sensitive)"
+else
+	bad "CONFIG_PCI_EXYNOS negative control failed: ${_neg_pcie_out}"
 fi
 require_cfg CMDLINE_FORCE y
 require_cfg PANIC_TIMEOUT 0
@@ -2425,6 +2437,142 @@ else
 	ok "DT GPU disabled negative control: omitted status on gpu@18500000 is rejected (gate is sensitive)"
 fi
 rm -f "${_neg_gpu_en_dts}" "${_neg_gpu_en_dtb}"
+# diag29 (issue #11, stage a): Exynos990 PCIe controller 0 + WLAN power regulator gates
+_check_pcie0_dtb() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+pcie_live = None
+wlan_reg = None
+pcie_shell = None
+for n in root.walk():
+    if n.path == '/soc@0/pcie@133b0000':
+        pcie_live = n
+    elif n.path == '/regulator-wlan':
+        wlan_reg = n
+    elif n.path == '/pcie@133B0000':
+        pcie_shell = n
+if pcie_live is None:
+    print('BAD /soc@0/pcie@133b0000 not found')
+    sys.exit(1)
+st = fdt.s(pcie_live.prop('status')) if pcie_live.prop('status') is not None else '<absent>'
+if st != 'okay':
+    print('BAD /soc@0/pcie@133b0000 status=%r, want "okay"' % (st,))
+    sys.exit(1)
+comp = fdt.s(pcie_live.prop('compatible')) if pcie_live.prop('compatible') is not None else ''
+if comp != 'samsung,exynos990-pcie':
+    print('BAD /soc@0/pcie@133b0000 compatible=%r' % (comp,))
+    sys.exit(1)
+dt = fdt.s(pcie_live.prop('device_type')) if pcie_live.prop('device_type') is not None else ''
+if dt != 'pci':
+    print('BAD /soc@0/pcie@133b0000 device_type=%r' % (dt,))
+    sys.exit(1)
+rnames_raw = pcie_live.prop('reg-names') or b''
+rnames = [x.decode('utf-8', 'replace') for x in rnames_raw.split(b'\x00') if x]
+want_rnames = ['elbi', 'phy', 'dbi', 'pcs', 'config', 'cmu']
+if rnames != want_rnames:
+    print('BAD /soc@0/pcie@133b0000 reg-names=%s, want %s' % (rnames, want_rnames))
+    sys.exit(1)
+for req in ('reset-gpios', 'vpcie-supply', 'clocks', 'samsung,sysreg', 'samsung,pmu', 'ranges', 'interrupt-map'):
+    if pcie_live.prop(req) is None:
+        print('BAD /soc@0/pcie@133b0000 missing %s' % (req,))
+        sys.exit(1)
+if fdt.cells(pcie_live.prop('num-lanes') or b'') != [1] or fdt.cells(pcie_live.prop('max-link-speed') or b'') != [1]:
+    print('BAD /soc@0/pcie@133b0000 num-lanes/max-link-speed != 1')
+    sys.exit(1)
+if wlan_reg is None:
+    print('BAD /regulator-wlan not found')
+    sys.exit(1)
+rname = fdt.s(wlan_reg.prop('regulator-name')) if wlan_reg.prop('regulator-name') is not None else ''
+if rname != 'wlan-enable' or wlan_reg.prop('regulator-boot-on') is None or wlan_reg.prop('regulator-always-on') is None or wlan_reg.prop('gpio') is None:
+    print('BAD /regulator-wlan properties incomplete (name=%r)' % (rname,))
+    sys.exit(1)
+if pcie_shell is not None and pcie_shell.prop('compatible') is not None:
+    print('BAD stock shell /pcie@133B0000 still carries compatible (platform device collision risk)')
+    sys.exit(1)
+print('OK /soc@0/pcie@133b0000 (samsung,exynos990-pcie, status="okay", 6 reg regions) + /regulator-wlan + inert /pcie@133B0000')
+sys.exit(0)
+PYEOF
+}
+_pcie0_out=$(_check_pcie0_dtb "${DTB}" 2>&1) && \
+	ok "DT PCIe0/WLAN gate (diag29, issue #11): ${_pcie0_out}" || \
+	bad "DT PCIe0/WLAN gate (diag29, issue #11) failed: ${_pcie0_out}"
+# Negative controls for DT PCIe0/WLAN gate
+_neg_pcie_dts=$(mktemp)
+_neg_pcie_dtb=$(mktemp)
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return re.sub(r'status\s*=\s*"okay";', 'status = "disabled";', m.group(0), count=1)
+out, n = re.subn(r'pcie@133b0000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'pcie@133b0000 block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe0 negative control (status=disabled) failed: ${_neg_out}"
+else
+	ok "DT PCIe0 negative control: status=\"disabled\" on pcie@133b0000 is rejected (gate is sensitive)"
+fi
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+out, n = re.subn(r'regulator-wlan\s*\{[^}]*\}', '', txt, count=1)
+assert n == 1, 'regulator-wlan block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe0 negative control (missing regulator-wlan) failed: ${_neg_out}"
+else
+	ok "DT PCIe0 negative control: missing regulator-wlan is rejected (gate is sensitive)"
+fi
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return m.group(0).replace('{', '{\n\t\tcompatible = "samsung,exynos-pcie";', 1)
+out, n = re.subn(r'pcie@133B0000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'pcie@133B0000 shell block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe0 negative control (shell compatible restored) failed: ${_neg_out}"
+else
+	ok "DT PCIe0 negative control: compatible on stock shell /pcie@133B0000 is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_pcie_dts}" "${_neg_pcie_dtb}"
+# Driver source gate for Exynos990 PCIe0 support (diag29, issue #11)
+PCI_EXYNOS_SRC="${REPO_DIR}/drivers/pci/controller/dwc/pci-exynos.c"
+_check_pci_exynos_src() {
+	python3 - "$1" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+for sym in ('samsung,exynos990-pcie', 'exynos990_pcie_enable_clocks',
+            'exynos990_pcie_phy_init', 'EXYNOS990_PCIE_PHY_CONTROL',
+            'EXYNOS990_PCIE_SOFT_CORE_RESET'):
+    if sym not in src:
+        print('BAD missing %s in pci-exynos.c' % (sym,))
+        sys.exit(1)
+print('OK pci-exynos.c carries Exynos990 PCIe0 compatible, HSI1 clock gates, PHY calibration, and soft reset')
+sys.exit(0)
+PYEOF
+}
+_pcie_src_out=$(_check_pci_exynos_src "${PCI_EXYNOS_SRC}" 2>&1) && \
+	ok "PCIe0 driver gate (diag29, issue #11): ${_pcie_src_out}" || \
+	bad "PCIe0 driver gate (diag29, issue #11) failed: ${_pcie_src_out}"
+_neg_pci_src=$(mktemp)
+grep -v 'samsung,exynos990-pcie' "${PCI_EXYNOS_SRC}" > "${_neg_pci_src}"
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe0 driver negative control (missing compatible) failed: ${_neg_out}"
+else
+	ok "PCIe0 driver negative control: missing samsung,exynos990-pcie is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_pci_src}"
 # Negative control for pd_g3d DT gate: prove missing power domain is detected
 _neg_pd_dts=$(mktemp)
 grep -v "samsung,exynos990-pd" "${DTB_TXT}" > "${_neg_pd_dts}"

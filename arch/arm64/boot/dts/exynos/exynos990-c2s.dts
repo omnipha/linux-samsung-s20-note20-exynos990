@@ -78,6 +78,17 @@
 		regulator-always-on;
 	};
 
+	wlan_power: regulator-wlan {
+		compatible = "regulator-fixed";
+		regulator-name = "wlan-enable";
+		gpio = <&gpb0 4 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+		regulator-always-on;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cfg_wlanen>;
+	};
+
 	g3d_reg: regulator-g3d {
 		compatible = "regulator-fixed";
 		regulator-name = "s_vdd_buck1";
@@ -515,12 +526,24 @@
 	/delete-property/ compatible;
 };
 
+&pcie_0 {
+	/delete-property/ compatible;
+};
+
 &ufs_0 {
 	vcc-supply = <&ufs_vcc_reg>;
 	status = "okay";
 };
 
 &ufs_0_phy {
+	status = "okay";
+};
+
+&pcie_wifi {
+	reset-gpios = <&gpf0 1 GPIO_ACTIVE_LOW>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&pcie0_clkreq &pcie0_perst>;
+	vpcie-supply = <&wlan_power>;
 	status = "okay";
 };
 

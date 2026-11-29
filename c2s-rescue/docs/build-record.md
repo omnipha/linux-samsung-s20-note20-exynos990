@@ -2518,3 +2518,38 @@ Decompiled DTB diff vs `diag26`: strictly one line (`status = "okay";` -> `statu
 * Negative controls: both `status="okay"` and omitted `status` on `/soc@0/gpu@18500000` rejected.
 * `prove-authorized-keys.sh`: PASS (matches operator key fingerprint).
 * Unproven on device: awaiting coordinator hardware test (>5 min SSH stability + `greetd`/`phosh` logs without GPU).
+
+
+---
+
+## Candidate diag29 (Issue #11, Stage a — Base `diag27` `672a7036`): Exynos990 PCIe Controller 0 + PHY + HSI1 Clocks
+
+### Objective
+Bring up Exynos 990 PCIe controller 0 (`133b0000`) on top of hardware-accepted `diag27` (GPU disabled; `diag28`/`diag28b` untouched) to enumerate the onboard Broadcom BCM4375 Wi-Fi endpoint (`14e4:4475`) as Stage (a) of Issue `#11` (one variable per image; no `brcmfmac`, no S2MPU grants, no firmware yet):
+1. **Exynos 990 PCIe0 driver (`drivers/pci/controller/dwc/pci-exynos.c`)**: Port `samsung,exynos990-pcie` support from `z3s-mainline-linux` (`kernel/drivers/pcie-exynos/pci-exynos.c`), adapted to Linux 7.1 `dw_pcie` (`pci->elbi_base`, `bool exynos_pcie_link_up`, `devm_clk_bulk_get_all_enabled`, guarded `remove`/`suspend`/`resume` for `is_exynos990`): HSI1 CMU local clock gates (`0x13000000`), PHY CMN/TRSV calibration (`0x133e0000`) + PCS (`0x133d0000`) + PMU (`0x0718`) + `sysreg_hsi1` (`0x13020000`) + PERST GPIO (`gpf0-1`) + DWC soft core reset.
+2. **Device tree (`arch/arm64/boot/dts/exynos/exynos990.dtsi` & `exynos990-c2s.dts`)**:
+   - Add `pcie_wifi: pcie@133b0000` inside `/soc@0` (ELBI/PHY/DBI/PCS/config/CMU regions, SPI 314 legacy INTx `interrupt-map`, 6-cell `ranges` `0x11000000..0x11feffff`, `CLK_GOUT_CMU_HSI1_PCIE`, `num-lanes = <1>`, `max-link-speed = <1>`).
+   - Add `wlan_power: regulator-wlan` (`gpb0-4`, `cfg_wlanen`, `regulator-boot-on`, `regulator-always-on`) and enable `&pcie_wifi` with `reset-gpios = <&gpf0 1 GPIO_ACTIVE_LOW>`, `pinctrl-0 = <&pcie0_clkreq &pcie0_perst>`, `vpcie-supply = <&wlan_power>`.
+   - Strip `compatible` from inert stock anchor `&pcie_0` (`/pcie@133B0000`) so stock DTBO7 `fragment@84` causes 0 platform device collisions with `/soc@0/pcie@133b0000`.
+3. **Kernel config (`arch/arm64/configs/c2s_rescue_defconfig`)**: Enable `CONFIG_PCI=y`, `CONFIG_PCI_MSI=y`, `CONFIG_PCIEPORTBUS=y`, `CONFIG_PCI_EXYNOS=y`.
+4. **Verification gates + negative controls (`c2s-rescue/scripts/verify.sh`)**: Config gates (`PCI`, `PCI_MSI`, `PCIEPORTBUS`, `PCI_EXYNOS`), driver gate, compiled FDT gate (`/soc@0/pcie@133b0000`, `/regulator-wlan`, inert `/pcie@133B0000`), plus negative controls for every gate.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29, signed) | 61,865,984 B | `3bdb132cd177536fc78dcbe9b10948205a341dc15d55f03ebc02a600ae17706e` |
+| `Image` (diag29) | 15,233,536 B | `79841b918ba6c0232fcdb64443f5fb35c722392913862693870949606cf9fe8c` |
+| `DTB` | 155,392 B | `0d15b949d2d21aa8bd8c44b37c5d04931d6d5b608e52990122e656a44245291a` |
+| `initramfs` (identical to diag26/27) | 3,376,395 B | `9441c1938ea01b84e1a1cdb70f9b7c1d754beaa21f24ea63f6d1917ef6cb30ce` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,392 B == kbuild DTB.
+
+### Verification
+* `verify.sh`: **475 passed, 0 failed**.
+* Gate: `DT GPU disabled gate (diag27, issue #22): OK /soc@0/gpu@18500000 status="disabled"` (diag27 baseline preserved).
+* Gate: `DT PCIe0/WLAN gate (diag29, issue #11): OK /soc@0/pcie@133b0000 (samsung,exynos990-pcie, status="okay", 6 reg regions) + /regulator-wlan + inert /pcie@133B0000`.
+* Gate: `PCIe0 driver gate (diag29, issue #11)` + `CONFIG_PCI*` gates + all negative controls passed.
+* Gate: `fdtoverlay` 9/9 stock DTBOs + `0 name collisions across all 9 merged DTBs`.
+* `prove-authorized-keys.sh`: PASS.
+* Unproven on device: awaiting coordinator hardware test for PCIe link-up and `14e4:4475` enumeration.
