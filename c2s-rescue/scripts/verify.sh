@@ -1452,6 +1452,21 @@ grep -q 'c2s-root' "${INIT}" \
 grep -q 'userdata' "${INIT}" \
 	&& ok "init: checks userdata partition" \
 	|| bad "init: userdata partition check missing"
+check "init: supervision loop does not block on wait -n" \
+	sh -c '! grep -A 25 "supervision: /run/go-rootfs" "$1" | grep -q "wait -n"' _ "${INIT}"
+check "init: supervision loop polls with sleep 1" \
+	sh -c 'grep -A 25 "supervision: /run/go-rootfs" "$1" | grep -q "sleep 1"' _ "${INIT}"
+
+# Negative control for supervision loop non-blocking gate
+_neg_sup=$(mktemp)
+sed '/supervision: \/run\/go-rootfs/a wait -n 2>/dev/null || sleep 1' "${INIT}" > "${_neg_sup}"
+if grep -A 25 "supervision: /run/go-rootfs" "${_neg_sup}" | grep -q "wait -n"; then
+	ok "supervision loop negative control: blocking wait -n is detected (gate is sensitive)"
+else
+	bad "supervision loop negative control failed: blocking wait -n was not detected"
+fi
+rm -f "${_neg_sup}"
+
 # Negative control for switch_root gate
 _neg_init=$(mktemp)
 grep -v 'switch_root' "${INIT}" > "${_neg_init}"
