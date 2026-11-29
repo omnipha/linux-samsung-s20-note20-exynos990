@@ -2497,6 +2497,157 @@ if [ "${PYFB01#OK*}" != "${PYFB01}" ]; then
 else
 	bad "DTB ${PYFB01#BAD }"
 fi
+
+# ---------------------------------------- stock firmware reserved-memory coverage (issue #20, diag23)
+# Firmware/S2MPU-protected regions in System RAM must carry no-map so the
+# kernel buddy allocator does not hand them to slab/page cache/DMA bounce buffers.
+PYSTOCKRMEM=$(python3 - "${DTB}" "${SCRIPT_DIR}/fdt.py" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2].rsplit('/', 1)[0])
+import fdt
+
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+reservations = []
+for n in root.walk():
+    if n.path.startswith('/reserved-memory/') and n.prop('no-map') is not None:
+        reg = n.prop('reg')
+        if reg:
+            cells = fdt.cells(reg)
+            for i in range(0, len(cells), 3):
+                h, l, sz = cells[i:i+3]
+                start = (h << 32) | l
+                end = start + sz - 1
+                reservations.append((start, end, n.path))
+
+required_stock_ranges = [
+    (0x090000000, 0x09004afff, 'ect@90000000'),
+    (0x091200000, 0x0921fffff, 'mm_debug@91200000'),
+    (0x096000000, 0x0991fffff, 'secure_camera@96000000'),
+    (0x0bab00000, 0x0bfffffff, 'el3mon_reserve@bab00000'),
+    (0x0c1400000, 0x0c15fffff, 'el2_code@c1400000'),
+    (0x0c1800000, 0x0c1afffff, 's2mpu_table@c1800000'),
+    (0x0c3000000, 0x0c307ffff, 'seclog_mem@c3000000'),
+    (0x0d0000000, 0x0d3ffffff, 'cp_rmem_2@d0000000'),
+    (0x0d7600000, 0x0d9ffffff, 'fw_reserved@d7600000'),
+    (0x0da800000, 0x0dfffffff, 'fw_reserved@da800000'),
+    (0x0e6800000, 0x0eaffffff, 'fw_reserved@e6800000'),
+    (0x0eb308000, 0x0ed311fff, 'debug_snapshot_low/camera/teegris'),
+    (0x0f0000000, 0x0f07fffff, 'cp_rmem@f0000000'),
+    (0x0f4200000, 0x0f49fffff, 'abox_pci_rmem@f4200000'),
+    (0x0f6200000, 0x0f6200fff, 'cp_msi_rmem@f6200000'),
+    (0x0f7200000, 0x0f7200fff, 'wifi_msi_rmem@f7200000'),
+    (0x0f7fb0000, 0x0fa9fffff, 'abox_reserved@f7fb0000'),
+    (0x0fd900000, 0x0ffffffff, 'debug_snapshot@fd900000'),
+    (0x880000000, 0x88acfffff, 'sec_rdx_bootdev@880000000'),
+    (0x9f0c00000, 0x9f2d1ffff, 'fw_reserved@9f0c00000'),
+    (0x9f2e00000, 0x9f2ffffff, 'fw_reserved@9f2e00000'),
+    (0x9f31a0000, 0x9feffffff, 'fw_reserved@9f31a0000'),
+    (0x9ff0dc000, 0x9ff0dcfff, 'fw_reserved@9ff0dc000'),
+    (0x9ff0dd000, 0x9ff19cfff, 'fw_reserved@9ff0dd000'),
+    (0x9ff19f000, 0x9ff19ffff, 'fw_reserved@9ff19f000'),
+    (0x9ff1a0000, 0x9ff1a0fff, 'fw_reserved@9ff1a0000'),
+    (0x9ff1a1000, 0x9ff1a1fff, 'fw_reserved@9ff1a1000'),
+    (0x9ff1a2000, 0x9ff1a4fff, 'fw_reserved@9ff1a2000'),
+    (0x9ff1a5000, 0x9ff1a7fff, 'fw_reserved@9ff1a5000'),
+    (0x9ff1a8000, 0x9ff3f1fff, 'fw_reserved@9ff1a8000'),
+    (0x9ff3f2000, 0x9ff3fffff, 'fw_reserved@9ff3f2000'),
+    (0x9ff400000, 0x9ffffffff, 'fw_reserved@9ff400000'),
+    (0xa0e800000, 0xa0fffffff, 'fw_reserved@a0e800000'),
+    (0xadb300000, 0xafe6fffff, 'fw_reserved@adb300000'),
+    (0xafe800000, 0xaffffffff, 'el2_earlymem@afe800000'),
+]
+
+def is_covered(req_s, req_e, res_list):
+    intervals = []
+    for rs, re, _ in res_list:
+        os = max(req_s, rs)
+        oe = min(req_e, re)
+        if os <= oe:
+            intervals.append((os, oe))
+    if not intervals:
+        return False
+    intervals.sort()
+    merged = [intervals[0]]
+    for cur_s, cur_e in intervals[1:]:
+        prev_s, prev_e = merged[-1]
+        if cur_s <= prev_e + 1:
+            merged[-1] = (prev_s, max(prev_e, cur_e))
+        else:
+            merged.append((cur_s, cur_e))
+    return merged[0][0] <= req_s and merged[-1][1] >= req_e
+
+missing = []
+for req_s, req_e, name in required_stock_ranges:
+    if not is_covered(req_s, req_e, reservations):
+        missing.append('%s (0x%x..0x%x)' % (name, req_s, req_e))
+
+if missing:
+    print('BAD stock reserved ranges missing: ' + '; '.join(missing))
+    sys.exit(1)
+print('OK all 35 stock firmware reserved-memory regions covered with no-map')
+sys.exit(0)
+PYEOF
+)
+if [ "${PYSTOCKRMEM#OK*}" != "${PYSTOCKRMEM}" ]; then
+	ok "DTB ${PYSTOCKRMEM#OK }"
+else
+	bad "DTB ${PYSTOCKRMEM#BAD }"
+fi
+
+# Negative control for stock reserved-memory coverage gate
+PYSTOCKRMEM_NEG=$(python3 - "${DTB}" "${SCRIPT_DIR}/fdt.py" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2].rsplit('/', 1)[0])
+import fdt
+
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+reservations = []
+for n in root.walk():
+    if n.path.startswith('/reserved-memory/') and n.prop('no-map') is not None:
+        if 's2mpu_table' in n.path:
+            continue
+        reg = n.prop('reg')
+        if reg:
+            cells = fdt.cells(reg)
+            for i in range(0, len(cells), 3):
+                h, l, sz = cells[i:i+3]
+                start = (h << 32) | l
+                end = start + sz - 1
+                reservations.append((start, end, n.path))
+
+req_s, req_e = 0x0c1800000, 0x0c1afffff
+intervals = []
+for rs, re, _ in reservations:
+    os = max(req_s, rs)
+    oe = min(req_e, re)
+    if os <= oe:
+        intervals.append((os, oe))
+
+covered = False
+if intervals:
+    intervals.sort()
+    merged = [intervals[0]]
+    for cur_s, cur_e in intervals[1:]:
+        prev_s, prev_e = merged[-1]
+        if cur_s <= prev_e + 1:
+            merged[-1] = (prev_s, max(prev_e, cur_e))
+        else:
+            merged.append((cur_s, cur_e))
+    covered = (merged[0][0] <= req_s and merged[-1][1] >= req_e)
+
+if not covered:
+    print('OK')
+    sys.exit(0)
+else:
+    print('BAD')
+    sys.exit(1)
+PYEOF
+)
+if [ "${PYSTOCKRMEM_NEG}" = "OK" ]; then
+	ok "stock reserved-memory negative control: missing s2mpu_table reservation is detected (gate is sensitive)"
+else
+	bad "stock reserved-memory negative control failed"
+fi
 # ------------------------------------------------ issue #5 change C: speed
 # Only usb2-phy exists on this port (no usb3-phy anywhere in the tree), so
 # a SUPER/SUPER_PLUS gadget cannot link; TWRP enumerates HS on the same

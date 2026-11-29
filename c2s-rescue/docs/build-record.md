@@ -2312,5 +2312,72 @@ AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FD
 * Gate: `exynos990_ufs_drvs` has `iocc_mask = UFS_EXYNOS990_SHARABLE`.
 * Negative controls verified for all gates.
 
+### Device Test Result (diag22d)
+A single 6 GiB sequential read of `/dev/sda32` ran cleanly without `SYSTEM_BUS_FATAL_ERROR` (0x20000) or OCS errors. Under 3 parallel 6 GiB reads, one `dd` stalled at position 4076863488 in `page_cache_ra_unbounded` (state `R`), triggering RCU stalls on CPU 7, and subsequent `try_switch_root` blocked in state `D` (`blkdev_llseek`).
+
+---
+
+## Candidate diag23 (Issue #20): Stock Firmware Reserved-Memory Coverage in Device Tree
+
+### Objective
+Precedent from Exynos 9820 (`linux-exynos9820` commit `4335ac7b`, issue #44): random slab corruption and crashes under system load occurred because firmware-owned `debug_snapshot` and hardware logger regions were missing from DTS `reserved-memory`, causing the Linux buddy allocator to allocate kernel slabs and page tables in memory clobbered by Samsung EL3 / S2MPU.
+On Exynos 990 (`c2s`), TWRP stock 4.19 measurements (`iomem-full.txt` and `stock-reserved-memory.txt`) revealed ~35 firmware-reserved regions in System RAM totaling ~850 MiB that were completely absent from `exynos990-c2s.dts` (which previously only declared `cont_splash_mem`, `fb2_splash_mem`, and `abox_reserved`). Allocating UFS DMA buffers, SWIOTLB bounce buffers, or page cache inside these protected ranges triggers `SYSTEM_BUS_FATAL_ERROR 0x20000` under heavy sustained load.
+
+1. **Add all non-kernel stock reserved-memory regions** with `no-map;` to `arch/arm64/boot/dts/exynos/exynos990-c2s.dts`:
+   - `0x90000000..0x9004afff` (`ect@90000000`, 0x4b000)
+   - `0x91200000..0x921fffff` (`mm_debug@91200000`, 16 MiB)
+   - `0x96000000..0x991fffff` (`secure_camera@96000000`, 50 MiB)
+   - `0xbab00000..0xbfffffff` (`el3mon_reserve@bab00000`, 0x5500000)
+   - `0xc1400000..0xc15fffff` (`el2_code@c1400000`, 2 MiB)
+   - `0xc1800000..0xc1afffff` (`s2mpu_table@c1800000`, 3 MiB)
+   - `0xc3000000..0xc307ffff` (`seclog_mem@c3000000`, 0x80000)
+   - `0xd0000000..0xd3ffffff` (`cp_rmem_2@d0000000`, 64 MiB)
+   - `0xd7600000..0xd9ffffff` (`fw_reserved@d7600000`, 42 MiB)
+   - `0xda800000..0xdfffffff` (`fw_reserved@da800000`, 88 MiB)
+   - `0xe6800000..0xeaffffff` (`fw_reserved@e6800000`, 72 MiB)
+   - `0xeb308000..0xed311fff` (`debug_snapshot_low` 0x1f08000 + `camera_rmem` 0x100000 + `teegris_rmem` 0x2000)
+   - `0xf0000000..0xf07fffff` (`cp_rmem@f0000000`, 8 MiB)
+   - `0xf4200000..0xf49fffff` (`abox_pci_rmem@f4200000`, 8 MiB)
+   - `0xf6200000..0xf6200fff` (`cp_msi_rmem@f6200000`, 4 KiB)
+   - `0xf7200000..0xf7200fff` (`wifi_msi_rmem@f7200000`, 4 KiB)
+   - `0xf7fb0000..0xfa9fffff` (`abox_reserved@f7fb0000`, ~42.3 MiB, pre-existing)
+   - `0xfd900000..0xffffffff` (`debug_snapshot@fd900000`, 39 MiB)
+   - `0x880000000..0x88acfffff` (`sec_rdx_bootdev@880000000`, 173 MiB)
+   - `0x9f0c00000..0x9ffffffff` (13 firmware carveouts totaling ~238 MiB)
+   - `0xa0e800000..0xa0fffffff` (`fw_reserved@a0e800000`, 24 MiB)
+   - `0xadb300000..0xafe6fffff` (`fw_reserved@adb300000`, 564 MiB)
+   - `0xafe800000..0xaffffffff` (`el2_earlymem@afe800000`, 24 MiB)
+2. **Retain diag22d settings**: 32-bit DMA mask (`dma_set_mask_and_coherent 32`), HS Gear 3 link cap (`limit-hs-gear = <3>`), stock IO coherency (`dma-coherent`, `iocc_mask = 0x00c00000`), and rescue boot menu default.
+3. **Retain separate supervision loop poll fix**: 1-second polling (`sleep 1`) in `/init` so `/run/go-rootfs` triggers are processed within ~1-2s.
+4. **No swiotlb size change**: Default swiotlb size preserved.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag23-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag23, signed) | 61,865,984 B | `ff83d52610286093d8b010ccc5e968a13e9087a3ee2afe031c8c8e91b5d3557a` |
+| `Image` (diag23) | 14,961,152 B | `2bd9668c554896d8d0df42328e829f2bd9713e2d2584e0cc095a6ec7ca75ebe0` |
+| `DTB` | 154,437 B | `ac70815693a9f531632aa0ed2df48fdd3e9c73737b804552dfcf8d955fae3983` |
+| `initramfs` | 3,375,005 B | `a6ce17d9fe489411a3e8734aa1ff23f02c6793531e51dad56711237c781f7798` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 154,437 B == kbuild DTB.
+
+### Verification
+* `verify.sh`: **441 passed, 0 failed**.
+* Gate: `DTB all 35 stock firmware reserved-memory regions covered with no-map`.
+* Gate: `stock reserved-memory negative control: missing s2mpu_table reservation is detected`.
+* Gate: `init: supervision loop does not block on wait -n`.
+* Gate: `init: supervision loop polls with sleep 1`.
+* Gate: `set_dma_mask` callback wired in `ufs_hba_exynos_ops`.
+* Gate: `exynos_ufs_set_dma_mask` sets 32-bit DMA mask and logs `UFS DMA mask 32`.
+* Gate: `CONFIG_SWIOTLB=y` verified in kernel configuration.
+* Gate: `limit-hs-gear` property present in `ufs_0` node and equals 3.
+* Gate: `exynos_ufs_get_hs_gear` caps exynos990 to `UFS_HS_G3`.
+* Gate: `dma-coherent` property present in `ufs_0` node.
+* Gate: `UFS_EXYNOS990_SHARABLE` defined as `0x00c00000`.
+* Gate: `exynos990_ufs_drvs` has `iocc_mask = UFS_EXYNOS990_SHARABLE`.
+* Negative controls verified for all gates.
+
+
 
 
