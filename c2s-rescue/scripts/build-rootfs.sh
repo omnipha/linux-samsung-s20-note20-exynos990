@@ -223,55 +223,13 @@ sudo -n chmod 0644 "${MNT}/usr/lib/c2s-gadget.sh"
 sudo -n cp "${RESCUE_DIR}/initramfs/usr/sbin/c2s-flash-boot" "${MNT}/usr/sbin/c2s-flash-boot"
 sudo -n chmod 0755 "${MNT}/usr/sbin/c2s-flash-boot"
 
-sudo -n tee "${MNT}/usr/sbin/c2s-gadget-init" > /dev/null <<'EOF'
-#!/bin/sh
-mount -t configfs configfs /sys/kernel/config 2>/dev/null || true
-if [ ! -d /sys/kernel/config/usb_gadget/g1 ]; then
-    if [ -r /usr/lib/c2s-gadget.sh ]; then
-        . /usr/lib/c2s-gadget.sh
-        c2s_gadget_setup || true
-    fi
-fi
-
-# Ensure NCM and RNDIS have their rescue IPs assigned and are up
-# Handles standard names (ncm*, rndis*, usb*) and predictable udev names (enx*)
-for iface in $(ls -1 /sys/class/net 2>/dev/null); do
-    [ "$iface" = "lo" ] && continue
-    case "$iface" in
-        ncm*|usb0)
-            ip addr add 192.168.42.1/24 dev "${iface}" 2>/dev/null || true
-            ip link set "${iface}" up 2>/dev/null || true
-            ;;
-        rndis*|usb1)
-            ip addr add 192.168.62.1/24 dev "${iface}" 2>/dev/null || true
-            ip link set "${iface}" up 2>/dev/null || true
-            ;;
-        enx*)
-            if ! ip -4 addr show dev "${iface}" | grep -q "192.168."; then
-                if ! ip -4 addr show | grep -q "192.168.42.1"; then
-                    ip addr add 192.168.42.1/24 dev "${iface}" 2>/dev/null || true
-                elif ! ip -4 addr show | grep -q "192.168.62.1"; then
-                    ip addr add 192.168.62.1/24 dev "${iface}" 2>/dev/null || true
-                fi
-                ip link set "${iface}" up 2>/dev/null || true
-            fi
-            ;;
-    esac
-done
-exit 0
-EOF
+sudo -n cp "${RESCUE_DIR}/initramfs/usr/sbin/c2s-gadget-init" "${MNT}/usr/sbin/c2s-gadget-init"
 sudo -n chmod 0755 "${MNT}/usr/sbin/c2s-gadget-init"
 
 # Systemd link rule: keep kernel names for USB gadget network interfaces
 sudo -n mkdir -p "${MNT}/etc/systemd/network"
-sudo -n tee "${MNT}/etc/systemd/network/10-gadget.link" > /dev/null <<'EOF'
-[Match]
-Driver=cdc_ncm rndis
-OriginalName=ncm* rndis* usb*
-
-[Link]
-NamePolicy=keep kernel
-EOF
+sudo -n cp "${RESCUE_DIR}/initramfs/etc/systemd/network/10-gadget.link" "${MNT}/etc/systemd/network/10-gadget.link"
+sudo -n chmod 0644 "${MNT}/etc/systemd/network/10-gadget.link"
 
 sudo -n tee "${MNT}/etc/systemd/system/c2s-gadget.service" > /dev/null <<'EOF'
 [Unit]

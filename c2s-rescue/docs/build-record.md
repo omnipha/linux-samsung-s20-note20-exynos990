@@ -2451,3 +2451,40 @@ AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FD
 * Gate: `build-rootfs.sh: configures journald kmsg forwarding`.
 * Gate: `build-rootfs.sh: emergency dropbear uses wildcard port 2222`.
 * Negative controls verified for all gates.
+
+
+---
+
+## Candidate diag26 (Issue #8): Rootfs Gadget Network Discovery & Auto-Sync
+
+### Objective
+Resolve the rootfs networking blindness observed on device where udev predictable MAC renaming (`enx*` via `73-usb-net-by-mac.link`) caused `c2s-gadget-init` to miss interfaces, leaving `enx*` interfaces unmanaged (NetworkManager `10-unmanaged-usb.conf`) with no rescue IP addresses assigned:
+1. **Standalone `c2s-gadget-init` script**: Tracked in `c2s-rescue/initramfs/usr/sbin/c2s-gadget-init`, verified with `shellcheck`.
+2. **Kernel configfs source of truth**: Discovers actual NCM and RNDIS netdev names via `cat /sys/kernel/config/usb_gadget/*/functions/ncm.*/ifname` and `rndis.*/ifname` (`u_ether` `gether_get_ifname` returns the renamed name in real time).
+3. **Sysfs scan fallback**: Discovers interfaces matching `ncm*`, `rndis*`, `usb*`, `enx*`, or `DEVTYPE=gadget`, assigning `192.168.42.1/24` to NCM and `192.168.62.1/24` to RNDIS and bringing links UP.
+4. **Link policy without host driver restriction**: Remove `Driver=cdc_ncm rndis` from `10-gadget.link` so `OriginalName=ncm* rndis* usb*` matches on the gadget device.
+5. **Automatic rootfs sync before `switch_root`**: `init` syncs `/usr/sbin/c2s-gadget-init` and `/etc/systemd/network/10-gadget.link` to `${newroot}` before executing `switch_root`, ensuring existing on-device rootfs partitions receive the update without requiring reflash.
+6. **Host test harness against fake sysfs**: Added `c2s-rescue/scripts/test-gadget-init.sh` exercising standard names, `enx*` names, sysfs fallback, isolation of non-gadget interfaces (`lo`, `wlan0`), and idempotence.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag26-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag26, signed) | 61,865,984 B | `589d90ba9e0890fef95250db7e6a13a3f2682f0f7f0e3ab355afbbb915469c0c` |
+| `Image` (diag26) | 14,961,152 B | `12eb0fee960e2ef2e5155df38c2f9b021fd0e284153bc1ff3b4f47c3cbc8b37f` |
+| `DTB` | 154,437 B | `ac70815693a9f531632aa0ed2df48fdd3e9c73737b804552dfcf8d955fae3983` |
+| `initramfs` | 3,376,395 B | `9441c1938ea01b84e1a1cdb70f9b7c1d754beaa21f24ea63f6d1917ef6cb30ce` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 154,437 B == kbuild DTB.
+
+### Verification
+* `verify.sh`: **461 passed, 0 failed**.
+* Gate: `archive carries /usr/sbin/c2s-gadget-init` (mode 0755, root:root).
+* Gate: `archive carries /etc/systemd/network/10-gadget.link`.
+* Gate: `build-rootfs.sh: installs c2s-gadget-init in rootfs`.
+* Gate: `10-gadget.link: uses NamePolicy=keep kernel without host driver restriction`.
+* Gate: `shellcheck: c2s-gadget-init passes with 0 warnings`.
+* Gate: `init: syncs c2s-gadget-init to rootfs before switch_root`.
+* Gate: `init: syncs 10-gadget.link to rootfs before switch_root`.
+* Gate: `test-gadget-init: 8 checks passed, 0 failed (all negative controls verified)`.
+* Negative controls verified for all gates.

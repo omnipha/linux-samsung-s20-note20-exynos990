@@ -1,0 +1,130 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# C2S USB Gadget Network Initializer (Debian rootfs / systemd early boot)
+#
+# Configures IP addresses on the USB gadget network interfaces (NCM and RNDIS)
+# and brings the links UP so SSH and emergency rescue access work regardless of
+# whether systemd-udev keeps kernel names (ncm0/rndis0) or applies predictable
+# MAC naming (enx* via 73-usb-net-by-mac.link).
+#
+# Path parameters for host testability:
+#   C2S_CONFIGFS          configfs mountpoint (default /sys/kernel/config)
+#   C2S_SYS_CLASS_NET     net class directory (default /sys/class/net)
+#   C2S_IP_CMD            ip command binary   (default ip)
+#   C2S_RESCUE_NCM_ADDR   NCM rescue IP       (default 192.168.42.1)
+#   C2S_RESCUE_RNDIS_ADDR RNDIS rescue IP     (default 192.168.62.1)
+#   C2S_RESCUE_PREFIX     Subnet prefix       (default 24)
+
+set -u
+
+C2S_CONFIGFS="${C2S_CONFIGFS:-/sys/kernel/config}"
+C2S_SYS_CLASS_NET="${C2S_SYS_CLASS_NET:-/sys/class/net}"
+C2S_IP_CMD="${C2S_IP_CMD:-ip}"
+C2S_RESCUE_NCM_ADDR="${C2S_RESCUE_NCM_ADDR:-192.168.42.1}"
+C2S_RESCUE_RNDIS_ADDR="${C2S_RESCUE_RNDIS_ADDR:-192.168.62.1}"
+C2S_RESCUE_PREFIX="${C2S_RESCUE_PREFIX:-24}"
+
+# Device runtime: mount configfs if not already mounted
+if [ -d /sys/kernel ] && [ -d "${C2S_CONFIGFS}" ]; then
+    mountpoint -q "${C2S_CONFIGFS}" 2>/dev/null || \
+        mount -t configfs configfs "${C2S_CONFIGFS}" 2>/dev/null || true
+fi
+
+# If gadget skeleton was not created, try sourcing c2s-gadget.sh
+if [ ! -d "${C2S_CONFIGFS}/usb_gadget/c2s" ] && [ ! -d "${C2S_CONFIGFS}/usb_gadget/g1" ]; then
+    if [ -r /usr/lib/c2s-gadget.sh ]; then
+        # shellcheck source=/dev/null
+        . /usr/lib/c2s-gadget.sh
+        c2s_gadget_setup || true
+    fi
+fi
+
+assign_ip_and_up() {
+    _dev="$1"
+    _target_ip="$2"
+    _cidr="$3"
+
+    [ -z "$_dev" ] && return 0
+    [ -d "${C2S_SYS_CLASS_NET}/${_dev}" ] || return 0
+
+    # Only assign IP if not already configured on this interface
+    if ! "${C2S_IP_CMD}" -4 -o addr show dev "${_dev}" 2>/dev/null | grep -qw "${_target_ip}"; then
+        "${C2S_IP_CMD}" addr add "${_target_ip}/${_cidr}" dev "${_dev}" 2>/dev/null || true
+    fi
+    "${C2S_IP_CMD}" link set "${_dev}" up 2>/dev/null || true
+}
+
+ncm_if=""
+rndis_if=""
+
+# Method 1: Kernel configfs source of truth (drivers/usb/gadget/function/u_ether.c gether_get_ifname)
+# Returns actual netdev name even after udev rename
+for f in "${C2S_CONFIGFS}"/usb_gadget/*/functions/ncm.*/ifname; do
+    if [ -r "$f" ]; then
+        _cand=$(cat "$f" 2>/dev/null | tr -d '\r\n')
+        if [ -n "$_cand" ] && [ -d "${C2S_SYS_CLASS_NET}/${_cand}" ]; then
+            ncm_if="$_cand"
+            break
+        fi
+    fi
+done
+
+for f in "${C2S_CONFIGFS}"/usb_gadget/*/functions/rndis.*/ifname; do
+    if [ -r "$f" ]; then
+        _cand=$(cat "$f" 2>/dev/null | tr -d '\r\n')
+        if [ -n "$_cand" ] && [ -d "${C2S_SYS_CLASS_NET}/${_cand}" ]; then
+            rndis_if="$_cand"
+            break
+        fi
+    fi
+done
+
+[ -n "${ncm_if}" ] && assign_ip_and_up "${ncm_if}" "${C2S_RESCUE_NCM_ADDR}" "${C2S_RESCUE_PREFIX}"
+[ -n "${rndis_if}" ] && assign_ip_and_up "${rndis_if}" "${C2S_RESCUE_RNDIS_ADDR}" "${C2S_RESCUE_PREFIX}"
+
+# Method 2: Fallback scan in /sys/class/net (handles missing configfs, standard names, or enx* / DEVTYPE=gadget)
+for dev_path in "${C2S_SYS_CLASS_NET}"/*; do
+    [ -e "${dev_path}" ] || continue
+    iface="${dev_path##*/}"
+    [ "${iface}" = "lo" ] && continue
+    [ "${iface}" = "${ncm_if}" ] && continue
+    [ "${iface}" = "${rndis_if}" ] && continue
+
+    case "${iface}" in
+        ncm*|usb0)
+            if [ -z "${ncm_if}" ]; then
+                ncm_if="${iface}"
+                assign_ip_and_up "${iface}" "${C2S_RESCUE_NCM_ADDR}" "${C2S_RESCUE_PREFIX}"
+            fi
+            ;;
+        rndis*|usb1)
+            if [ -z "${rndis_if}" ]; then
+                rndis_if="${iface}"
+                assign_ip_and_up "${iface}" "${C2S_RESCUE_RNDIS_ADDR}" "${C2S_RESCUE_PREFIX}"
+            fi
+            ;;
+        enx*)
+            if [ -z "${ncm_if}" ]; then
+                ncm_if="${iface}"
+                assign_ip_and_up "${iface}" "${C2S_RESCUE_NCM_ADDR}" "${C2S_RESCUE_PREFIX}"
+            elif [ -z "${rndis_if}" ]; then
+                rndis_if="${iface}"
+                assign_ip_and_up "${iface}" "${C2S_RESCUE_RNDIS_ADDR}" "${C2S_RESCUE_PREFIX}"
+            fi
+            ;;
+        *)
+            if [ -f "${dev_path}/uevent" ] && grep -q '^DEVTYPE=gadget$' "${dev_path}/uevent" 2>/dev/null; then
+                if [ -z "${ncm_if}" ]; then
+                    ncm_if="${iface}"
+                    assign_ip_and_up "${iface}" "${C2S_RESCUE_NCM_ADDR}" "${C2S_RESCUE_PREFIX}"
+                elif [ -z "${rndis_if}" ]; then
+                    rndis_if="${iface}"
+                    assign_ip_and_up "${iface}" "${C2S_RESCUE_RNDIS_ADDR}" "${C2S_RESCUE_PREFIX}"
+                fi
+            fi
+            ;;
+    esac
+done
+
+exit 0

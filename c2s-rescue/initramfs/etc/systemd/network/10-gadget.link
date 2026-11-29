@@ -1,0 +1,5 @@
+[Match]
+OriginalName=ncm* rndis* usb*
+
+[Link]
+NamePolicy=keep kernel
