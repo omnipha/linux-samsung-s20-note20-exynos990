@@ -359,37 +359,34 @@ spawn_console_shell
 log "init done, entering PID 1 supervision loop"
 
 # -------------------------------------------------------- supervision
-# wait -n reaps any child (including ones reparented to PID 1). It
-# returns 127 when there is nothing to wait for, so the || sleep 1
-# keeps the loop from spinning.
+# Poll every second so triggers (/run/go-rootfs) and dead daemons are
+# serviced within ~1-2s without blocking indefinitely on running children.
 while :; do
     if [ -f /run/go-rootfs ]; then
         log "supervision: /run/go-rootfs trigger detected; attempting switch_root"
         rm -f /run/go-rootfs
         try_switch_root
     fi
-    wait -n 2>/dev/null || sleep 1
 
     if [ -n "$CONSOLE_PID" ] && ! kill -0 "$CONSOLE_PID" 2>/dev/null; then
         log "console shell exited; respawning"
-        sleep 1
         spawn_console_shell
     fi
 
     if [ -n "$DROPBEAR_PID" ] && ! kill -0 "$DROPBEAR_PID" 2>/dev/null; then
         log "dropbear exited; restarting"
-        sleep 1
         start_dropbear
     fi
 
     if [ -n "$TELNETD_PID" ] && ! kill -0 "$TELNETD_PID" 2>/dev/null; then
         if telnet_armed; then
             log "telnetd exited; restarting (debug mode still armed)"
-            sleep 1
             start_telnetd
         else
             log "telnetd exited and debug mode is not armed; staying down"
             TELNETD_PID=""
         fi
     fi
+
+    sleep 1
 done

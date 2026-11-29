@@ -47,7 +47,7 @@ ROLLBACK_INDEX="${C2S_ROLLBACK_INDEX:-13}"
 # lives in the tail of the partition, the image itself is padded to the
 # partition size.
 PARTITION_SIZE="${C2S_PARTITION_SIZE:-61865984}"
-CMDLINE="${C2S_CMDLINE:-androidboot.hardware=exynos990 androidboot.selinux=permissive loop.max_part=7}"
+CMDLINE="${C2S_CMDLINE:-androidboot.hardware=exynos990 androidboot.selinux=permissive loop.max_part=7 swiotlb=131072}"
 
 AVBTOOL="${C2S_AVBTOOL:-/home/gregor/.local/var/pmbootstrap/chroot_native/usr/bin/avbtool}"
 

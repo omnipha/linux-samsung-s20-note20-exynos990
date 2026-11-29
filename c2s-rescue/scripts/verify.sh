@@ -1452,6 +1452,21 @@ grep -q 'c2s-root' "${INIT}" \
 grep -q 'userdata' "${INIT}" \
 	&& ok "init: checks userdata partition" \
 	|| bad "init: userdata partition check missing"
+check "init: supervision loop does not block on wait -n" \
+	sh -c '! grep -A 25 "supervision: /run/go-rootfs" "$1" | grep -q "wait -n"' _ "${INIT}"
+check "init: supervision loop polls with sleep 1" \
+	sh -c 'grep -A 25 "supervision: /run/go-rootfs" "$1" | grep -q "sleep 1"' _ "${INIT}"
+
+# Negative control for supervision loop non-blocking gate
+_neg_sup=$(mktemp)
+sed '/supervision: \/run\/go-rootfs/a wait -n 2>/dev/null || sleep 1' "${INIT}" > "${_neg_sup}"
+if grep -A 25 "supervision: /run/go-rootfs" "${_neg_sup}" | grep -q "wait -n"; then
+	ok "supervision loop negative control: blocking wait -n is detected (gate is sensitive)"
+else
+	bad "supervision loop negative control failed: blocking wait -n was not detected"
+fi
+rm -f "${_neg_sup}"
+
 # Negative control for switch_root gate
 _neg_init=$(mktemp)
 grep -v 'switch_root' "${INIT}" > "${_neg_init}"
@@ -2690,6 +2705,22 @@ else
 	ok "exynos990_ufs_drvs post_link/pre_pwr_change negative control: unwanted hook presence is detected (gate is sensitive)"
 fi
 rm -f "${_neg_ufs_hooks}"
+
+check "CONFIG_SWIOTLB enabled for bounce buffers" require_cfg SWIOTLB y
+check "CONFIG_CMDLINE contains swiotlb=131072 for 256 MiB pool" require_cmdline_opt "swiotlb=131072"
+check "Image embeds swiotlb=131072 in its command line" \
+	grep -q "swiotlb=131072" "${IMG_STRINGS}"
+
+# Negative control for swiotlb=131072 in CONFIG_CMDLINE
+_neg_swiotlb_cfg=$(mktemp)
+sed "s/swiotlb=131072//g" "${CONFIG}" > "${_neg_swiotlb_cfg}"
+_neg_swiotlb_out=$(CONFIG="${_neg_swiotlb_cfg}" require_cmdline_opt "swiotlb=131072")
+rm -f "${_neg_swiotlb_cfg}"
+if printf '%s\n' "${_neg_swiotlb_out}" | grep -q "FAIL: CONFIG_CMDLINE lacks swiotlb=131072"; then
+	ok "swiotlb=131072 negative control: missing option is rejected (gate is sensitive)"
+else
+	bad "swiotlb=131072 negative control failed: missing option was not rejected: ${_neg_swiotlb_out}"
+fi
 
 # --------------------------------------------- stock DTBO overlay compatibility
 # sboot applies the stock dtbo.img entry for this board's hw_rev onto our dt

@@ -2312,5 +2312,39 @@ AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FD
 * Gate: `exynos990_ufs_drvs` has `iocc_mask = UFS_EXYNOS990_SHARABLE`.
 * Negative controls verified for all gates.
 
+### Device Test Result (diag22d)
+A single 6 GiB sequential read of `/dev/sda32` ran cleanly without `SYSTEM_BUS_FATAL_ERROR` (0x20000) or OCS errors. Under 3 parallel 6 GiB reads, one `dd` stalled at position 4076863488 in `page_cache_ra_unbounded` (state `R`), triggering RCU stalls on CPU 7, and subsequent `try_switch_root` blocked in state `D` (`blkdev_llseek`). With 10 GiB of RAM residing above 4 GiB, all UFS DMA transfers must bounce through SWIOTLB. The default 64 MiB SWIOTLB pool (32,768 slabs of 2 KiB) was easily exhausted by 3 parallel streams saturating the 32-slot UFS queue depth (32 × up to 4 MiB), causing buffer starvation and read stalls. In addition, the PID 1 supervision loop in `/init` used blocking `wait -n`, preventing `/run/go-rootfs` from being detected until a child process exited.
+
+---
+
+## Candidate diag23 (Issue #20): SWIOTLB 256 MiB Expansion & Responsive Supervision Loop
+
+### Objective
+1. **Supervision Loop Fix:** Replace blocking `wait -n` with 1-second polling (`sleep 1`) in `c2s-rescue/initramfs/init` so that `/run/go-rootfs` triggers are processed within ~1-2 seconds even while long-running background daemons (Dropbear, console shell) remain active.
+2. **SWIOTLB Pool Size Expansion (256 MiB):** Add `swiotlb=131072` (131,072 slabs of 2 KiB = 256 MiB) to `CONFIG_CMDLINE` in `c2s_rescue_defconfig` and default `CMDLINE` in `package-bootimg.sh`. Provides 4× the bounce buffering capacity of the default 64 MiB pool, comfortably accommodating UFS queue depth (32 tags) × 4 MiB multi-stream readahead across parallel readers without buffer starvation.
+3. **Pstore/Ramoops Check:** Verified `arch/arm64/boot/dts/exynos/exynos990-c2s.dts`. No `ramoops` or `pstore` node exists in the c2s DT; refrained from inventing a new reservation per instructions.
+4. **Retained Settings:** Maintained 32-bit DMA mask (`dma_set_mask_and_coherent(hba->dev, DMA_BIT_MASK(32))`), HS Gear 3 capping (`limit-hs-gear = <3>`, `exynos_ufs_get_hs_gear()`), and stock IO coherency (`dma-coherent`, `iocc_mask = 0x00c00000`).
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag23-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag23, signed) | 61,865,984 B | `897053d9423a7eea83cad766b74e0388db7583e16b3560ef8605d9cd9dc8c70e` |
+| `Image` (diag23) | 14,961,152 B | `222cf5a850af6587c43b7df4edc7b1f7b83d3d7dbcdc3f43365f2ad5bc00167f` |
+| `DTB` | 149,168 B | `403c0a6e68b1dd19c1ff2a4a203d644171da3e7a48c7b9104aa4e932d8e35a1a` |
+| `initramfs` | 3,375,005 B | `a6ce17d9fe489411a3e8734aa1ff23f02c6793531e51dad56711237c781f7798` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 149,168 B == kbuild DTB.
+
+### Verification
+* `verify.sh`: **445 passed, 0 failed**.
+* Gate: `init: supervision loop does not block on wait -n`.
+* Gate: `init: supervision loop polls with sleep 1`.
+* Gate: `CONFIG_SWIOTLB enabled for bounce buffers`.
+* Gate: `CONFIG_CMDLINE contains swiotlb=131072 for 256 MiB pool`.
+* Gate: `Image embeds swiotlb=131072 in its command line`.
+* Negative controls verified for all new gates.
+
+
 
 
