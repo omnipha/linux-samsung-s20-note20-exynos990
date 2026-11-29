@@ -77,7 +77,8 @@ for s in ARCH_EXYNOS USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_RNDIS
          INPUT_TOUCHSCREEN TOUCHSCREEN_S6SY761 \
          DRM DRM_SIMPLEDRM DRM_FBDEV_EMULATION DRM_PANFROST \
          EXT4_FS EXT4_FS_POSIX_ACL CGROUPS CGROUP_PIDS CGROUP_DEVICE \
-         CGROUP_CPUACCT CGROUP_SCHED AUTOFS_FS SECCOMP SWIOTLB; do
+         CGROUP_CPUACCT CGROUP_SCHED AUTOFS_FS SECCOMP SWIOTLB \
+         PSTORE PSTORE_CONSOLE PSTORE_PMSG PSTORE_RAM; do
 	require_cfg "$s" y
 done
 # Negative control for CONFIG_EXT4_FS gate: prove that an unset CONFIG_EXT4_FS
@@ -225,6 +226,17 @@ if printf '%s\n' "${_neg_panfrost_out}" | grep -q "FAIL: CONFIG_DRM_PANFROST"; t
 	ok "CONFIG_DRM_PANFROST negative control: unset symbol is rejected (gate is sensitive)"
 else
 	bad "CONFIG_DRM_PANFROST negative control failed: ${_neg_panfrost_out}"
+fi
+# Negative control for CONFIG_PSTORE_RAM gate (diag28b, issue #23):
+_neg_pstore_cfg=$(mktemp)
+grep -v "^CONFIG_PSTORE_RAM=" "${CONFIG}" > "${_neg_pstore_cfg}"
+echo "# CONFIG_PSTORE_RAM is not set" >> "${_neg_pstore_cfg}"
+_neg_pstore_out=$(CONFIG="${_neg_pstore_cfg}" require_cfg PSTORE_RAM y)
+rm -f "${_neg_pstore_cfg}"
+if printf '%s\n' "${_neg_pstore_out}" | grep -q "FAIL: CONFIG_PSTORE_RAM"; then
+	ok "CONFIG_PSTORE_RAM negative control: unset symbol is rejected (gate is sensitive)"
+else
+	bad "CONFIG_PSTORE_RAM negative control failed: ${_neg_pstore_out}"
 fi
 require_cfg CMDLINE_FORCE y
 require_cfg PANIC_TIMEOUT 0
@@ -2466,6 +2478,73 @@ else
 	ok "Exynos990 PD always-on negative control: missing GENPD_FLAG_ALWAYS_ON is rejected (gate is sensitive)"
 fi
 rm -f "${_neg_pd_src}"
+# diag28b (issue #23): prove ramoops@eb308000 is configured in stock debug_snapshot/log_pstore region with no-map
+_check_ramoops_dtb() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+for n in root.walk():
+    if n.path == '/reserved-memory/ramoops@eb308000':
+        comp = fdt.s(n.prop('compatible')) if n.prop('compatible') is not None else ''
+        reg = fdt.cells(n.prop('reg')) if n.prop('reg') is not None else []
+        rec = fdt.cells(n.prop('record-size')) if n.prop('record-size') is not None else []
+        con = fdt.cells(n.prop('console-size')) if n.prop('console-size') is not None else []
+        pms = fdt.cells(n.prop('pmsg-size')) if n.prop('pmsg-size') is not None else []
+        if comp != 'ramoops':
+            print('BAD compatible=%r' % (comp,))
+            sys.exit(1)
+        if reg != [0x0, 0xeb308000, 0x100000]:
+            print('BAD reg=%s' % (reg,))
+            sys.exit(1)
+        if n.prop('no-map') is None:
+            print('BAD ramoops@eb308000 missing no-map')
+            sys.exit(1)
+        if rec != [0x20000] or con != [0x80000] or pms != [0x20000]:
+            print('BAD sizes rec=%s con=%s pmsg=%s' % (rec, con, pms))
+            sys.exit(1)
+        print('OK /reserved-memory/ramoops@eb308000 (1 MiB, no-map, rec=128K con=512K pmsg=128K)')
+        sys.exit(0)
+print('BAD /reserved-memory/ramoops@eb308000 not found')
+sys.exit(1)
+PYEOF
+}
+_ramoops_out=$(_check_ramoops_dtb "${DTB}" 2>&1) && \
+	ok "DT ramoops gate (diag28b, issue #23): ${_ramoops_out}" || \
+	bad "DT ramoops gate (diag28b, issue #23) failed: ${_ramoops_out}"
+# Negative controls for DT ramoops gate: prove missing no-map and missing compatible are rejected
+_neg_ram_dts=$(mktemp)
+_neg_ram_dtb=$(mktemp)
+python3 - "${DTB_TXT}" "${_neg_ram_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return re.sub(r'\s*no-map;', '', m.group(0), count=1)
+out, n = re.subn(r'ramoops@eb308000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'ramoops@eb308000 block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_ram_dtb}" "${_neg_ram_dts}" 2>/dev/null
+if _neg_out=$(_check_ramoops_dtb "${_neg_ram_dtb}" 2>&1); then
+	bad "DT ramoops negative control (missing no-map) failed: ${_neg_out}"
+else
+	ok "DT ramoops negative control: missing no-map on ramoops@eb308000 is rejected (gate is sensitive)"
+fi
+python3 - "${DTB_TXT}" "${_neg_ram_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+out, n = re.subn(r'ramoops@eb308000\s*\{[^}]*\}', '', txt, count=1)
+assert n == 1, 'ramoops@eb308000 block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_ram_dtb}" "${_neg_ram_dts}" 2>/dev/null
+if _neg_out=$(_check_ramoops_dtb "${_neg_ram_dtb}" 2>&1); then
+	bad "DT ramoops negative control (missing node) failed: ${_neg_out}"
+else
+	ok "DT ramoops negative control: missing ramoops@eb308000 node is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_ram_dts}" "${_neg_ram_dtb}"
 # Negative control for pd_g3d DT gate: prove missing power domain is detected
 _neg_pd_dts=$(mktemp)
 grep -v "samsung,exynos990-pd" "${DTB_TXT}" > "${_neg_pd_dts}"

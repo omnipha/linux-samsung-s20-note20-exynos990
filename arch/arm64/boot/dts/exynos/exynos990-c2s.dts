@@ -238,8 +238,24 @@
 			no-map;
 		};
 
-		debug_snapshot_low: debug_snapshot@eb308000 {
-			reg = <0x0 0xeb308000 0x1f08000>;
+		ramoops@eb308000 {
+			compatible = "ramoops";
+			/*
+			 * Stock c2s DT debug_snapshot/log_pstore base (0xeb308000,
+			 * extending into adjacent log_s2d at 0xeb310000; total 1 MiB).
+			 * Preserves full no-map coverage of 0xeb308000..0xed210000
+			 * (diag28b, issue #23, related #21, #22).
+			 */
+			reg = <0x0 0xeb308000 0x100000>;
+			no-map;
+			record-size = <0x20000>;
+			console-size = <0x80000>;
+			pmsg-size = <0x20000>;
+			ecc-size = <0>;
+		};
+
+		debug_snapshot_low: debug_snapshot@eb408000 {
+			reg = <0x0 0xeb408000 0x1e08000>;
 			no-map;
 		};
 
