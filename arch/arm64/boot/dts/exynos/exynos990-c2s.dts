@@ -176,6 +176,192 @@
 			reg = <0x0 0xf7fb0000 0x2a50000>;
 			no-map;
 		};
+
+		/*
+		 * Stock firmware reserved-memory regions (issue #20, diag23).
+		 * Measured from TWRP stock 4.19 /proc/iomem and stock DT.
+		 * Prevents Linux buddy allocator from allocating slab/buffers
+		 * in firmware/S2MPU-protected regions.
+		 */
+		ect@90000000 {
+			reg = <0x0 0x90000000 0x4b000>;
+			no-map;
+		};
+
+		mm_debug@91200000 {
+			reg = <0x0 0x91200000 0x1000000>;
+			no-map;
+		};
+
+		secure_camera: secure_camera@96000000 {
+			reg = <0x0 0x96000000 0x3200000>;
+			no-map;
+		};
+
+		el3mon_reserve: el3mon_reserve@bab00000 {
+			reg = <0x0 0xbab00000 0x5500000>;
+			no-map;
+		};
+
+		el2_code: el2_code@c1400000 {
+			reg = <0x0 0xc1400000 0x200000>;
+			no-map;
+		};
+
+		s2mpu_table: s2mpu_table@c1800000 {
+			reg = <0x0 0xc1800000 0x300000>;
+			no-map;
+		};
+
+		seclog_mem: seclog_mem@c3000000 {
+			reg = <0x0 0xc3000000 0x80000>;
+			no-map;
+		};
+
+		cp_rmem_2: cp_rmem_2@d0000000 {
+			reg = <0x0 0xd0000000 0x4000000>;
+			no-map;
+		};
+
+		fw_reserved_d76: fw_reserved@d7600000 {
+			reg = <0x0 0xd7600000 0x2a00000>;
+			no-map;
+		};
+
+		fw_reserved_da8: fw_reserved@da800000 {
+			reg = <0x0 0xda800000 0x5800000>;
+			no-map;
+		};
+
+		fw_reserved_e68: fw_reserved@e6800000 {
+			reg = <0x0 0xe6800000 0x4800000>;
+			no-map;
+		};
+
+		debug_snapshot_low: debug_snapshot@eb308000 {
+			reg = <0x0 0xeb308000 0x1f08000>;
+			no-map;
+		};
+
+		camera_rmem: camera_rmem@ed210000 {
+			reg = <0x0 0xed210000 0x100000>;
+			no-map;
+		};
+
+		teegris_rmem: teegris_rmem@ed310000 {
+			reg = <0x0 0xed310000 0x2000>;
+			no-map;
+		};
+
+		cp_rmem: cp_rmem@f0000000 {
+			reg = <0x0 0xf0000000 0x800000>;
+			no-map;
+		};
+
+		abox_pci_rmem: abox_pci_rmem@f4200000 {
+			reg = <0x0 0xf4200000 0x800000>;
+			no-map;
+		};
+
+		cp_msi_rmem: cp_msi_rmem@f6200000 {
+			reg = <0x0 0xf6200000 0x1000>;
+			no-map;
+		};
+
+		wifi_msi_rmem: wifi_msi_rmem@f7200000 {
+			reg = <0x0 0xf7200000 0x1000>;
+			no-map;
+		};
+
+		debug_snapshot: debug_snapshot@fd900000 {
+			reg = <0x0 0xfd900000 0x2700000>;
+			no-map;
+		};
+
+		sec_rdx_bootdev: sec_rdx_bootdev@880000000 {
+			reg = <0x8 0x80000000 0xad00000>;
+			no-map;
+		};
+
+		fw_reserved_9f0c: fw_reserved@9f0c00000 {
+			reg = <0x9 0xf0c00000 0x2120000>;
+			no-map;
+		};
+
+		fw_reserved_9f2e: fw_reserved@9f2e00000 {
+			reg = <0x9 0xf2e00000 0x200000>;
+			no-map;
+		};
+
+		fw_reserved_9f31a: fw_reserved@9f31a0000 {
+			reg = <0x9 0xf31a0000 0xbe60000>;
+			no-map;
+		};
+
+		fw_reserved_9ff0dc: fw_reserved@9ff0dc000 {
+			reg = <0x9 0xff0dc000 0x1000>;
+			no-map;
+		};
+
+		fw_reserved_9ff0dd: fw_reserved@9ff0dd000 {
+			reg = <0x9 0xff0dd000 0xc0000>;
+			no-map;
+		};
+
+		fw_reserved_9ff19f: fw_reserved@9ff19f000 {
+			reg = <0x9 0xff19f000 0x1000>;
+			no-map;
+		};
+
+		fw_reserved_9ff1a0: fw_reserved@9ff1a0000 {
+			reg = <0x9 0xff1a0000 0x1000>;
+			no-map;
+		};
+
+		fw_reserved_9ff1a1: fw_reserved@9ff1a1000 {
+			reg = <0x9 0xff1a1000 0x1000>;
+			no-map;
+		};
+
+		fw_reserved_9ff1a2: fw_reserved@9ff1a2000 {
+			reg = <0x9 0xff1a2000 0x3000>;
+			no-map;
+		};
+
+		fw_reserved_9ff1a5: fw_reserved@9ff1a5000 {
+			reg = <0x9 0xff1a5000 0x3000>;
+			no-map;
+		};
+
+		fw_reserved_9ff1a8: fw_reserved@9ff1a8000 {
+			reg = <0x9 0xff1a8000 0x24a000>;
+			no-map;
+		};
+
+		fw_reserved_9ff3f2: fw_reserved@9ff3f2000 {
+			reg = <0x9 0xff3f2000 0xe000>;
+			no-map;
+		};
+
+		fw_reserved_9ff4: fw_reserved@9ff400000 {
+			reg = <0x9 0xff400000 0xc00000>;
+			no-map;
+		};
+
+		fw_reserved_a0e8: fw_reserved@a0e800000 {
+			reg = <0xa 0x0e800000 0x1800000>;
+			no-map;
+		};
+
+		fw_reserved_adb3: fw_reserved@adb300000 {
+			reg = <0xa 0xdb300000 0x23400000>;
+			no-map;
+		};
+
+		el2_earlymem: el2_earlymem@afe800000 {
+			reg = <0xa 0xfe800000 0x1800000>;
+			no-map;
+		};
 	};
 
 	gpio-keys {
