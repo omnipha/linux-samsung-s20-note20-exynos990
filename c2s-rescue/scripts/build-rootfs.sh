@@ -234,24 +234,44 @@ if [ ! -d /sys/kernel/config/usb_gadget/g1 ]; then
 fi
 
 # Ensure NCM and RNDIS have their rescue IPs assigned and are up
-for iface in ncm0 usb0; do
-    if [ -d "/sys/class/net/${iface}" ]; then
-        ip addr add 192.168.42.1/24 dev "${iface}" 2>/dev/null || true
-        ip link set "${iface}" up 2>/dev/null || true
-        break
-    fi
-done
-
-for iface in rndis0 usb1; do
-    if [ -d "/sys/class/net/${iface}" ]; then
-        ip addr add 192.168.62.1/24 dev "${iface}" 2>/dev/null || true
-        ip link set "${iface}" up 2>/dev/null || true
-        break
-    fi
+# Handles standard names (ncm*, rndis*, usb*) and predictable udev names (enx*)
+for iface in $(ls -1 /sys/class/net 2>/dev/null); do
+    [ "$iface" = "lo" ] && continue
+    case "$iface" in
+        ncm*|usb0)
+            ip addr add 192.168.42.1/24 dev "${iface}" 2>/dev/null || true
+            ip link set "${iface}" up 2>/dev/null || true
+            ;;
+        rndis*|usb1)
+            ip addr add 192.168.62.1/24 dev "${iface}" 2>/dev/null || true
+            ip link set "${iface}" up 2>/dev/null || true
+            ;;
+        enx*)
+            if ! ip -4 addr show dev "${iface}" | grep -q "192.168."; then
+                if ! ip -4 addr show | grep -q "192.168.42.1"; then
+                    ip addr add 192.168.42.1/24 dev "${iface}" 2>/dev/null || true
+                elif ! ip -4 addr show | grep -q "192.168.62.1"; then
+                    ip addr add 192.168.62.1/24 dev "${iface}" 2>/dev/null || true
+                fi
+                ip link set "${iface}" up 2>/dev/null || true
+            fi
+            ;;
+    esac
 done
 exit 0
 EOF
 sudo -n chmod 0755 "${MNT}/usr/sbin/c2s-gadget-init"
+
+# Systemd link rule: keep kernel names for USB gadget network interfaces
+sudo -n mkdir -p "${MNT}/etc/systemd/network"
+sudo -n tee "${MNT}/etc/systemd/network/10-gadget.link" > /dev/null <<'EOF'
+[Match]
+Driver=cdc_ncm rndis
+OriginalName=ncm* rndis* usb*
+
+[Link]
+NamePolicy=keep kernel
+EOF
 
 sudo -n tee "${MNT}/etc/systemd/system/c2s-gadget.service" > /dev/null <<'EOF'
 [Unit]
@@ -284,9 +304,19 @@ sudo -n tee "${MNT}/etc/systemd/system/ssh.service.d/10-runtime-dir.conf" > /dev
 ExecStartPre=/bin/mkdir -p -m 0755 /run/sshd
 EOF
 
-# Install dropbear fallback binary and service on port 2222
-DROPBEAR_SRC="/tmp/opencode/c2s-diag20-out/work/dropbear-src/dropbear"
-if [ -f "${DROPBEAR_SRC}" ]; then
+# Forward journal logs to kmsg so they stream over USB ACM console (/dev/ttyGS0)
+sudo -n mkdir -p "${MNT}/etc/systemd/journald.conf.d"
+sudo -n tee "${MNT}/etc/systemd/journald.conf.d/10-kmsg-forward.conf" > /dev/null <<'EOF'
+[Journal]
+ForwardToKmsg=yes
+ForwardToConsole=yes
+TTYPath=/dev/console
+EOF
+
+# Install dropbear fallback binary and service on port 2222 (wildcard bind)
+DROPBEAR_SRC="${DROPBEAR_SRC:-/tmp/opencode/c2s-diag20-out/work/dropbear-src/dropbear}"
+[ -f "${DROPBEAR_SRC}" ] || DROPBEAR_SRC=$(find /tmp/opencode -name dropbear -type f -perm /111 2>/dev/null | head -n 1)
+if [ -n "${DROPBEAR_SRC}" ] && [ -f "${DROPBEAR_SRC}" ]; then
     sudo -n cp "${DROPBEAR_SRC}" "${MNT}/usr/sbin/dropbear-static"
     sudo -n chmod 0755 "${MNT}/usr/sbin/dropbear-static"
     sudo -n tee "${MNT}/etc/systemd/system/dropbear-emergency.service" > /dev/null <<'EOF'
@@ -297,7 +327,7 @@ Before=ssh.service
 
 [Service]
 Type=forking
-ExecStart=/usr/sbin/dropbear-static -R -E -b /etc/issue -p 192.168.42.1:2222 -p 192.168.62.1:2222
+ExecStart=/usr/sbin/dropbear-static -R -E -b /etc/issue -p 2222
 Restart=always
 
 [Install]

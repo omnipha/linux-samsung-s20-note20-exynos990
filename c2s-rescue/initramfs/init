@@ -288,10 +288,17 @@ try_switch_root() {
         mount -o move /dev "${newroot}/dev" 2>/dev/null || true
         mount -o move /proc "${newroot}/proc" 2>/dev/null || true
         mount -o move /sys "${newroot}/sys" 2>/dev/null || true
+        mount -o move /run "${newroot}/run" 2>/dev/null || true
 
-        log "switch_root: executing switch_root to /sbin/init on ${target}"
-        exec switch_root "${newroot}" /sbin/init
-        log "switch_root: exec switch_root failed! Falling back to rescue"
+        log "switch_root: executing switch_root -c /dev/console to /sbin/init on ${target}"
+        sync
+        exec switch_root -c /dev/console "${newroot}" /sbin/init
+        log "switch_root: exec switch_root failed! Moving mountpoints back and falling back to rescue"
+        mount -o move "${newroot}/dev" /dev 2>/dev/null || true
+        mount -o move "${newroot}/proc" /proc 2>/dev/null || true
+        mount -o move "${newroot}/sys" /sys 2>/dev/null || true
+        mount -o move "${newroot}/run" /run 2>/dev/null || true
+        umount "${newroot}" 2>/dev/null || true
         start_dropbear
     else
         log "switch_root: rootfs on ${target} not mounted within ${timeout}s; falling back to rescue mode"
