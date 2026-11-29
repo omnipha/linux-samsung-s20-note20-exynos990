@@ -56,12 +56,30 @@ fi
 echo "== capturing ${DEV} -> ${OUT}"
 echo "== host timestamps are added by this script; device lines keep the"
 echo "== kernel <N> prefix (printk) or the 'c2s-rescue:' prefix (init)"
-# raw mode: no line discipline mangling, no echo, binary-safe
-stty -F "${DEV}" raw -echo -echoe -echok -echoctl -echoke -hupcl \
-	baudrate 115200 cs8 -cstopb -parenb 2> /dev/null || true
-exec 3< "${DEV}"
-trap 'exec 3<&-; echo; echo "== capture closed: ${OUT} ($(stat -c %s "${OUT}" 2>/dev/null || echo 0) bytes)"; exit 0' INT TERM
-while IFS= read -r -u 3 line; do
-	printf '%s %s\n' "$(date -u +%H:%M:%S)" "${line}" >> "${OUT}"
-	echo "${line}"
+
+trap 'echo; echo "== capture closed: ${OUT} ($(stat -c %s "${OUT}" 2>/dev/null || echo 0) bytes)"; exit 0' INT TERM
+
+while true; do
+	if [ -c "${DEV}" ]; then
+		# raw mode: no line discipline mangling, no echo, binary-safe
+		stty -F "${DEV}" raw -echo -echoe -echok -echoctl -echoke -hupcl \
+			baudrate 115200 cs8 -cstopb -parenb 2> /dev/null || true
+		exec 3< "${DEV}"
+		while IFS= read -r -u 3 line; do
+			printf '%s %s\n' "$(date -u +%H:%M:%S)" "${line}" >> "${OUT}"
+			echo "${line}"
+		done
+		exec 3<&- 2>/dev/null || true
+	fi
+	sleep 0.5
+	# If DEV disappeared, try to find it again
+	if [ ! -c "${DEV}" ]; then
+		for d in /dev/ttyACM* /dev/ttyUSB*; do
+			if [ -c "${d}" ]; then
+				DEV="${d}"
+				echo "== reconnected to ${DEV}"
+				break
+			fi
+		done
+	fi
 done

@@ -2411,3 +2411,43 @@ AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FD
 
 
 
+
+### Hardware Test Result (diag24)
+* **Status**: Hardware test conducted 29.11., 10:26–10:35 (MB008). 1x 6 GiB and 3x parallel 6 GiB reads completed cleanly (`1536+0 records out`, `done`), with 0 hits on `saved_err|OCS|fatal|dev_reset` and 0 RCU stalls.
+* **Transition Issue**: Triggering `/usr/sbin/c2s-go-rootfs` resulted in lost ping and SSH on both USB subnets (`192.168.42.1` / `192.168.62.1`), while the USB gadget remained enumerated on host and the panel showed the standing Samsung logo. Rootfs/systemd boot was unconfirmed.
+
+---
+
+## Candidate diag25 (Issues #8, #21): Rootfs Handoff Instrumentation & Recovery
+
+### Objective
+Resolve observability and resiliency gaps during the transition from rescue initramfs to persistent Debian rootfs (`/dev/sda32`):
+1. **Move `/run` mount across `switch_root`**: `mount -o move /run "${newroot}/run"` in `init` passes early runtime tmpfs to systemd per initramfs specification.
+2. **Reopen console on `switch_root`**: Invoke `exec switch_root -c /dev/console "${newroot}" /sbin/init` so stdio is cleanly attached to `/dev/console` in the new root.
+3. **Fail-safe fallback in initramfs**: If `exec switch_root` returns or fails, mounts are moved back (`/dev`, `/proc`, `/sys`, `/run`), `/sysroot` is unmounted, and dropbear is restarted so the device recovers to rescue mode instead of hanging.
+4. **Operator transition warning**: In `c2s-go-rootfs`, notify the operator that rescue dropbear on port 22 is terminating and emergency dropbear on port 2222 / USB serial ACM will be available.
+5. **Dynamic interface discovery in `c2s-gadget-init`**: Handle predictable naming (`enx*`) alongside standard names (`ncm*`, `rndis*`, `usb*`), assigning `192.168.42.1/24` and `192.168.62.1/24` reliably.
+6. **Preserve kernel interface names**: Install `/etc/systemd/network/10-gadget.link` with `NamePolicy=keep kernel` for USB gadget drivers (`cdc_ncm`, `rndis`).
+7. **Emergency Dropbear wildcard bind**: Configure `dropbear-emergency.service` with `-p 2222` (binding `0.0.0.0:2222`) so it starts immediately without requiring static IP pre-assignment.
+8. **Forward journal logs to kmsg / console**: Enable `ForwardToKmsg=yes` and `ForwardToConsole=yes` in `/etc/systemd/journald.conf.d/10-kmsg-forward.conf` to stream Debian startup and error logs over `/dev/ttyGS0` (ACM console).
+9. **Auto-reconnect USB console capture**: Add auto-reconnect loop to `capture-usb-console.sh` to capture logs across USB re-enumeration.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag25-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag25, signed) | 61,865,984 B | `2739c59560d42a0919f7e38793d1d3dcb651fabf9acda2faf39415ef5df7a416` |
+| `Image` (diag25) | 14,961,152 B | `21bac9b0246dea921525970779135ec4f92a0d2804d0e6d3405f1fca7b71166f` |
+| `DTB` | 154,437 B | `ac70815693a9f531632aa0ed2df48fdd3e9c73737b804552dfcf8d955fae3983` |
+| `initramfs` | 3,375,035 B | `5496dcfa69255f656c520e7466211e431e25860b4b49ff965dd0dc88d999c1b0` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 154,437 B == kbuild DTB.
+
+### Verification
+* `verify.sh`: **447 passed, 0 failed**.
+* Gate: `init: exec switch_root with -c /dev/console present`.
+* Gate: `init: moves /run to rootfs during switch_root`.
+* Gate: `build-rootfs.sh: configures 10-gadget.link to keep kernel names`.
+* Gate: `build-rootfs.sh: configures journald kmsg forwarding`.
+* Gate: `build-rootfs.sh: emergency dropbear uses wildcard port 2222`.
+* Negative controls verified for all gates.

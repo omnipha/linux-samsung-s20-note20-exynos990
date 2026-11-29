@@ -1443,9 +1443,12 @@ section "switch_root logic (issue #8)"
 grep -q 'try_switch_root' "${INIT}" \
 	&& ok "init: try_switch_root present" \
 	|| bad "init: try_switch_root missing"
-grep -q 'switch_root "${newroot}" /sbin/init' "${INIT}" \
-	&& ok "init: exec switch_root present" \
-	|| bad "init: exec switch_root missing"
+grep -q 'switch_root -c /dev/console "${newroot}" /sbin/init' "${INIT}" \
+	&& ok "init: exec switch_root with -c /dev/console present" \
+	|| bad "init: exec switch_root with -c /dev/console missing"
+grep -q 'mount -o move /run "${newroot}/run"' "${INIT}" \
+	&& ok "init: moves /run to rootfs during switch_root" \
+	|| bad "init: missing /run move during switch_root"
 grep -q 'c2s-root' "${INIT}" \
 	&& ok "init: checks for c2s-root label" \
 	|| bad "init: c2s-root label check missing"
@@ -1470,12 +1473,22 @@ rm -f "${_neg_sup}"
 # Negative control for switch_root gate
 _neg_init=$(mktemp)
 grep -v 'switch_root' "${INIT}" > "${_neg_init}"
-if ! grep -q 'switch_root "${newroot}" /sbin/init' "${_neg_init}"; then
+if ! grep -q 'switch_root -c /dev/console "${newroot}" /sbin/init' "${_neg_init}"; then
 	ok "switch_root negative control: missing switch_root is detected (gate is sensitive)"
 else
 	bad "switch_root negative control failed"
 fi
 rm -f "${_neg_init}"
+
+# Negative control for /run move gate
+_neg_run=$(mktemp)
+grep -v '/run "${newroot}/run"' "${INIT}" > "${_neg_run}"
+if ! grep -q 'mount -o move /run "${newroot}/run"' "${_neg_run}"; then
+	ok "/run move negative control: missing /run move is detected (gate is sensitive)"
+else
+	bad "/run move negative control failed"
+fi
+rm -f "${_neg_run}"
 
 # ------------------------------------------------ rootfs builder (issue #8)
 section "rootfs builder (issue #8)"
@@ -1503,6 +1516,15 @@ grep -q 'sudoers.d/90-rescue' "${ROOTFS_SCRIPT}" \
 grep -q 'c2s-flash-boot' "${ROOTFS_SCRIPT}" \
 	&& ok "build-rootfs.sh: installs c2s-flash-boot in rootfs" \
 	|| bad "build-rootfs.sh: c2s-flash-boot installation missing"
+grep -q '10-gadget.link' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: configures 10-gadget.link to keep kernel names" \
+	|| bad "build-rootfs.sh: 10-gadget.link missing"
+grep -q 'ForwardToKmsg=yes' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: configures journald kmsg forwarding" \
+	|| bad "build-rootfs.sh: journald kmsg forwarding missing"
+grep -q 'dropbear-static.*-p 2222' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: emergency dropbear uses wildcard port 2222" \
+	|| bad "build-rootfs.sh: emergency dropbear wildcard bind missing"
 
 # Negative control for build-rootfs gate
 _neg_rootfs=$(mktemp)
@@ -1513,6 +1535,16 @@ else
 	bad "build-rootfs.sh negative control failed"
 fi
 rm -f "${_neg_rootfs}"
+
+# Negative control for emergency dropbear wildcard bind gate
+_neg_db=$(mktemp)
+grep -v 'dropbear-static.*-p 2222' "${ROOTFS_SCRIPT}" > "${_neg_db}"
+if ! grep -q 'dropbear-static.*-p 2222' "${_neg_db}"; then
+	ok "emergency dropbear wildcard bind negative control: non-wildcard is detected (gate is sensitive)"
+else
+	bad "emergency dropbear wildcard bind negative control failed"
+fi
+rm -f "${_neg_db}"
 
 # ------------------------------------------------ boot menu logic (init)
 section "boot menu logic (telnet never default)"
