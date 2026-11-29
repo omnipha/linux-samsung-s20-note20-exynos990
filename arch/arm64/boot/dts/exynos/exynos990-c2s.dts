@@ -532,4 +532,9 @@
 &gpu {
 	mali-supply = <&g3d_reg>;
 	operating-points-v2 = <&gpu_opp_table>;
+	/*
+	 * diag27 (issue #22): disable GPU node (single variable) to isolate
+	 * post-switch_root hang at "gpu soft reset timed out, attempting hard reset".
+	 */
+	status = "disabled";
 };

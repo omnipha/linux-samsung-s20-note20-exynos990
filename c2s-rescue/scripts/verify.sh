@@ -2364,6 +2364,67 @@ check "regulator-g3d present" \
 	grep -q "s_vdd_buck1" "${DTB_TXT}"
 check "gpu_opp_table present" \
 	grep -q "opp-table-gpu" "${DTB_TXT}"
+# diag27 (issue #22): prove /soc@0/gpu@18500000 is disabled in the compiled DTB
+_check_gpu_disabled() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+for n in root.walk():
+    if n.path == '/soc@0/gpu@18500000':
+        st = n.prop('status')
+        val = fdt.s(st) if st is not None else '<absent>'
+        if val == 'disabled':
+            print('OK /soc@0/gpu@18500000 status="disabled"')
+            sys.exit(0)
+        print('BAD /soc@0/gpu@18500000 status=%r, want "disabled"' % (val,))
+        sys.exit(1)
+print('BAD /soc@0/gpu@18500000 node not found')
+sys.exit(1)
+PYEOF
+}
+_gpu_dis_out=$(_check_gpu_disabled "${DTB}" 2>&1) && \
+	ok "DT GPU disabled gate (diag27, issue #22): ${_gpu_dis_out}" || \
+	bad "DT GPU disabled gate (diag27, issue #22) failed: ${_gpu_dis_out}"
+# Negative controls for DT GPU disabled gate: prove status="okay" and omitted status are rejected
+_neg_gpu_en_dts=$(mktemp)
+_neg_gpu_en_dtb=$(mktemp)
+python3 - "${DTB_TXT}" "${_neg_gpu_en_dts}" "okay" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+mode = sys.argv[3]
+def repl(m):
+    block = m.group(0)
+    if mode == 'okay':
+        return re.sub(r'status\s*=\s*"disabled";', 'status = "okay";', block, count=1)
+    return re.sub(r'\s*status\s*=\s*"disabled";', '', block, count=1)
+out, n = re.subn(r'gpu@18500000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'gpu@18500000 block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_gpu_en_dtb}" "${_neg_gpu_en_dts}" 2>/dev/null
+if _neg_gpu_en_out=$(_check_gpu_disabled "${_neg_gpu_en_dtb}" 2>&1); then
+	bad "DT GPU disabled negative control (status=okay) failed: gate unexpectedly passed (${_neg_gpu_en_out})"
+else
+	ok "DT GPU disabled negative control: status=\"okay\" on gpu@18500000 is rejected (gate is sensitive)"
+fi
+python3 - "${DTB_TXT}" "${_neg_gpu_en_dts}" "absent" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return re.sub(r'\s*status\s*=\s*"disabled";', '', m.group(0), count=1)
+out, n = re.subn(r'gpu@18500000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'gpu@18500000 block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_gpu_en_dtb}" "${_neg_gpu_en_dts}" 2>/dev/null
+if _neg_gpu_abs_out=$(_check_gpu_disabled "${_neg_gpu_en_dtb}" 2>&1); then
+	bad "DT GPU disabled negative control (absent status) failed: gate unexpectedly passed (${_neg_gpu_abs_out})"
+else
+	ok "DT GPU disabled negative control: omitted status on gpu@18500000 is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_gpu_en_dts}" "${_neg_gpu_en_dtb}"
 # Negative control for pd_g3d DT gate: prove missing power domain is detected
 _neg_pd_dts=$(mktemp)
 grep -v "samsung,exynos990-pd" "${DTB_TXT}" > "${_neg_pd_dts}"

@@ -2488,3 +2488,33 @@ AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FD
 * Gate: `init: syncs 10-gadget.link to rootfs before switch_root`.
 * Gate: `test-gadget-init: 8 checks passed, 0 failed (all negative controls verified)`.
 * Negative controls verified for all gates.
+
+
+---
+
+## Candidate diag27 (Issue #22, related #10, #18, #8, #21): GPU Isolation (`status = "disabled"`)
+
+### Objective
+Isolate the post-`switch_root` full system hang observed on `diag26` (`589d90ba...`) ~10 s into Debian 13 startup (`t = 66.7 s`: `panfrost 18500000.gpu: gpu soft reset timed out, attempting hard reset`) by changing strictly **one variable**:
+1. **Disable GPU node in board DTS**: Set `status = "disabled";` on `&gpu` in `arch/arm64/boot/dts/exynos/exynos990-c2s.dts` (nothing else changed; kernel `Image` and `initramfs.cpio.gz` are byte-for-byte identical to `diag26`).
+2. **Host verification gate + sensitive negative controls**: Added FDT gate in `c2s-rescue/scripts/verify.sh` verifying `/soc@0/gpu@18500000` has `status = "disabled"` in the compiled `exynos990-c2s.dtb`, plus negative controls confirming both `status = "okay"` and omitted `status` are rejected.
+3. **Goal**: Confirm on hardware that Debian 13 stays SSH-reachable on `192.168.42.1`/`192.168.62.1` for >5 min without GPU and observe `greetd`/`phosh` behavior before implementing `diag28` (GPU re-enable + soft-reset fix).
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag27-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag27, signed) | 61,865,984 B | `847d4313f292297b64df75e58e7bb86c3cd752799427e7061c7ca2cec3755161` |
+| `Image` (diag27, identical to diag26) | 14,961,152 B | `12eb0fee960e2ef2e5155df38c2f9b021fd0e284153bc1ff3b4f47c3cbc8b37f` |
+| `DTB` | 154,441 B | `faa71aef7e3f31c35ce0d22bef0b8f5b8e4653b410404eed32186e6d62ca393b` |
+| `initramfs` (identical to diag26) | 3,376,395 B | `9441c1938ea01b84e1a1cdb70f9b7c1d754beaa21f24ea63f6d1917ef6cb30ce` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 154,441 B == kbuild DTB.
+Decompiled DTB diff vs `diag26`: strictly one line (`status = "okay";` -> `status = "disabled";` on `/soc@0/gpu@18500000`).
+
+### Verification
+* `verify.sh`: **464 passed, 0 failed**.
+* Gate: `DT GPU disabled gate (diag27, issue #22): OK /soc@0/gpu@18500000 status="disabled"`.
+* Negative controls: both `status="okay"` and omitted `status` on `/soc@0/gpu@18500000` rejected.
+* `prove-authorized-keys.sh`: PASS (matches operator key fingerprint).
+* Unproven on device: awaiting coordinator hardware test (>5 min SSH stability + `greetd`/`phosh` logs without GPU).
