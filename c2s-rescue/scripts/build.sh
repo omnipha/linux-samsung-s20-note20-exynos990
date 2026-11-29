@@ -276,6 +276,11 @@ cp "${RESCUE_DIR}/initramfs/usr/sbin/c2s-gpu-probe" "${ROOT}/usr/sbin/c2s-gpu-pr
 chmod 0755 "${ROOT}/usr/sbin/c2s-gpu-probe"
 cp "${RESCUE_DIR}/initramfs/usr/sbin/c2s-go-rootfs" "${ROOT}/usr/sbin/c2s-go-rootfs"
 chmod 0755 "${ROOT}/usr/sbin/c2s-go-rootfs"
+cp "${RESCUE_DIR}/initramfs/usr/sbin/c2s-gadget-init" "${ROOT}/usr/sbin/c2s-gadget-init"
+chmod 0755 "${ROOT}/usr/sbin/c2s-gadget-init"
+mkdir -p "${ROOT}/etc/systemd/network"
+cp "${RESCUE_DIR}/initramfs/etc/systemd/network/10-gadget.link" "${ROOT}/etc/systemd/network/10-gadget.link"
+chmod 0644 "${ROOT}/etc/systemd/network/10-gadget.link"
 chmod 0644 "${ROOT}/etc/rescue.conf" "${ROOT}/etc/issue" "${ROOT}/etc/shells"
 
 # sudo-rs and its runtime libraries (passwordless sudo for the SSH login
@@ -353,6 +358,8 @@ LIST="${WORK}/cpio.list"
 	echo "dir /etc 0755 0 0"
 	echo "dir /etc/sudoers.d 0755 0 0"
 	echo "dir /etc/pam.d 0755 0 0"
+	echo "dir /etc/systemd 0755 0 0"
+	echo "dir /etc/systemd/network 0755 0 0"
 	echo "dir /root 0700 0 0"
 	echo "dir /root/.ssh 0700 0 0"
 	# The rescue login account (uid/gid 1000).  gen_init_cpio carries the
@@ -384,7 +391,9 @@ LIST="${WORK}/cpio.list"
 	echo "file /usr/sbin/c2s-touch-probe ${ROOT}/usr/sbin/c2s-touch-probe 0755 0 0"
 	echo "file /usr/sbin/c2s-gpu-probe ${ROOT}/usr/sbin/c2s-gpu-probe 0755 0 0"
 	echo "file /usr/sbin/c2s-go-rootfs ${ROOT}/usr/sbin/c2s-go-rootfs 0755 0 0"
+	echo "file /usr/sbin/c2s-gadget-init ${ROOT}/usr/sbin/c2s-gadget-init 0755 0 0"
 	echo "file /usr/lib/c2s-gadget.sh ${ROOT}/usr/lib/c2s-gadget.sh 0644 0 0"
+	echo "file /etc/systemd/network/10-gadget.link ${ROOT}/etc/systemd/network/10-gadget.link 0644 0 0"
 	# sudo-rs + runtime.  04755 on /usr/bin/sudo: sudo-rs refuses to load
 	# a sudo binary that is not owned by uid 0 *with* the setuid bit.
 	echo "file /usr/bin/sudo ${ROOT}/usr/bin/sudo 04755 0 0"

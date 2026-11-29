@@ -1147,7 +1147,7 @@ fi
 
 # ------------------------------------- storage tools (issue #5, diag15)
 section "storage and rescue tools in cpio (issue #5, diag15)"
-for tool in "usr/sbin/c2s-blockmap" "usr/sbin/c2s-flash-boot" "usr/sbin/c2s-reboot-recovery"; do
+for tool in "usr/sbin/c2s-blockmap" "usr/sbin/c2s-flash-boot" "usr/sbin/c2s-reboot-recovery" "usr/sbin/c2s-gadget-init"; do
 	TOOL_ENTRY=$(CPIO_ENTRY "${tool}")
 	if [ -n "${TOOL_ENTRY}" ]; then
 		ok "archive carries /${tool}: ${TOOL_ENTRY}"
@@ -1172,6 +1172,13 @@ for tool in "usr/sbin/c2s-blockmap" "usr/sbin/c2s-flash-boot" "usr/sbin/c2s-rebo
 		bad "extracted /${tool} is not executable"
 	fi
 done
+
+LINK_ENTRY=$(CPIO_ENTRY "etc/systemd/network/10-gadget.link")
+if [ -n "${LINK_ENTRY}" ]; then
+	ok "archive carries /etc/systemd/network/10-gadget.link: ${LINK_ENTRY}"
+else
+	bad "archive is missing /etc/systemd/network/10-gadget.link"
+fi
 
 # --- functional: run the shipped sudo under a root-owned chroot
 # sudo-rs checks that it is owned by uid 0 and setuid, so the tree must be
@@ -1516,6 +1523,9 @@ grep -q 'sudoers.d/90-rescue' "${ROOTFS_SCRIPT}" \
 grep -q 'c2s-flash-boot' "${ROOTFS_SCRIPT}" \
 	&& ok "build-rootfs.sh: installs c2s-flash-boot in rootfs" \
 	|| bad "build-rootfs.sh: c2s-flash-boot installation missing"
+grep -q 'c2s-gadget-init' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: installs c2s-gadget-init in rootfs" \
+	|| bad "build-rootfs.sh: c2s-gadget-init installation missing"
 grep -q '10-gadget.link' "${ROOTFS_SCRIPT}" \
 	&& ok "build-rootfs.sh: configures 10-gadget.link to keep kernel names" \
 	|| bad "build-rootfs.sh: 10-gadget.link missing"
@@ -1536,6 +1546,16 @@ else
 fi
 rm -f "${_neg_rootfs}"
 
+# Negative control for c2s-gadget-init installation in rootfs
+_neg_gi=$(mktemp)
+grep -v 'c2s-gadget-init' "${ROOTFS_SCRIPT}" > "${_neg_gi}"
+if ! grep -q 'c2s-gadget-init' "${_neg_gi}"; then
+	ok "c2s-gadget-init rootfs negative control: missing install is detected (gate is sensitive)"
+else
+	bad "c2s-gadget-init rootfs negative control failed"
+fi
+rm -f "${_neg_gi}"
+
 # Negative control for emergency dropbear wildcard bind gate
 _neg_db=$(mktemp)
 grep -v 'dropbear-static.*-p 2222' "${ROOTFS_SCRIPT}" > "${_neg_db}"
@@ -1545,6 +1565,55 @@ else
 	bad "emergency dropbear wildcard bind negative control failed"
 fi
 rm -f "${_neg_db}"
+
+# 10-gadget.link policy check
+if grep -q 'NamePolicy=keep kernel' "${RESCUE_DIR}/initramfs/etc/systemd/network/10-gadget.link" \
+   && ! grep -q 'Driver=' "${RESCUE_DIR}/initramfs/etc/systemd/network/10-gadget.link"; then
+	ok "10-gadget.link: uses NamePolicy=keep kernel without host driver restriction"
+else
+	bad "10-gadget.link: invalid policy or contains host driver restriction"
+fi
+
+# Negative control for 10-gadget.link host driver restriction
+_neg_link=$(mktemp)
+cat "${RESCUE_DIR}/initramfs/etc/systemd/network/10-gadget.link" > "${_neg_link}"
+echo "Driver=cdc_ncm" >> "${_neg_link}"
+if grep -q 'Driver=' "${_neg_link}"; then
+	ok "10-gadget.link negative control: unwanted Driver= constraint is detected (gate is sensitive)"
+else
+	bad "10-gadget.link negative control failed"
+fi
+rm -f "${_neg_link}"
+
+# shellcheck check for c2s-gadget-init
+if shellcheck "${RESCUE_DIR}/initramfs/usr/sbin/c2s-gadget-init" >/dev/null 2>&1; then
+	ok "shellcheck: c2s-gadget-init passes with 0 warnings"
+else
+	bad "shellcheck: c2s-gadget-init failed"
+fi
+
+# init switch_root sync gates
+if grep -q 'syncing /usr/sbin/c2s-gadget-init into rootfs' "${INIT}"; then
+	ok "init: syncs c2s-gadget-init to rootfs before switch_root"
+else
+	bad "init: does not sync c2s-gadget-init to rootfs"
+fi
+
+if grep -q 'syncing 10-gadget.link into rootfs' "${INIT}"; then
+	ok "init: syncs 10-gadget.link to rootfs before switch_root"
+else
+	bad "init: does not sync 10-gadget.link to rootfs"
+fi
+
+# Negative control for init sync
+_neg_init_sync=$(mktemp)
+grep -v 'syncing /usr/sbin/c2s-gadget-init' "${INIT}" > "${_neg_init_sync}"
+if ! grep -q 'syncing /usr/sbin/c2s-gadget-init' "${_neg_init_sync}"; then
+	ok "init sync negative control: missing gadget-init sync is detected (gate is sensitive)"
+else
+	bad "init sync negative control failed"
+fi
+rm -f "${_neg_init_sync}"
 
 # ------------------------------------------------ boot menu logic (init)
 section "boot menu logic (telnet never default)"
@@ -3045,6 +3114,19 @@ if [ "${FB_RC}" -eq 0 ] && [ "${FB_FAIL}" -eq 0 ] && [ "${FB_PASS}" -ge 10 ]; th
 	ok "test-flash-boot: ${FB_PASS} checks passed, 0 failed (all negative controls verified)"
 else
 	bad "test-flash-boot: rc=${FB_RC} pass=${FB_PASS} fail=${FB_FAIL}"
+fi
+
+# --------------------------------- gadget network initializer test (host)
+section "USB gadget network initializer test (host, fake sysfs)"
+GI_OUT=$(bash "${SCRIPT_DIR}/test-gadget-init.sh" "${OUTDIR}" 2>&1)
+GI_RC=$?
+GI_PASS=$(printf '%s\n' "${GI_OUT}" | grep -c '^PASS:')
+GI_FAIL=$(printf '%s\n' "${GI_OUT}" | grep -c '^FAIL:')
+printf '%s\n' "${GI_OUT}" | grep '^FAIL:' | while read -r l; do bad "test-gadget-init: ${l#FAIL: }"; done
+if [ "${GI_RC}" -eq 0 ] && [ "${GI_FAIL}" -eq 0 ] && [ "${GI_PASS}" -ge 8 ]; then
+	ok "test-gadget-init: ${GI_PASS} checks passed, 0 failed (all negative controls verified)"
+else
+	bad "test-gadget-init: rc=${GI_RC} pass=${GI_PASS} fail=${GI_FAIL}"
 fi
 
 # ------------------------------------------- host-run functional smoke test

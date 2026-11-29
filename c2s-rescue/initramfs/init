@@ -275,6 +275,21 @@ try_switch_root() {
     done
 
     if [ "${found}" -eq 1 ]; then
+        # Ensure updated gadget init and link configurations are installed in rootfs
+        if [ -w "${newroot}/usr/sbin" ] && [ -f /usr/sbin/c2s-gadget-init ]; then
+            log "switch_root: syncing /usr/sbin/c2s-gadget-init into rootfs"
+            cp -f /usr/sbin/c2s-gadget-init "${newroot}/usr/sbin/c2s-gadget-init" 2>/dev/null || true
+            chmod 0755 "${newroot}/usr/sbin/c2s-gadget-init" 2>/dev/null || true
+        fi
+        if [ -f /etc/systemd/network/10-gadget.link ]; then
+            mkdir -p "${newroot}/etc/systemd/network" 2>/dev/null || true
+            if [ -w "${newroot}/etc/systemd/network" ]; then
+                log "switch_root: syncing 10-gadget.link into rootfs"
+                cp -f /etc/systemd/network/10-gadget.link "${newroot}/etc/systemd/network/10-gadget.link" 2>/dev/null || true
+                chmod 0644 "${newroot}/etc/systemd/network/10-gadget.link" 2>/dev/null || true
+            fi
+        fi
+
         log "switch_root: stopping initramfs dropbear to free port 22 for rootfs sshd..."
         if [ -n "${DROPBEAR_PID}" ] && kill -0 "${DROPBEAR_PID}" 2>/dev/null; then
             kill -TERM "${DROPBEAR_PID}" 2>/dev/null || true
