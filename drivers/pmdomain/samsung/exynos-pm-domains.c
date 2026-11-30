@@ -22,6 +22,7 @@
 struct exynos_pm_domain_config {
 	/* Value for LOCAL_PWR_CFG and STATUS fields for each domain */
 	u32 local_pwr_cfg;
+	bool always_on;
 };
 
 /*
@@ -81,8 +82,22 @@ static const struct exynos_pm_domain_config exynos5433_cfg = {
 	.local_pwr_cfg		= 0xf,
 };
 
+/* Exynos 990: the G3D (GPU) domain reports power state in bit 0 only.
+ * Polling for the 3-bit 0x7 mask never matches and the enable times out.
+ * Keep the domain always-on once powered up (GENPD_FLAG_ALWAYS_ON): mainline
+ * has no CMU_G3D clock driver or PMUCAL/TZPC (need_smc 0x18410204) restore
+ * sequence, so powering off G3D on Panfrost's 50 ms runtime-PM autosuspend
+ * leaves the GPU unable to complete soft reset on resume (issue #22, diag28). */
+static const struct exynos_pm_domain_config exynos990_cfg = {
+	.local_pwr_cfg		= 0x1,
+	.always_on		= true,
+};
+
 static const struct of_device_id exynos_pm_domain_of_match[] = {
 	{
+		.compatible = "samsung,exynos990-pd",
+		.data = &exynos990_cfg,
+	}, {
 		.compatible = "samsung,exynos4210-pd",
 		.data = &exynos4210_cfg,
 	}, {
@@ -138,8 +153,23 @@ static int exynos_pd_probe(struct platform_device *pdev)
 		exynos_pd_power_off(&pd->pd);
 
 	on = readl_relaxed(pd->base + 0x4) & pd->local_pwr_cfg;
+	if (pm_domain_cfg->always_on) {
+		if (!on) {
+			ret = exynos_pd_power_on(&pd->pd);
+			if (ret) {
+				iounmap(pd->base);
+				return ret;
+			}
+			on = 1;
+		}
+		pd->pd.flags |= GENPD_FLAG_ALWAYS_ON;
+	}
 
-	pm_genpd_init(&pd->pd, NULL, !on);
+	ret = pm_genpd_init(&pd->pd, NULL, !on);
+	if (ret) {
+		iounmap(pd->base);
+		return ret;
+	}
 	ret = of_genpd_add_provider_simple(np, &pd->pd);
 
 	if (ret == 0 && of_parse_phandle_with_args(np, "power-domains",

@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# c2s-go-rootfs - Trigger switch_root to Debian rootfs from running rescue session
+#
+# Creates /run/go-rootfs which PID 1 (init) detects to execute try_switch_root.
+
+echo "c2s: triggering switch_root to Debian rootfs..."
+echo "c2s: notice: rescue dropbear (port 22) terminates before switch_root."
+echo "c2s: emergency dropbear will listen on port 2222 once Debian sysinit starts."
+echo "c2s: serial console is available on USB ACM (/dev/ttyACM0 on host)."
+touch /run/go-rootfs
+echo "Trigger file /run/go-rootfs created."

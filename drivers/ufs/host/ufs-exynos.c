@@ -13,6 +13,7 @@
 #include <linux/arm-smccc.h>
 #include <linux/clk.h>
 #include <linux/delay.h>
+#include <linux/dma-mapping.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
@@ -101,6 +102,7 @@
 #define UFS_GS101_RD_SHARABLE		BIT(0)
 #define UFS_GS101_SHARABLE		(UFS_GS101_WR_SHARABLE | \
 					 UFS_GS101_RD_SHARABLE)
+#define UFS_EXYNOS990_SHARABLE		0x00c00000
 #define UFS_SHAREABILITY_OFFSET		0x710
 
 /* Multi-host registers */
@@ -806,7 +808,20 @@ static void exynos_ufs_config_sync_pattern_mask(struct exynos_ufs *ufs,
 
 static u32 exynos_ufs_get_hs_gear(struct ufs_hba *hba)
 {
+	u32 limit_gear;
 	u8 major;
+
+	if (hba->dev->of_node &&
+	    !of_property_read_u32(hba->dev->of_node, "limit-hs-gear", &limit_gear))
+		return limit_gear;
+
+	/*
+	 * Exynos990 PHY calibration tables are verified for HS-G3 (matching z3s
+	 * mainline reference, FAST series_B G_3 L_2 at 736 MB/s). G4 triggers
+	 * UIC / bus fatal errors under heavy load. Cap exynos990 to HS-G3.
+	 */
+	if (of_device_is_compatible(hba->dev->of_node, "samsung,exynos990-ufs"))
+		return UFS_HS_G3;
 
 	major = FIELD_GET(UFS_HW_VER_MAJOR_MASK, hba->ufs_version);
 
@@ -1742,7 +1757,7 @@ static int exynos_ufs_resume(struct ufs_hba *hba, enum ufs_pm_op pm_op)
 
 	exynos_ufs_config_smu(ufs);
 	exynos_ufs_fmp_resume(hba);
-	return 0;
+	return exynos_ufs_shareability(ufs);
 }
 
 static int exynosauto_ufs_vh_link_startup_notify(struct ufs_hba *hba,
@@ -2008,10 +2023,25 @@ static int gs101_ufs_pre_pwr_change(struct exynos_ufs *ufs,
 	return 0;
 }
 
+static int exynos_ufs_set_dma_mask(struct ufs_hba *hba)
+{
+	if (of_device_is_compatible(hba->dev->of_node, "samsung,exynos990-ufs")) {
+		dev_info(hba->dev, "UFS DMA mask 32\n");
+		return dma_set_mask_and_coherent(hba->dev, DMA_BIT_MASK(32));
+	}
+
+	if (hba->capabilities & MASK_64_ADDRESSING_SUPPORT) {
+		if (!dma_set_mask_and_coherent(hba->dev, DMA_BIT_MASK(64)))
+			return 0;
+	}
+	return dma_set_mask_and_coherent(hba->dev, DMA_BIT_MASK(32));
+}
+
 static const struct ufs_hba_variant_ops ufs_hba_exynos_ops = {
 	.name				= "exynos_ufs",
 	.init				= exynos_ufs_init,
 	.exit				= exynos_ufs_exit,
+	.set_dma_mask			= exynos_ufs_set_dma_mask,
 	.hce_enable_notify		= exynos_ufs_hce_enable_notify,
 	.link_startup_notify		= exynos_ufs_link_startup_notify,
 	.negotiate_pwr_mode		= exynos_ufs_negotiate_pwr_mode,
@@ -2079,6 +2109,113 @@ static struct exynos_ufs_uic_attr exynos7_uic_attr = {
 	.pa_dbg_clk_period_off		= PA_DBG_CLK_PERIOD,
 	.pa_dbg_opt_suite1_val		= 0x30103,
 	.pa_dbg_opt_suite1_off		= PA_DBG_OPTION_SUITE,
+};
+
+/*
+ * exynos990 (embedded UFS) writes PA_DBG_CLK_PERIOD (0x9514) via a UNIPRO
+ * register write, not a DME command (downstream ufs-cal-9830.c UNIPRO_DBG_PRD
+ * HOST_EMBD path). Zeroing pa_dbg_clk_period_off makes exynos_ufs_config_unipro()
+ * skip the DME_SET the 990 rejects; the register write is done in pre_link.
+ */
+static struct exynos_ufs_uic_attr exynos990_uic_attr = {
+	.tx_trailingclks		= 0x10,
+	.tx_dif_p_nsec			= 3000000,
+	.tx_dif_n_nsec			= 1000000,
+	.tx_high_z_cnt_nsec		= 20000,
+	.tx_base_unit_nsec		= 100000,
+	.tx_gran_unit_nsec		= 4000,
+	.tx_sleep_cnt			= 1000,
+	.tx_min_activatetime		= 0xa,
+	.rx_filler_enable		= 0x2,
+	.rx_dif_p_nsec			= 1000000,
+	.rx_hibern8_wait_nsec		= 4000000,
+	.rx_base_unit_nsec		= 100000,
+	.rx_gran_unit_nsec		= 4000,
+	.rx_sleep_cnt			= 1280,
+	.rx_stall_cnt			= 320,
+	.rx_hs_g1_sync_len_cap		= SYNC_LEN_COARSE(0xf),
+	.rx_hs_g2_sync_len_cap		= SYNC_LEN_COARSE(0xf),
+	.rx_hs_g3_sync_len_cap		= SYNC_LEN_COARSE(0xf),
+	.rx_hs_g1_prep_sync_len_cap	= PREP_LEN(0xf),
+	.rx_hs_g2_prep_sync_len_cap	= PREP_LEN(0xf),
+	.rx_hs_g3_prep_sync_len_cap	= PREP_LEN(0xf),
+	.pa_dbg_clk_period_off		= 0,	/* via unipro reg, not DME */
+	.pa_dbg_opt_suite1_val		= 0x30103,
+	.pa_dbg_opt_suite1_off		= PA_DBG_OPTION_SUITE,
+};
+
+static int exynos990_ufs_pre_link(struct exynos_ufs *ufs)
+{
+	struct ufs_hba *hba = ufs->hba;
+	int i;
+	u32 tx_line_reset_period, rx_line_reset_period;
+
+	dev_info(hba->dev, "DBG pre_link mclk=%lu clkstop=0x%x misc=0x%x gpio=0x%x\n",
+		 ufs->mclk_rate, hci_readl(ufs, HCI_CLKSTOP_CTRL),
+		 hci_readl(ufs, HCI_MISC), hci_readl(ufs, HCI_GPIO_OUT));
+
+	rx_line_reset_period = (RX_LINE_RESET_TIME * ufs->mclk_rate)
+				/ NSEC_PER_MSEC;
+	tx_line_reset_period = (TX_LINE_RESET_TIME * ufs->mclk_rate)
+				/ NSEC_PER_MSEC;
+
+	ufshcd_dme_set(hba, UIC_ARG_MIB(0x200), 0x40);
+	for_each_ufs_rx_lane(ufs, i) {
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_CLK_PRD, i),
+			       DIV_ROUND_CLOSEST(NSEC_PER_SEC, ufs->mclk_rate));
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_CLK_PRD_EN, i), 0x0);
+
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_LINERESET_VALUE2, i),
+			       (rx_line_reset_period >> 16) & 0xFF);
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_LINERESET_VALUE1, i),
+			       (rx_line_reset_period >> 8) & 0xFF);
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_RX_LINERESET_VALUE0, i),
+			       (rx_line_reset_period) & 0xFF);
+
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x2f, i), 0x79);
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x84, i), 0x1);
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x25, i), 0xf6);
+	}
+
+	for_each_ufs_tx_lane(ufs, i) {
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_CLK_PRD, i),
+			       DIV_ROUND_CLOSEST(NSEC_PER_SEC, ufs->mclk_rate));
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_CLK_PRD_EN, i), 0x02);
+
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_LINERESET_PVALUE2, i),
+			       (tx_line_reset_period >> 16) & 0xFF);
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_LINERESET_PVALUE1, i),
+			       (tx_line_reset_period >> 8) & 0xFF);
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(VND_TX_LINERESET_PVALUE0, i),
+			       (tx_line_reset_period) & 0xFF);
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x7F, i), 0x00);
+		ufshcd_dme_set(hba, UIC_ARG_MIB_SEL(0x04, i), 0x1);
+	}
+
+	ufshcd_dme_set(hba, UIC_ARG_MIB(0x200), 0x0);
+	ufshcd_dme_set(hba, UIC_ARG_MIB(PA_LOCAL_TX_LCC_ENABLE), 0x0);
+	ufshcd_dme_set(hba, UIC_ARG_MIB(N_DEVICEID), 0x0);
+	ufshcd_dme_set(hba, UIC_ARG_MIB(N_DEVICEID_VALID), 0x1);
+	ufshcd_dme_set(hba, UIC_ARG_MIB(T_PEERDEVICEID), 0x1);
+	ufshcd_dme_set(hba, UIC_ARG_MIB(T_CONNECTIONSTATE), CPORT_CONNECTED);
+	unipro_writel(ufs, get_mclk_period_unipro_18(ufs), COMP_CLK_PERIOD);
+
+	return 0;
+}
+
+static const struct exynos_ufs_drv_data exynos990_ufs_drvs = {
+	.uic_attr		= &exynos990_uic_attr,
+	.quirks			= UFSHCD_QUIRK_PRDT_BYTE_GRAN |
+				  UFSHCI_QUIRK_SKIP_RESET_INTR_AGGR |
+				  UFSHCD_QUIRK_BROKEN_OCS_FATAL_ERROR |
+				  UFSHCD_QUIRK_SKIP_DEF_UNIPRO_TIMEOUT_SETTING,
+	.opts			= EXYNOS_UFS_OPT_BROKEN_AUTO_CLK_CTRL |
+				  EXYNOS_UFS_OPT_UFSPR_SECURE |
+				  EXYNOS_UFS_OPT_SKIP_CONFIG_PHY_ATTR |
+				  EXYNOS_UFS_OPT_TIMER_TICK_SELECT,
+	.iocc_mask		= UFS_EXYNOS990_SHARABLE,
+	.drv_init		= exynosauto_ufs_drv_init,
+	.pre_link		= exynos990_ufs_pre_link,
 };
 
 static const struct exynos_ufs_drv_data exynosauto_ufs_drvs = {
@@ -2208,6 +2345,8 @@ static const struct of_device_id exynos_ufs_of_match[] = {
 	  .data	      = &exynos_ufs_drvs },
 	{ .compatible = "samsung,exynosautov9-ufs",
 	  .data	      = &exynosauto_ufs_drvs },
+	{ .compatible = "samsung,exynos990-ufs",
+	  .data	      = &exynos990_ufs_drvs },
 	{ .compatible = "samsung,exynosautov9-ufs-vh",
 	  .data	      = &exynosauto_ufs_vh_drvs },
 	{ .compatible = "tesla,fsd-ufs",

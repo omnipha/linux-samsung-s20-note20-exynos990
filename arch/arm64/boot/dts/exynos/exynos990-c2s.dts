@@ -8,6 +8,7 @@
 
 /dts-v1/;
 #include "exynos990.dtsi"
+#include "c2s-overlay-anchors.dtsi"
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/interrupt-controller/irq.h>
@@ -16,33 +17,50 @@
 	model = "Samsung Galaxy Note20 Ultra 5G";
 	compatible = "samsung,c2s", "samsung,exynos990";
 
+	/*
+	 * Stock root cell format: lk3rd's add_dt_memory_node() overwrites
+	 * /memory reg with 3-cell entries and of_flat_dt_get_addr_size_prop()
+	 * only accepts reg blocks whose length is a multiple of
+	 * (dt_root_addr_cells + dt_root_size_cells) * 4 == 12 bytes here.
+	 * With the previous 2/2 root every 3-cell root-level reg failed the
+	 * % 16 test and the kernel saw 0 bytes of RAM (silent death).
+	 */
 	#address-cells = <2>;
-	#size-cells = <2>;
+	#size-cells = <1>;
 
 	chosen {
 		#address-cells = <2>;
-		#size-cells = <2>;
+		#size-cells = <1>;
 		ranges;
+		status = "okay";
 
 		framebuffer0: framebuffer@f1000000 {
 			compatible = "simple-framebuffer";
-			reg = <0 0xf1000000 0 (1440 * 3088 * 4)>;
+			reg = <0 0xf1000000 (1440 * 3088 * 4)>;
 			width = <1440>;
 			height = <3088>;
 			stride = <(1440 * 4)>;
 			format = "a8r8g8b8";
+			memory-region = <&cont_splash_mem>;
 		};
 	};
 
 	memory@80000000 {
 		device_type = "memory";
-		reg = <0x0 0x80000000 0x0 0x3ab00000>,
+		reg = <0x0 0x80000000 0x3ab00000>,
 		      /* Memory hole */
-		      <0x0 0xc1200000 0x0 0x1ee00000>,
+		      <0x0 0xc1200000 0x1ee00000>,
 		      /* Memory hole */
-		      <0x0 0xe1900000 0x0 0x1e700000>,
-		      /* Memory hole - last block, measured: RAM ends 0xb00000000 */
-		      <0x8 0x80000000 0x2 0x80000000>;
+		      <0x0 0xe1900000 0x1e700000>,
+		      /* Highmem, measured: RAM ends at 0xb00000000.
+		       * #size-cells=1 caps each entry at 4 GiB, split into
+		       * five 2 GiB chunks (0x880000000..0xb00000000).
+		       */
+		      <0x8 0x80000000 0x80000000>,
+		      <0x9 0x00000000 0x80000000>,
+		      <0x9 0x80000000 0x80000000>,
+		      <0xa 0x00000000 0x80000000>,
+		      <0xa 0x80000000 0x80000000>;
 	};
 
 	/* TODO: Remove this once PMIC is implemented */
@@ -51,18 +69,313 @@
 		regulator-name = "dummy_reg";
 	};
 
+	ufs_vcc_reg: regulator-ufs-vcc {
+		compatible = "regulator-fixed";
+		regulator-name = "ufs-vcc";
+		gpio = <&gpg1 0 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+		regulator-always-on;
+	};
+
+	g3d_reg: regulator-g3d {
+		compatible = "regulator-fixed";
+		regulator-name = "s_vdd_buck1";
+		regulator-min-microvolt = <800000>;
+		regulator-max-microvolt = <800000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	gpu_opp_table: opp-table-gpu {
+		compatible = "operating-points-v2";
+
+		opp-156000000 {
+			opp-hz = /bits/ 64 <156000000>;
+			opp-microvolt = <800000>;
+		};
+
+		opp-260000000 {
+			opp-hz = /bits/ 64 <260000000>;
+			opp-microvolt = <800000>;
+		};
+
+		opp-377000000 {
+			opp-hz = /bits/ 64 <377000000>;
+			opp-microvolt = <800000>;
+		};
+
+		opp-455000000 {
+			opp-hz = /bits/ 64 <455000000>;
+			opp-microvolt = <800000>;
+		};
+
+		opp-572000000 {
+			opp-hz = /bits/ 64 <572000000>;
+			opp-microvolt = <800000>;
+		};
+
+		opp-702000000 {
+			opp-hz = /bits/ 64 <702000000>;
+			opp-microvolt = <800000>;
+		};
+
+		opp-800000000 {
+			opp-hz = /bits/ 64 <800000000>;
+			opp-microvolt = <800000>;
+		};
+
+		opp-832000000 {
+			opp-hz = /bits/ 64 <832000000>;
+			opp-microvolt = <800000>;
+		};
+	};
+
 	reserved-memory {
+		/* Must equal the root cells: __reserved_mem_check_root(). */
 		#address-cells = <2>;
-		#size-cells = <2>;
+		#size-cells = <1>;
 		ranges;
 
 		cont_splash_mem: framebuffer@f1000000 {
-			reg = <0 0xf1000000 0 0x10f6800>;
+			reg = <0x0 0xf1000000 0x10f6800>;
 			no-map;
 		};
 
+		/*
+		 * Second splash-scanout candidate (see c2s_diag_bands.c).
+		 * fb0 and fb1 live in no-map reservations, so the C-level
+		 * ladder could paint them after mm_core_init() while fb2
+		 * stayed ID-map-only: if DECON scans fb2 then every band from
+		 * C2 on was invisible regardless of how far the kernel got,
+		 * which is the ambiguity the diag7 photo showed (C1 present,
+		 * C2 absent).
+		 *
+		 * fb2 is deliberately reserved WITHOUT no-map (issue #5,
+		 * diag9): memblock_reserve() keeps the page allocator off it
+		 * - the range never reaches memblock_free_all(), so painting
+		 * it after allocation is still safe - but because it is not
+		 * nomap it stays in memblock.memory and map_mem() therefore
+		 * covers it in the linear map.  From paging_init() on,
+		 * phys_to_virt(0xfac00000) is a *cacheable* paint address
+		 * needing no fixmap slot and no ioremap, i.e. a path that
+		 * shares nothing with early_memremap()/ioremap_wc().  That
+		 * is what makes "band absent" in the fb2 scanout case
+		 * informative instead of self-referential.
+		 *
+		 * The flip side is enforced by verify.sh on the built DTB:
+		 * fb0/fb1 must keep no-map (so they stay out of the linear
+		 * map and ioremap_wc() stays legal for them) and fb2 must
+		 * not carry no-map (or phys_to_virt() would fault).
+		 */
+		fb2_splash_mem: framebuffer@fac00000 {
+			reg = <0x0 0xfac00000 0x10f6800>;
+		};
+
 		abox_reserved: audio@f7fb0000 {
-			reg = <0 0xf7fb0000 0 0x2a50000>;
+			reg = <0x0 0xf7fb0000 0x2a50000>;
+			no-map;
+		};
+
+		/*
+		 * Stock firmware reserved-memory regions (issue #20, diag23).
+		 * Measured from TWRP stock 4.19 /proc/iomem and stock DT.
+		 * Prevents Linux buddy allocator from allocating slab/buffers
+		 * in firmware/S2MPU-protected regions.
+		 */
+		ect@90000000 {
+			reg = <0x0 0x90000000 0x4b000>;
+			no-map;
+		};
+
+		mm_debug@91200000 {
+			reg = <0x0 0x91200000 0x1000000>;
+			no-map;
+		};
+
+		secure_camera: secure_camera@96000000 {
+			reg = <0x0 0x96000000 0x3200000>;
+			no-map;
+		};
+
+		el3mon_reserve: el3mon_reserve@bab00000 {
+			reg = <0x0 0xbab00000 0x5500000>;
+			no-map;
+		};
+
+		el2_code: el2_code@c1400000 {
+			reg = <0x0 0xc1400000 0x200000>;
+			no-map;
+		};
+
+		s2mpu_table: s2mpu_table@c1800000 {
+			reg = <0x0 0xc1800000 0x300000>;
+			no-map;
+		};
+
+		seclog_mem: seclog_mem@c3000000 {
+			reg = <0x0 0xc3000000 0x80000>;
+			no-map;
+		};
+
+		cp_rmem_2: cp_rmem_2@d0000000 {
+			reg = <0x0 0xd0000000 0x4000000>;
+			no-map;
+		};
+
+		fw_reserved_d76: fw_reserved@d7600000 {
+			reg = <0x0 0xd7600000 0x2a00000>;
+			no-map;
+		};
+
+		fw_reserved_da8: fw_reserved@da800000 {
+			reg = <0x0 0xda800000 0x5800000>;
+			no-map;
+		};
+
+		fw_reserved_e68: fw_reserved@e6800000 {
+			reg = <0x0 0xe6800000 0x4800000>;
+			no-map;
+		};
+
+		ramoops@eb308000 {
+			compatible = "ramoops";
+			/*
+			 * Stock c2s DT debug_snapshot/log_pstore base (0xeb308000,
+			 * extending into adjacent log_s2d at 0xeb310000; total 1 MiB).
+			 * Preserves full no-map coverage of 0xeb308000..0xed210000
+			 * (diag28b, issue #23, related #21, #22).
+			 */
+			reg = <0x0 0xeb308000 0x100000>;
+			no-map;
+			record-size = <0x20000>;
+			console-size = <0x80000>;
+			pmsg-size = <0x20000>;
+			ecc-size = <0>;
+		};
+
+		debug_snapshot_low: debug_snapshot@eb408000 {
+			reg = <0x0 0xeb408000 0x1e08000>;
+			no-map;
+		};
+
+		camera_rmem: camera_rmem@ed210000 {
+			reg = <0x0 0xed210000 0x100000>;
+			no-map;
+		};
+
+		teegris_rmem: teegris_rmem@ed310000 {
+			reg = <0x0 0xed310000 0x2000>;
+			no-map;
+		};
+
+		cp_rmem: cp_rmem@f0000000 {
+			reg = <0x0 0xf0000000 0x800000>;
+			no-map;
+		};
+
+		abox_pci_rmem: abox_pci_rmem@f4200000 {
+			reg = <0x0 0xf4200000 0x800000>;
+			no-map;
+		};
+
+		cp_msi_rmem: cp_msi_rmem@f6200000 {
+			reg = <0x0 0xf6200000 0x1000>;
+			no-map;
+		};
+
+		wifi_msi_rmem: wifi_msi_rmem@f7200000 {
+			reg = <0x0 0xf7200000 0x1000>;
+			no-map;
+		};
+
+		debug_snapshot: debug_snapshot@fd900000 {
+			reg = <0x0 0xfd900000 0x2700000>;
+			no-map;
+		};
+
+		sec_rdx_bootdev: sec_rdx_bootdev@880000000 {
+			reg = <0x8 0x80000000 0xad00000>;
+			no-map;
+		};
+
+		fw_reserved_9f0c: fw_reserved@9f0c00000 {
+			reg = <0x9 0xf0c00000 0x2120000>;
+			no-map;
+		};
+
+		fw_reserved_9f2e: fw_reserved@9f2e00000 {
+			reg = <0x9 0xf2e00000 0x200000>;
+			no-map;
+		};
+
+		fw_reserved_9f31a: fw_reserved@9f31a0000 {
+			reg = <0x9 0xf31a0000 0xbe60000>;
+			no-map;
+		};
+
+		fw_reserved_9ff0dc: fw_reserved@9ff0dc000 {
+			reg = <0x9 0xff0dc000 0x1000>;
+			no-map;
+		};
+
+		fw_reserved_9ff0dd: fw_reserved@9ff0dd000 {
+			reg = <0x9 0xff0dd000 0xc0000>;
+			no-map;
+		};
+
+		fw_reserved_9ff19f: fw_reserved@9ff19f000 {
+			reg = <0x9 0xff19f000 0x1000>;
+			no-map;
+		};
+
+		fw_reserved_9ff1a0: fw_reserved@9ff1a0000 {
+			reg = <0x9 0xff1a0000 0x1000>;
+			no-map;
+		};
+
+		fw_reserved_9ff1a1: fw_reserved@9ff1a1000 {
+			reg = <0x9 0xff1a1000 0x1000>;
+			no-map;
+		};
+
+		fw_reserved_9ff1a2: fw_reserved@9ff1a2000 {
+			reg = <0x9 0xff1a2000 0x3000>;
+			no-map;
+		};
+
+		fw_reserved_9ff1a5: fw_reserved@9ff1a5000 {
+			reg = <0x9 0xff1a5000 0x3000>;
+			no-map;
+		};
+
+		fw_reserved_9ff1a8: fw_reserved@9ff1a8000 {
+			reg = <0x9 0xff1a8000 0x24a000>;
+			no-map;
+		};
+
+		fw_reserved_9ff3f2: fw_reserved@9ff3f2000 {
+			reg = <0x9 0xff3f2000 0xe000>;
+			no-map;
+		};
+
+		fw_reserved_9ff4: fw_reserved@9ff400000 {
+			reg = <0x9 0xff400000 0xc00000>;
+			no-map;
+		};
+
+		fw_reserved_a0e8: fw_reserved@a0e800000 {
+			reg = <0xa 0x0e800000 0x1800000>;
+			no-map;
+		};
+
+		fw_reserved_adb3: fw_reserved@adb300000 {
+			reg = <0xa 0xdb300000 0x23400000>;
+			no-map;
+		};
+
+		el2_earlymem: el2_earlymem@afe800000 {
+			reg = <0xa 0xfe800000 0x1800000>;
 			no-map;
 		};
 	};
@@ -119,6 +432,13 @@
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
 	};
+
+	attn_irq: attn-irq-pins {
+		samsung,pins = "gpa1-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+	};
 };
 
 &usbdrd {
@@ -127,10 +447,111 @@
 	vdd33-supply = <&reg_dummy>;
 };
 
-&usbdrd_dwc3 {
+/*
+ * The label is deliberately called usbdrd_dwc3_live (not usbdrd_dwc3) so
+ * that the stock DTBO entry[7] - which references "usbdrd_dwc3" from
+ * stock /__symbols__ and sets dr_mode = "otg", maximum-speed =
+ * "super-speed-plus" and the vendor quirk set - lands on the *inert*
+ * shell in c2s-overlay-anchors.dtsi, not on this live gadget node.
+ * See the note in exynos990.dtsi.
+ */
+&usbdrd_dwc3_live {
 	dr_mode = "peripheral";
+	/*
+	 * Issue #5 change C - pin the gadget to high-speed, one variable.
+	 *
+	 * The live node carries only the usb2-phy:
+	 *   phys = <&usbdrd_phy 0>;  phy-names = "usb2-phy";
+	 * There is no usb3-phy anywhere in this device tree, so a
+	 * SuperSpeed link can never be brought up on this port.
+	 *
+	 * With no "maximum-speed" property, usb_get_maximum_speed()
+	 * (drivers/usb/common/common.c:114) returns USB_SPEED_UNKNOWN, and
+	 * dwc3/core.c:1949 then replaces it from hwparam_gen() - a hardware
+	 * parameter, not something the DT can influence.  If that resolves
+	 * to USB_SPEED_SUPER / SUPER_PLUS, __dwc3_gadget_set_speed() writes
+	 * DCFG_SUPERSPEED (drivers/usb/dwc3/gadget.c:2592) and the
+	 * controller arms itself for a USB 3 link the DT never gave it a
+	 * PHY for.
+	 *
+	 * TWRP enumerates on this same port and cable as high-speed, so
+	 * "high-speed" is the speed the hardware has already proven.
+	 * usb_get_maximum_speed() matches the string against speed_names[]
+	 * (drivers/usb/common/common.c:75), where "high-speed" is
+	 * USB_SPEED_HIGH, and dwc3's switch then takes the
+	 * case USB_SPEED_HIGH: break; branch (dwc3/core.c:1935), leaving
+	 * DCFG at DCFG_HIGHSPEED (drivers/usb/dwc3/gadget.c:2589) instead
+	 * of DCFG_SUPERSPEED.
+	 *
+	 * Only this one property is changed here; no vendor quirk
+	 * properties are added alongside it.
+	 */
+	maximum-speed = "high-speed";
 };
 
 &usbdrd_phy {
+	status = "okay";
+	/* phy-exynos5-usbdrd.c: exynos990_usbdrd_phy sets
+	 * .regulator_names = exynos5_regulator_names = { "vbus",
+	 * "vbus-boost" } and n_regulators = 2; probe() bulk-gets both
+	 * (devm_regulator_bulk_get) and defers forever if either is
+	 * missing. Supply a dummy regulator so the PHY driver probes and
+	 * the gadget can bind.  Evidence: drivers/phy/samsung/
+	 * phy-exynos5-usbdrd.c:1989-1991 (exynos5_regulator_names),
+	 * 2097-2108 (exynos990_usbdrd_phy), 3001-3015 (probe bulk-get).
+	 * The real VBUS/booster rails (MUIC path) are still unknown, so
+	 * these dummies only unblock the driver probe, not actual VBUS
+	 * switching.  See c2s-rescue/docs/evidence.md.
+	 */
+	vbus-supply = <&reg_dummy>;
+	vbus-boost-supply = <&reg_dummy>;
+};
+
+/*
+ * Keep the stock inert shells (re-enabled by stock DTBO overlays) from
+ * becoming platform devices and colliding with the live devices.
+ */
+&udc {
+	/delete-property/ compatible;
+};
+
+&usbdrd_phy0 {
+	/delete-property/ compatible;
+};
+
+&ufs {
+	/delete-property/ compatible;
+};
+
+&hsi2c_4 {
+	/delete-property/ compatible;
+};
+
+&hsi2c_15 {
+	/delete-property/ compatible;
+};
+
+&ufs_0 {
+	vcc-supply = <&ufs_vcc_reg>;
+	status = "okay";
+};
+
+&ufs_0_phy {
+	status = "okay";
+};
+
+&touchscreen {
+	pinctrl-names = "default";
+	pinctrl-0 = <&attn_irq>;
+};
+
+&gpu {
+	mali-supply = <&g3d_reg>;
+	operating-points-v2 = <&gpu_opp_table>;
+	/*
+	 * diag28 (issue #22): re-enable GPU with pd_g3d kept always-on in
+	 * exynos-pm-domains.c so runtime-PM autosuspend does not power-cycle
+	 * G3D without CMU_G3D/TZPC restore.
+	 */
 	status = "okay";
 };
