@@ -84,7 +84,7 @@ else
     PACKAGES=(
         # Base system
         systemd systemd-sysv udev dbus-broker
-        sudo openssh-server ca-certificates curl nano less procps psmisc iproute2 e2fsprogs
+        sudo openssh-server ca-certificates curl nano less procps psmisc iproute2 e2fsprogs python3 libglib2.0-bin
         # Display & Phosh
         phosh phoc squeekboard phosh-mobile-tweaks gnome-session-bin gnome-settings-daemon greetd
         # Mesa & GPU & Input
@@ -122,6 +122,7 @@ EOF
 # 3. Environment & Panfrost settings
 sudo -n tee "${MNT}/etc/environment" > /dev/null <<'EOF'
 PAN_MESA_DEBUG=noafbc
+WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
 EOF
 
 # 4. User rescue (uid 1000)
@@ -213,6 +214,83 @@ AllowHybridSleep=no
 EOF
 
 sudo -n chroot "${MNT}" systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target >> "${LOG}" 2>&1 || true
+
+# 11b. Display, touch, power key and unlocked Phosh (measured on mb008, issues #9/#17)
+# DECON frame trigger is masked after boot; unmask it before greetd (Samsung logo freeze otherwise)
+sudo -n mkdir -p "${MNT}/usr/local/sbin"
+sudo -n tee "${MNT}/usr/local/sbin/c2s-decon-unmask" > /dev/null <<'EOF'
+#!/usr/bin/python3
+import mmap, os, struct
+fd = os.open("/dev/mem", os.O_RDWR | os.O_SYNC)
+c = mmap.mmap(fd, 0x1000, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE, offset=0x19050000)
+v = struct.unpack_from("<I", c, 0x70)[0]
+struct.pack_into("<I", c, 0x70, (v & ~0x10) | 1)
+print("decon trigger %08x -> %08x" % (v, struct.unpack_from("<I", c, 0x70)[0]))
+EOF
+sudo -n chmod 0755 "${MNT}/usr/local/sbin/c2s-decon-unmask"
+sudo -n tee "${MNT}/etc/systemd/system/c2s-decon-unmask.service" > /dev/null <<'EOF'
+[Unit]
+Description=Unmask Exynos DECON TE trigger
+DefaultDependencies=no
+Before=greetd.service
+After=sysinit.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/c2s-decon-unmask
+RemainAfterExit=yes
+[Install]
+WantedBy=sysinit.target
+EOF
+sudo -n mkdir -p "${MNT}/etc/systemd/system/sysinit.target.wants"
+sudo -n ln -sf /etc/systemd/system/c2s-decon-unmask.service "${MNT}/etc/systemd/system/sysinit.target.wants/c2s-decon-unmask.service"
+
+# 1440x3088 panel: scale 3 (confirmed readable by owner)
+sudo -n mkdir -p "${MNT}/etc/phosh"
+sudo -n tee "${MNT}/etc/phosh/phoc.ini" > /dev/null <<'EOF'
+[output:Unknown-1]
+scale = 3
+mode = 1440x3088
+EOF
+
+# Power key must not shut the phone down
+sudo -n mkdir -p "${MNT}/etc/systemd/logind.conf.d"
+sudo -n tee "${MNT}/etc/systemd/logind.conf.d/10-c2s-ignore-power.conf" > /dev/null <<'EOF'
+[Login]
+HandlePowerKey=ignore
+HandlePowerKeyLongPress=ignore
+HandleSuspendKey=ignore
+IdleAction=ignore
+EOF
+
+# Touch s6sy761: keep awake, map raw 4096x4096 coordinates to the 1440x3088 axes
+sudo -n tee "${MNT}/etc/udev/rules.d/90-s6sy761-nopm.rules" > /dev/null <<'EOF'
+ACTION=="add", SUBSYSTEM=="i2c", DRIVER=="s6sy761", ATTR{power/control}="on"
+EOF
+sudo -n tee "${MNT}/etc/udev/rules.d/91-s6sy761-calib.rules" > /dev/null <<'EOF'
+ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="s6sy761", ENV{LIBINPUT_CALIBRATION_MATRIX}="0.3514 0 0 0 0.7539 0"
+EOF
+
+# No lock screen, no PIN, no idle blanking (Debian phosh schema is sm.puri.phosh.lockscreen)
+sudo -n tee "${MNT}/usr/share/glib-2.0/schemas/99_c2s_no_lockscreen.gschema.override" > /dev/null <<'EOF'
+[org.gnome.desktop.lockdown]
+disable-lock-screen=true
+
+[org.gnome.desktop.screensaver]
+lock-enabled=false
+
+[sm.puri.phosh.lockscreen]
+require-unlock=false
+
+[org.gnome.settings-daemon.plugins.power]
+power-button-action='nothing'
+sleep-inactive-ac-type='nothing'
+sleep-inactive-battery-type='nothing'
+EOF
+sudo -n sed -i 's/^idle-delay=.*/idle-delay=0/' "${MNT}/usr/share/glib-2.0/schemas/00_mobi.Phosh.gschema.override"
+sudo -n chroot "${MNT}" glib-compile-schemas --strict /usr/share/glib-2.0/schemas >> "${LOG}" 2>&1 || true
+# gnome-session starts Phosh from the .desktop file; a systemd drop-in does not apply
+sudo -n cp -n "${MNT}/usr/share/applications/mobi.phosh.Shell.desktop" "${MNT}/usr/share/applications/mobi.phosh.Shell.desktop.orig"
+sudo -n sed -i 's|^Exec=/usr/libexec/phosh$|Exec=/usr/libexec/phosh --unlocked|' "${MNT}/usr/share/applications/mobi.phosh.Shell.desktop"
 
 # 12. USB Gadget network initializer script & service
 sudo -n mkdir -p "${MNT}/usr/lib" "${MNT}/usr/sbin"
