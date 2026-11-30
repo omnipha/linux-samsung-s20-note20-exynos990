@@ -2553,10 +2553,10 @@ AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FD
 * Negative controls verified for all gates.
 * `prove-authorized-keys.sh`: PASS (matches operator key fingerprint).
 * Unproven on device: awaiting coordinator hardware test (Debian 13 SSH >5 min + panfrost active without soft-reset timeout).
-## Candidate diag29 (Issue #11, Stage a — Base `diag27` `672a7036`): Exynos990 PCIe Controller 0 + PHY + HSI1 Clocks
+## Candidate diag29 (Issue #11, Stage a — Base `main` `83bc40fb`): Exynos990 PCIe Controller 0 + PHY + HSI1 Clocks
 
 ### Objective
-Bring up Exynos 990 PCIe controller 0 (`133b0000`) on top of hardware-accepted `diag27` (GPU disabled; `diag28`/`diag28b` untouched) to enumerate the onboard Broadcom BCM4375 Wi-Fi endpoint (`14e4:4475`) as Stage (a) of Issue `#11` (one variable per image; no `brcmfmac`, no S2MPU grants, no firmware yet):
+Bring up Exynos 990 PCIe controller 0 (`133b0000`) on top of hardware-accepted `main` (`83bc40fb`: display, touch, GPU on via `pd_g3d` always-on, pstore/ramoops) to enumerate the onboard Broadcom BCM4375 Wi-Fi endpoint (`14e4:4475`) as Stage (a) of Issue `#11` (one variable per image; no `brcmfmac`, no S2MPU grants, no firmware yet):
 1. **Exynos 990 PCIe0 driver (`drivers/pci/controller/dwc/pci-exynos.c`)**: Port `samsung,exynos990-pcie` support from `z3s-mainline-linux` (`kernel/drivers/pcie-exynos/pci-exynos.c`), adapted to Linux 7.1 `dw_pcie` (`pci->elbi_base`, `bool exynos_pcie_link_up`, `devm_clk_bulk_get_all_enabled`, guarded `remove`/`suspend`/`resume` for `is_exynos990`): HSI1 CMU local clock gates (`0x13000000`), PHY CMN/TRSV calibration (`0x133e0000`) + PCS (`0x133d0000`) + PMU (`0x0718`) + `sysreg_hsi1` (`0x13020000`) + PERST GPIO (`gpf0-1`) + DWC soft core reset.
 2. **Device tree (`arch/arm64/boot/dts/exynos/exynos990.dtsi` & `exynos990-c2s.dts`)**:
    - Add `pcie_wifi: pcie@133b0000` inside `/soc@0` (ELBI/PHY/DBI/PCS/config/CMU regions, SPI 314 legacy INTx `interrupt-map`, 6-cell `ranges` `0x11000000..0x11feffff`, `CLK_GOUT_CMU_HSI1_PCIE`, `num-lanes = <1>`, `max-link-speed = <1>`).
@@ -2569,16 +2569,17 @@ Bring up Exynos 990 PCIe controller 0 (`133b0000`) on top of hardware-accepted `
 
 | Artifact | Size | sha256 |
 |---|---|---|
-| `boot.img` (diag29, signed) | 61,865,984 B | `3bdb132cd177536fc78dcbe9b10948205a341dc15d55f03ebc02a600ae17706e` |
-| `Image` (diag29) | 15,233,536 B | `79841b918ba6c0232fcdb64443f5fb35c722392913862693870949606cf9fe8c` |
-| `DTB` | 155,392 B | `0d15b949d2d21aa8bd8c44b37c5d04931d6d5b608e52990122e656a44245291a` |
-| `initramfs` (identical to diag26/27) | 3,376,395 B | `9441c1938ea01b84e1a1cdb70f9b7c1d754beaa21f24ea63f6d1917ef6cb30ce` |
+| `boot.img` (diag29, signed) | 61,865,984 B | `c737892ea29306d5053306143c0db34d12fabe3e0e610f803296dcbf67022422` |
+| `Image` (diag29) | 15,301,120 B | `f841986db85a1a3bc40f2b09fc9e8eca1430dcf122f39ddce50f177be6a7ed89` |
+| `DTB` | 155,580 B | `ce28f8f66bb0c566e46242424086a4cadf89840a401f9094d16d58ff2209b38e` |
+| `initramfs` (identical to diag26/27/28) | 3,376,395 B | `9441c1938ea01b84e1a1cdb70f9b7c1d754beaa21f24ea63f6d1917ef6cb30ce` |
 
-AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,392 B == kbuild DTB.
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,580 B == kbuild DTB.
 
 ### Verification
-* `verify.sh`: **475 passed, 0 failed**.
-* Gate: `DT GPU disabled gate (diag27, issue #22): OK /soc@0/gpu@18500000 status="disabled"` (diag27 baseline preserved).
+* `verify.sh`: **486 passed, 0 failed**.
+* Gate: `DT GPU enabled gate (diag28, issue #22): OK /soc@0/gpu@18500000 status="okay"` (main baseline preserved).
+* Gate: `DT ramoops gate (diag28b, issue #23): OK /reserved-memory/ramoops@eb308000 (1 MiB, no-map, rec=128K con=512K pmsg=128K)` (main baseline preserved).
 * Gate: `DT PCIe0/WLAN gate (diag29, issue #11): OK /soc@0/pcie@133b0000 (samsung,exynos990-pcie, status="okay", 6 reg regions) + /regulator-wlan + inert /pcie@133B0000`.
 * Gate: `PCIe0 driver gate (diag29, issue #11)` + `CONFIG_PCI*` gates + all negative controls passed.
 * Gate: `fdtoverlay` 9/9 stock DTBOs + `0 name collisions across all 9 merged DTBs`.
