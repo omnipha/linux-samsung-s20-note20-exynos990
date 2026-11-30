@@ -502,6 +502,38 @@
 			status = "disabled";
 		};
 
+		pcie_wifi: pcie@133b0000 {
+			compatible = "samsung,exynos990-pcie";
+			reg = <0x133b0000 0x1000>,
+			      <0x133e0000 0x1000>,
+			      <0x133f0000 0x1000>,
+			      <0x133d0000 0x01fc>,
+			      <0x11ffe000 0x2000>,
+			      <0x13000000 0x4000>;
+			reg-names = "elbi", "phy", "dbi", "pcs", "config", "cmu";
+			interrupts = <GIC_SPI 314 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "pcie";
+			#interrupt-cells = <1>;
+			interrupt-map-mask = <0x0 0x0 0x0 0x0>;
+			interrupt-map = <0x0 0x0 0x0 0x0
+					 &gic GIC_SPI 314 IRQ_TYPE_LEVEL_HIGH>;
+			#address-cells = <3>;
+			#size-cells = <2>;
+			device_type = "pci";
+			linux,pci-domain = <0>;
+			bus-range = <0x00 0xff>;
+			ranges = <0x82000000 0x0 0x11000000
+				  0x11000000
+				  0x0 0x00ff0000>;
+			num-lanes = <1>;
+			max-link-speed = <1>;
+			clocks = <&cmu_top CLK_GOUT_CMU_HSI1_PCIE>;
+			clock-names = "pcie";
+			samsung,sysreg = <&sysreg_hsi1>;
+			samsung,pmu = <&pmu_system_controller>;
+			status = "disabled";
+		};
+
 		pinctrl_hsi2: pinctrl@13c30000 {
 			compatible = "samsung,exynos990-pinctrl";
 			reg = <0x13c30000 0x1000>;
