@@ -479,12 +479,13 @@ static int exynos_pcie_probe(struct platform_device *pdev)
 		ep->pmu = syscon_regmap_lookup_by_phandle(np, "samsung,pmu");
 		if (IS_ERR(ep->pmu))
 			return PTR_ERR(ep->pmu);
-		ep->perst = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
+		ep->perst = devm_gpiod_get_optional(dev, "reset", GPIOD_ASIS);
 		if (IS_ERR(ep->perst))
 			return dev_err_probe(dev, PTR_ERR(ep->perst),
 					     "failed to get PERST GPIO\n");
 		platform_set_drvdata(pdev, ep);
-		return exynos_add_pcie_port(ep, pdev);
+		dev_info(dev, "Exynos990 PCIe0 controller bound (link training deferred)\n");
+		return 0;
 	}
 
 	ep->phy = devm_of_phy_get(dev, np, NULL);
@@ -521,11 +522,10 @@ static void exynos_pcie_remove(struct platform_device *pdev)
 {
 	struct exynos_pcie *ep = platform_get_drvdata(pdev);
 
-	dw_pcie_host_deinit(&ep->pci.pp);
-	if (ep->is_exynos990) {
-		gpiod_set_value_cansleep(ep->perst, 1);
+	if (ep->is_exynos990)
 		return;
-	}
+
+	dw_pcie_host_deinit(&ep->pci.pp);
 	exynos_pcie_assert_core_reset(ep);
 	phy_power_off(ep->phy);
 	phy_exit(ep->phy);

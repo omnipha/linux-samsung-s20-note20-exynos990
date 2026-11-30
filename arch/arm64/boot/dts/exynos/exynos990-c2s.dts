@@ -83,8 +83,6 @@
 		regulator-name = "wlan-enable";
 		gpio = <&gpb0 4 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-boot-on;
-		regulator-always-on;
 		pinctrl-names = "default";
 		pinctrl-0 = <&cfg_wlanen>;
 	};

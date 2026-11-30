@@ -2585,3 +2585,36 @@ AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FD
 * Gate: `fdtoverlay` 9/9 stock DTBOs + `0 name collisions across all 9 merged DTBs`.
 * `prove-authorized-keys.sh`: PASS.
 * Unproven on device: awaiting coordinator hardware test for PCIe link-up and `14e4:4475` enumeration.
+
+## Candidate diag29b (Issue #11, Stage a2 — Base `diag29` `184878aa` on `main`): Exynos990 PCIe0 with Deferred Link Training
+
+### Objective
+Isolate the boot hang observed on hardware with diag29 (hang before USB gadget, no 1d6b:0104, no ADB) by delivering stage (a2) with strictly one variable changed against diag29:
+1. **PCIe Link Training**: Kept controller, PHY calibration and HSI1 CMU clock gates compiled into `drivers/pci/controller/dwc/pci-exynos.c`, but do not assert PERST (use `devm_gpiod_get_optional(dev, "reset", GPIOD_ASIS)` instead of `GPIOD_OUT_HIGH`), do not call `exynos_add_pcie_port(ep, pdev)` / `dw_pcie_host_init()` at probe, and do not start link training.
+2. **PCIe Driver Binding**: Driver maps all 6 reg regions, sysreg, PMU, sets drvdata, logs `Exynos990 PCIe0 controller bound (link training deferred)`, and returns 0 so `exynos-pcie` successfully binds to `133b0000.pcie` without attempting link training.
+3. **WLAN Regulator**: Removed `regulator-boot-on;` and `regulator-always-on;` from `wlan_power: regulator-wlan` in `exynos990-c2s.dts` so the Broadcom chip is not powered at boot.
+4. **Preserved Baseline**: GPU (diag28, `pd_g3d` always-on), display, touch, and pstore/ramoops (`eb308000`, diag28b) remain completely untouched.
+5. **Verification Gates & Negative Controls**: Added gate requiring `regulator-boot-on`/`always-on` to be absent on `regulator-wlan`, driver gate requiring Exynos990 probe to defer link training and not assert PERST, and image string gate for deferred marker, with sensitive negative controls for each.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29b-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29b, signed) | 61,865,984 B | `db7372214e212a8cfe32e548fad7af3778c448a61b18a079316bab9b0a6f62b2` |
+| `Image` (diag29b) | 15,301,120 B | `9e41c47ecc46994dedfa4b9feeba42ac22a9ace0fd8add4b04611811d15c202e` |
+| `DTB` | 155,556 B | `f60a8c6addda8d862e67da02e0495b97f36215bd834b0e77584458ddad44b5bf` |
+| `initramfs` (identical to diag26/27/28/29) | 3,376,395 B | `9441c1938ea01b84e1a1cdb70f9b7c1d754beaa21f24ea63f6d1917ef6cb30ce` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,556 B == kbuild DTB.
+
+### Verification
+* `verify.sh`: **490 passed, 0 failed**.
+* Gate: `DT GPU enabled gate (diag28, issue #22): OK /soc@0/gpu@18500000 status="okay"` (main baseline preserved).
+* Gate: `DT ramoops gate (diag28b, issue #23): OK /reserved-memory/ramoops@eb308000 (1 MiB, no-map, rec=128K con=512K pmsg=128K)` (main baseline preserved).
+* Gate: `DT PCIe0/WLAN gate (diag29b, stage a2, issue #11): OK /soc@0/pcie@133b0000 (samsung,exynos990-pcie, status="okay", 6 reg regions) + unpowered /regulator-wlan + inert /pcie@133B0000`.
+* Gate: `PCIe0 driver gate (diag29b, stage a2, issue #11): OK pci-exynos.c carries Exynos990 PCIe0 PHY/clocks and defers link training (no PERST assert, no link start)`.
+* Gate: `Image embeds Exynos990 PCIe0 link-training-deferred string`.
+* Negative controls verified for all gates (sensitive to active link training, regulator boot-on, missing symbols).
+* `fdtoverlay` 9/9 stock DTBOs + `0 name collisions across all 9 merged DTBs`.
+* `prove-authorized-keys.sh`: PASS.
+* Unproven on device: awaiting coordinator hardware test for USB gadget init and SSH reachability with PCIe driver bound.

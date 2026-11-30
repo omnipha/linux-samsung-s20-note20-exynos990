@@ -2606,19 +2606,22 @@ if wlan_reg is None:
     print('BAD /regulator-wlan not found')
     sys.exit(1)
 rname = fdt.s(wlan_reg.prop('regulator-name')) if wlan_reg.prop('regulator-name') is not None else ''
-if rname != 'wlan-enable' or wlan_reg.prop('regulator-boot-on') is None or wlan_reg.prop('regulator-always-on') is None or wlan_reg.prop('gpio') is None:
+if rname != 'wlan-enable' or wlan_reg.prop('gpio') is None:
     print('BAD /regulator-wlan properties incomplete (name=%r)' % (rname,))
+    sys.exit(1)
+if wlan_reg.prop('regulator-boot-on') is not None or wlan_reg.prop('regulator-always-on') is not None:
+    print('BAD /regulator-wlan has boot-on or always-on set (would power WLAN regulator at boot)')
     sys.exit(1)
 if pcie_shell is not None and pcie_shell.prop('compatible') is not None:
     print('BAD stock shell /pcie@133B0000 still carries compatible (platform device collision risk)')
     sys.exit(1)
-print('OK /soc@0/pcie@133b0000 (samsung,exynos990-pcie, status="okay", 6 reg regions) + /regulator-wlan + inert /pcie@133B0000')
+print('OK /soc@0/pcie@133b0000 (samsung,exynos990-pcie, status="okay", 6 reg regions) + unpowered /regulator-wlan + inert /pcie@133B0000')
 sys.exit(0)
 PYEOF
 }
 _pcie0_out=$(_check_pcie0_dtb "${DTB}" 2>&1) && \
-	ok "DT PCIe0/WLAN gate (diag29, issue #11): ${_pcie0_out}" || \
-	bad "DT PCIe0/WLAN gate (diag29, issue #11) failed: ${_pcie0_out}"
+	ok "DT PCIe0/WLAN gate (diag29b, stage a2, issue #11): ${_pcie0_out}" || \
+	bad "DT PCIe0/WLAN gate (diag29b, stage a2, issue #11) failed: ${_pcie0_out}"
 # Negative controls for DT PCIe0/WLAN gate
 _neg_pcie_dts=$(mktemp)
 _neg_pcie_dtb=$(mktemp)
@@ -2654,6 +2657,21 @@ python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
 import re, sys
 txt = open(sys.argv[1]).read()
 def repl(m):
+    return m.group(0).replace('{', '{\n\t\tregulator-boot-on;\n\t\tregulator-always-on;', 1)
+out, n = re.subn(r'regulator-wlan\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'regulator-wlan block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe link training negative control (regulator-boot-on set) failed: ${_neg_out}"
+else
+	ok "DT PCIe link training negative control: regulator-boot-on/always-on on regulator-wlan is rejected (gate is sensitive)"
+fi
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
     return m.group(0).replace('{', '{\n\t\tcompatible = "samsung,exynos-pcie";', 1)
 out, n = re.subn(r'pcie@133B0000\s*\{[^}]*\}', repl, txt, count=1)
 assert n == 1, 'pcie@133B0000 shell block not found in decompiled DTS'
@@ -2666,11 +2684,11 @@ else
 	ok "DT PCIe0 negative control: compatible on stock shell /pcie@133B0000 is rejected (gate is sensitive)"
 fi
 rm -f "${_neg_pcie_dts}" "${_neg_pcie_dtb}"
-# Driver source gate for Exynos990 PCIe0 support (diag29, issue #11)
+# Driver source gate for Exynos990 PCIe0 support without link training (diag29b, stage a2, issue #11)
 PCI_EXYNOS_SRC="${REPO_DIR}/drivers/pci/controller/dwc/pci-exynos.c"
 _check_pci_exynos_src() {
 	python3 - "$1" <<'PYEOF'
-import sys
+import re, sys
 src = open(sys.argv[1]).read()
 for sym in ('samsung,exynos990-pcie', 'exynos990_pcie_enable_clocks',
             'exynos990_pcie_phy_init', 'EXYNOS990_PCIE_PHY_CONTROL',
@@ -2678,13 +2696,28 @@ for sym in ('samsung,exynos990-pcie', 'exynos990_pcie_enable_clocks',
     if sym not in src:
         print('BAD missing %s in pci-exynos.c' % (sym,))
         sys.exit(1)
-print('OK pci-exynos.c carries Exynos990 PCIe0 compatible, HSI1 clock gates, PHY calibration, and soft reset')
+if 'Exynos990 PCIe0 controller bound (link training deferred)' not in src:
+    print('BAD missing link training deferred marker in pci-exynos.c')
+    sys.exit(1)
+probe_src = src[src.find('exynos_pcie_probe'):]
+m = re.search(r'if\s*\(\s*ep->is_exynos990\s*\)\s*\{([^}]+)\}', probe_src)
+if not m:
+    print('BAD is_exynos990 probe block not found in pci-exynos.c')
+    sys.exit(1)
+block = m.group(1)
+if 'exynos_add_pcie_port' in block:
+    print('BAD is_exynos990 probe block still calls exynos_add_pcie_port (would start link training)')
+    sys.exit(1)
+if 'GPIOD_OUT_HIGH' in block:
+    print('BAD is_exynos990 probe block still asserts PERST with GPIOD_OUT_HIGH')
+    sys.exit(1)
+print('OK pci-exynos.c carries Exynos990 PCIe0 PHY/clocks and defers link training (no PERST assert, no link start)')
 sys.exit(0)
 PYEOF
 }
 _pcie_src_out=$(_check_pci_exynos_src "${PCI_EXYNOS_SRC}" 2>&1) && \
-	ok "PCIe0 driver gate (diag29, issue #11): ${_pcie_src_out}" || \
-	bad "PCIe0 driver gate (diag29, issue #11) failed: ${_pcie_src_out}"
+	ok "PCIe0 driver gate (diag29b, stage a2, issue #11): ${_pcie_src_out}" || \
+	bad "PCIe0 driver gate (diag29b, stage a2, issue #11) failed: ${_pcie_src_out}"
 _neg_pci_src=$(mktemp)
 grep -v 'samsung,exynos990-pcie' "${PCI_EXYNOS_SRC}" > "${_neg_pci_src}"
 if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
@@ -2693,6 +2726,35 @@ else
 	ok "PCIe0 driver negative control: missing samsung,exynos990-pcie is rejected (gate is sensitive)"
 fi
 rm -f "${_neg_pci_src}"
+_neg_pci_train=$(mktemp)
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_train}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+target = 'dev_info(dev, "Exynos990 PCIe0 controller bound (link training deferred)\\n");\n\t\treturn 0;'
+assert target in src, 'target string not found in pci-exynos.c'
+mod = src.replace(target, 'dev_info(dev, "Exynos990 PCIe0 controller bound (link training deferred)\\n");\n\t\treturn exynos_add_pcie_port(ep, pdev);', 1)
+open(sys.argv[2], 'w').write(mod)
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_train}" 2>&1); then
+	bad "PCIe driver negative control (active link training in exynos990 probe) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: active link training in exynos990 probe is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_pci_train}"
+# Kernel image string check for PCIe link training deferred (diag29b, stage a2, issue #11)
+if grep -q "Exynos990 PCIe0 controller bound (link training deferred)" "${IMG_STRINGS}"; then
+	ok "Image embeds Exynos990 PCIe0 link-training-deferred string"
+else
+	bad "Image lacks Exynos990 PCIe0 link-training-deferred string"
+fi
+_neg_img_str=$(mktemp)
+grep -v "Exynos990 PCIe0 controller bound (link training deferred)" "${IMG_STRINGS}" > "${_neg_img_str}"
+if grep -q "Exynos990 PCIe0 controller bound (link training deferred)" "${_neg_img_str}"; then
+	bad "PCIe image strings negative control failed: pattern unexpectedly matched"
+else
+	ok "PCIe image strings negative control: missing deferred string is detected (gate is sensitive)"
+fi
+rm -f "${_neg_img_str}"
 # Negative control for pd_g3d DT gate: prove missing power domain is detected
 _neg_pd_dts=$(mktemp)
 grep -v "samsung,exynos990-pd" "${DTB_TXT}" > "${_neg_pd_dts}"
