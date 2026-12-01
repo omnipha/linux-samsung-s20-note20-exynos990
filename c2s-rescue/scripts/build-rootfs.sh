@@ -120,9 +120,14 @@ LABEL=c2s-root  /  ext4  errors=remount-ro,noatime  0  0
 EOF
 
 # 3. Environment & Panfrost settings
+# Software rendering by default: the Mali-G77 faults under Panfrost on c2s (issue #10).
+# greetd passes only the PAM environment to the session, so /etc/environment reaches phoc;
+# a systemd Environment= drop-in on greetd.service does not (see greetd config below).
 sudo -n tee "${MNT}/etc/environment" > /dev/null <<'EOF'
 PAN_MESA_DEBUG=noafbc
-WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
+WLR_RENDERER=pixman
+LIBGL_ALWAYS_SOFTWARE=1
+GSK_RENDERER=cairo
 EOF
 
 # 4. User rescue (uid 1000)
@@ -174,11 +179,11 @@ sudo -n tee "${MNT}/etc/greetd/config.toml" > /dev/null <<'EOF'
 vt = 1
 
 [default_session]
-command = "phosh-session"
+command = "env -u WLR_RENDER_DRM_DEVICE WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo phosh-session"
 user = "rescue"
 
 [initial_session]
-command = "phosh-session"
+command = "env -u WLR_RENDER_DRM_DEVICE WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWARE=1 GSK_RENDERER=cairo phosh-session"
 user = "rescue"
 EOF
 
