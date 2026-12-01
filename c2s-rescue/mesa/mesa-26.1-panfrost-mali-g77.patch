@@ -1,0 +1,44 @@
+From: omnipha/linux-samsung-s20-note20-exynos990 <issue-10@omnipha>
+Subject: [PATCH] panfrost: add Mali-G77 (PAN_PROD_ID(9, 0, 0)) model entry
+
+The Samsung Galaxy Note20 Ultra (c2s, Exynos 990) integrates an Arm
+Mali-G77 MP11 (Valhall gen1, JM) reporting GPU_ID 0x90800011
+(product id 0x9080 -> PAN_PROD_ID(9, 0, 0), r0p1 status 1).
+
+Mesa 26.1's src/panfrost/model/pan_model.c lists Valhall v9 Mali-G57
+entries PAN_PROD_ID(9, 0, 1) and PAN_PROD_ID(9, 0, 3), but omits
+PAN_PROD_ID(9, 0, 0), causing panfrost_screen_create() to reject the
+device and compositors (Phoc) to fall back to llvmpipe.
+
+Add the Mali-G77 entry using the Valhall v9 parameters and the
+existing G77 performance counter descriptor ("TTRx" in Mesa 26.1,
+src/panfrost/perf/G77.xml).
+
+Target: Mesa 26.1.x (tested against Debian 13 libgallium-26.1.6's
+upstream 26.1 branch).
+Note for Mesa main (26.2+): the counters field was renamed from "TTRx"
+to "G77" and MODEL_RATES(2, 4, 32) became MODEL_RATES_X(2, 4, 8, 32, 32, 8).
+
+References:
+- Issue #10 (omnipha/linux-samsung-s20-note20-exynos990)
+- bshbsh404/galaxy-s20fe-mainline-linux (mesa/patches/0001, tools/phone/mesa-g77-fix.sh)
+- z3s-mainline-linux (mesa/mesa-g77-model.patch)
+---
+ src/panfrost/model/pan_model.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/panfrost/model/pan_model.c b/src/panfrost/model/pan_model.c
+index 111111111111..222222222222 100644
+--- a/src/panfrost/model/pan_model.c
++++ b/src/panfrost/model/pan_model.c
+@@ -74,6 +74,8 @@ const struct pan_model pan_model_list[] = {
+    BIFROST_MODEL(PAN_PROD_ID(7, 2, 2),    "G52",    "TGOx", MODEL_ANISO(ALL),  MODEL_TB_SIZES(16384,  8192)),
+    BIFROST_MODEL(PAN_PROD_ID(7, 4, 2),    "G52 r1", "TGOx", MODEL_ANISO(ALL),  MODEL_TB_SIZES( 8192,  8192)),
+ 
++   VALHALL_MODEL(PAN_PROD_ID(9, 0, 0), 0, "G77",    "TTRx", MODEL_ANISO(ALL),  MODEL_TB_SIZES(16384,  8192),
++                                              MODEL_RATES(2, 4,  32)),
+    VALHALL_MODEL(PAN_PROD_ID(9, 0, 1), 0, "G57",    "TNAx", MODEL_ANISO(ALL),  MODEL_TB_SIZES(16384,  8192),
+                                               MODEL_RATES(2, 4,  32)),
+    VALHALL_MODEL(PAN_PROD_ID(9, 0, 3), 0, "G57",    "TNAx", MODEL_ANISO(ALL),  MODEL_TB_SIZES(16384,  8192),
+-- 
+2.47.0

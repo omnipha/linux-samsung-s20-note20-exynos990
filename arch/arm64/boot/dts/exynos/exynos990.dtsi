@@ -670,6 +670,16 @@
 			clocks = <&gpu_clk>;
 			clock-names = "core";
 			power-domains = <&pd_g3d>;
+			/*
+			 * Exynos 990 G3D is IO-coherent through the CCI
+			 * (same interconnect as UFS/G2D/MSCL/SMFC/DSP/DWMMC,
+			 * which carry dma-coherent in stock c2s DT; stock
+			 * omits it on mali@18500000 because kbase configures
+			 * coherency in platform code). Ported from reference
+			 * bshbsh404/galaxy-s20fe-mainline-linux patch 0006
+			 * (diag30, issue #10).
+			 */
+			dma-coherent;
 			status = "okay";
 		};
 	};

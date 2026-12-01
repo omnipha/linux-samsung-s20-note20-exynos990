@@ -2553,3 +2553,42 @@ AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FD
 * Negative controls verified for all gates.
 * `prove-authorized-keys.sh`: PASS (matches operator key fingerprint).
 * Unproven on device: awaiting coordinator hardware test (Debian 13 SSH >5 min + panfrost active without soft-reset timeout).
+
+
+---
+
+## Candidate diag30 (Issue #10): Mark Mali-G77 GPU (`gpu@18500000`) `dma-coherent` + Clean Mesa Patch
+
+### Objective
+Fix the `panfrost 18500000.gpu` fault flood observed on `main` (`83bc40fb` / `diag28b`, 2026-11-30 – 2026-12-01: 842 lines of `GPU Fault 0x00130088 (GPU_SHAREABILITY_FAULT)`, `There were multiple GPU faults`, `AS_ACTIVE bit stuck`, followed by panel blanking `fb0 blank=4` and SSH loss on ports 22/2222) by changing strictly **one variable** against `origin/main` (`83bc40fb`):
+1. **Mark `gpu: gpu@18500000` IO-coherent (`dma-coherent;`) in `arch/arm64/boot/dts/exynos/exynos990.dtsi`**:
+   - Ported from `bshbsh404/galaxy-s20fe-mainline-linux` patch 0006 (`docs/findings/gpu-io-coherency.md`): Exynos 990 G3D is IO-coherent through the CCI, and without `dma-coherent` Panfrost sets `pfdev->coherent = false`, mapping userspace BOs write-combine (`map_wc = true`) while the kernel keeps a cacheable linear alias.
+   - Stock c2s DT verification (decompiled from TWRP backup `boot.img` base DTB + 9 `dtbo.img` overlays): stock `mali@18500000` matches `reg = <0x0 0x18500000 0x5000>`, IRQs `301`/`302`/`300` (`JOB`/`MMU`/`GPU`), and `pd-embedded_g3d@15862200` (`gpu_pmu_status_local_pwr_mask = 0x1`); stock DT marks `ufs`, `g2d`, `mscl`, `smfc@18B00000`, `dsp@17800000`, and `dwmmc2` `dma-coherent;` while omitting it on `mali@18500000` (vendor `kbase` configures coherency in platform code). None of the 9 c2s DTBO overlays override `mali@18500000`.
+   - `Image` and `initramfs.cpio.gz` are byte-for-byte identical to `diag28b` (`origin/main`); decompiled DTB diff vs `diag28b` is strictly one line (`+ dma-coherent;` on `/soc@0/gpu@18500000`).
+2. **Host verification gates + negative controls (`c2s-rescue/scripts/verify.sh`)**:
+   - Positive FDT gate proving `/soc@0/gpu@18500000` carries empty boolean `dma-coherent` in both the compiled `exynos990-c2s.dtb` and the Samsung DT table embedded in `boot.img`.
+   - Sensitive negative controls proving both a DTB and a packaged `boot.img` missing `dma-coherent` on `/soc@0/gpu@18500000` are rejected.
+3. **Clean Mesa patch (`c2s-rescue/mesa/mesa-26.1-panfrost-mali-g77.patch`)**:
+   - Clean `VALHALL_MODEL(PAN_PROD_ID(9, 0, 0), 0, "G77", "TTRx", ...)` patch for Mesa 26.1 (`src/panfrost/model/pan_model.c`, dry-run verified against upstream Mesa `26.1` with 0 fuzz / 0 offset) to replace the live `libgallium-26.1.6` binary hack.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag30-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag30, signed) | 61,865,984 B | `c912b53125957ae2f5928beeb42a10181b761ca708910abfd30c0512c938b92d` |
+| `Image` (diag30, identical to diag28b) | 14,963,200 B | `b4a399a71c3c0ec5d0ed401c4e8145a497b7974acbf8261802850050c9731947` |
+| `DTB` | 154,641 B | `b688ec89b4451862d9e6e32431e92bafddedc719865ffc41ae076762c6566632` |
+| `initramfs` (identical to diag28b) | 3,376,395 B | `9441c1938ea01b84e1a1cdb70f9b7c1d754beaa21f24ea63f6d1917ef6cb30ce` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 154,641 B == kbuild DTB.
+Decompiled DTB diff vs `diag28b`: strictly one line (`+ dma-coherent;` on `/soc@0/gpu@18500000`).
+
+### Verification
+* `verify.sh`: **479 passed, 0 failed**.
+* Gate: `DT GPU dma-coherent gate (diag30, issue #10): OK /soc@0/gpu@18500000 dma-coherent present`.
+* Negative control: `DTB without dma-coherent on gpu@18500000 is rejected (gate is sensitive)`.
+* Gate: `Packaged boot.img GPU dma-coherent gate (diag30, issue #10): OK /soc@0/gpu@18500000 dma-coherent present`.
+* Negative control: `image without dma-coherent on gpu@18500000 is rejected (gate is sensitive)`.
+* `fdtoverlay` gate: all 9 stock c2s DTBO overlays apply cleanly with 0 platform-device collisions.
+* `prove-authorized-keys.sh`: PASS (matches operator key fingerprint).
+* Unproven on device: awaiting coordinator hardware test (absence of `GPU_SHAREABILITY_FAULT` and `AS_ACTIVE bit stuck`, sustained Phoc GLES2 rendering without panel blanking or SSH drop).

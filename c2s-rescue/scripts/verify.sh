@@ -2433,6 +2433,96 @@ else
 	ok "DT GPU enabled negative control: omitted status on gpu@18500000 is rejected (gate is sensitive)"
 fi
 rm -f "${_neg_gpu_dis_dts}" "${_neg_gpu_dis_dtb}"
+# diag30 (issue #10): prove /soc@0/gpu@18500000 carries boolean dma-coherent in the compiled DTB and packaged boot.img
+_check_gpu_dma_coherent() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import struct, sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+
+buf = open(sys.argv[1], 'rb').read()
+if buf[:8] == b'ANDROID!':
+    page = struct.unpack_from('<I', buf, 36)[0]
+    ksize = struct.unpack_from('<I', buf, 8)[0]
+    rsize = struct.unpack_from('<I', buf, 16)[0]
+    align = lambda v, a: (v + a - 1) & ~(a - 1)
+    off = page + align(ksize, page) + align(rsize, page)
+    magic, total = struct.unpack_from('>2I', buf, off)
+    if magic != 0xD7B7AB1E:
+        print('BAD boot.img DT slot magic %#x != 0xD7B7AB1E' % (magic,))
+        sys.exit(1)
+    dt_size, dt_off = struct.unpack_from('>2I', buf, off + 0x20)
+    buf = buf[off + dt_off:off + dt_off + dt_size]
+
+root = fdt.parse(buf)
+for n in root.walk():
+    if n.path == '/soc@0/gpu@18500000':
+        dc = n.prop('dma-coherent')
+        if dc is None:
+            print('BAD /soc@0/gpu@18500000 missing dma-coherent property')
+            sys.exit(1)
+        if len(dc) != 0:
+            print('BAD /soc@0/gpu@18500000 dma-coherent not empty boolean (len=%d)' % (len(dc),))
+            sys.exit(1)
+        print('OK /soc@0/gpu@18500000 dma-coherent present')
+        sys.exit(0)
+print('BAD /soc@0/gpu@18500000 node not found')
+sys.exit(1)
+PYEOF
+}
+_gpu_dc_out=$(_check_gpu_dma_coherent "${DTB}" 2>&1) && \
+	ok "DT GPU dma-coherent gate (diag30, issue #10): ${_gpu_dc_out}" || \
+	bad "DT GPU dma-coherent gate (diag30, issue #10) failed: ${_gpu_dc_out}"
+# Negative control for DT GPU dma-coherent gate: prove an FDT without dma-coherent on gpu@18500000 is rejected
+_neg_gpu_dc_dts=$(mktemp)
+_neg_gpu_dc_dtb=$(mktemp)
+python3 - "${DTB_TXT}" "${_neg_gpu_dc_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    s, c = re.subn(r'\s*dma-coherent\s*;', '', m.group(0))
+    assert c == 1, 'dma-coherent not found in gpu@18500000 block'
+    return s
+out, n = re.subn(r'gpu@18500000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'gpu@18500000 block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_gpu_dc_dtb}" "${_neg_gpu_dc_dts}" 2>/dev/null
+if _neg_gpu_dc_out=$(_check_gpu_dma_coherent "${_neg_gpu_dc_dtb}" 2>&1); then
+	bad "DT GPU dma-coherent negative control failed: gate unexpectedly passed (${_neg_gpu_dc_out})"
+else
+	ok "DT GPU dma-coherent negative control: DTB without dma-coherent on gpu@18500000 is rejected (gate is sensitive)"
+fi
+if [ -s "${OUTDIR}/boot.img" ]; then
+	_img_dc_out=$(_check_gpu_dma_coherent "${OUTDIR}/boot.img" 2>&1) && \
+		ok "Packaged boot.img GPU dma-coherent gate (diag30, issue #10): ${_img_dc_out}" || \
+		bad "Packaged boot.img GPU dma-coherent gate (diag30, issue #10) failed: ${_img_dc_out}"
+	_neg_gpu_dc_img=$(mktemp)
+	python3 - "${OUTDIR}/boot.img" "${_neg_gpu_dc_dtb}" "${_neg_gpu_dc_img}" <<'PYEOF'
+import struct, sys
+img = bytearray(open(sys.argv[1], 'rb').read())
+bad_fdt = open(sys.argv[2], 'rb').read()
+page = struct.unpack_from('<I', img, 36)[0]
+ksize = struct.unpack_from('<I', img, 8)[0]
+rsize = struct.unpack_from('<I', img, 16)[0]
+align = lambda v, a: (v + a - 1) & ~(a - 1)
+off = page + align(ksize, page) + align(rsize, page)
+old_total = struct.unpack_from('>I', img, off + 4)[0]
+new_total = 0x40 + len(bad_fdt)
+assert new_total <= old_total, 'mutated FDT grew past DT table slot'
+struct.pack_into('>I', img, off + 4, new_total)
+struct.pack_into('>I', img, off + 0x20, len(bad_fdt))
+img[off + 0x40:off + 0x40 + len(bad_fdt)] = bad_fdt
+open(sys.argv[3], 'wb').write(img)
+PYEOF
+	if _neg_img_dc_out=$(_check_gpu_dma_coherent "${_neg_gpu_dc_img}" 2>&1); then
+		bad "Packaged boot.img GPU dma-coherent negative control failed: gate unexpectedly passed (${_neg_img_dc_out})"
+	else
+		ok "Packaged boot.img GPU dma-coherent negative control: image without dma-coherent on gpu@18500000 is rejected (gate is sensitive)"
+	fi
+	rm -f "${_neg_gpu_dc_img}"
+fi
+rm -f "${_neg_gpu_dc_dts}" "${_neg_gpu_dc_dtb}"
 # diag28 (issue #22): prove exynos990_cfg keeps G3D PD always-on (GENPD_FLAG_ALWAYS_ON)
 EXYNOS_PD_SRC="${REPO_DIR}/drivers/pmdomain/samsung/exynos-pm-domains.c"
 _check_pd_always_on() {
