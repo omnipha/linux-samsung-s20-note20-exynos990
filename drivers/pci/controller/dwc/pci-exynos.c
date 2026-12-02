@@ -454,6 +454,36 @@ static int exynos990_pcie_check_dbi(struct exynos_pcie *ep)
 	return 0;
 }
 
+static void exynos990_pcie_disable_aspm(struct exynos_pcie *ep)
+{
+	struct dw_pcie *pci = &ep->pci;
+	u8 offset;
+	u32 before, after;
+
+	offset = dw_pcie_find_capability(pci, PCI_CAP_ID_EXP);
+	if (!offset) {
+		dev_warn(pci->dev, "Exynos990 PCIe0: PCI_CAP_ID_EXP not found\n");
+		return;
+	}
+
+	/*
+	 * Linux 6.18+ overrides ASPM L0s/L1 on DT platforms during scan, whereas
+	 * z3s (6.12) ran with ASPM inactive. Mask L0s/L1 on the Root Port so
+	 * scan does not enable L1 before Exynos990 L1/QCH support is proven.
+	 */
+	dw_pcie_dbi_ro_wr_en(pci);
+	before = dw_pcie_readl_dbi(pci, offset + PCI_EXP_LNKCAP);
+	dw_pcie_writel_dbi(pci, offset + PCI_EXP_LNKCAP,
+			   before & ~(PCI_EXP_LNKCAP_ASPM_L0S |
+				      PCI_EXP_LNKCAP_ASPM_L1));
+	after = dw_pcie_readl_dbi(pci, offset + PCI_EXP_LNKCAP);
+	dw_pcie_dbi_ro_wr_dis(pci);
+
+	dev_info(pci->dev,
+		 "Exynos990 PCIe0 Root Port LNKCAP ASPM mask: 0x%08x -> 0x%08x\n",
+		 before, after);
+}
+
 static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
 {
 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
@@ -471,6 +501,7 @@ static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
 		if (ret)
 			return ret;
 
+		exynos990_pcie_disable_aspm(ep);
 		exynos_pcie_enable_irq_pulse(ep);
 		return 0;
 	}
@@ -529,6 +560,7 @@ static int exynos_add_pcie_port(struct exynos_pcie *ep,
 
 		pp->ops = &exynos_pcie_host_ops;
 		pp->msi_irq[0] = -ENODEV;
+		pp->defer_probe = true;
 
 		ret = dw_pcie_host_init(pp);
 		if (ret) {
@@ -567,6 +599,7 @@ static int exynos990_pcie_set_stage(struct exynos_pcie *ep, unsigned int target)
 	struct dw_pcie *pci = &ep->pci;
 	struct device *dev = pci->dev;
 	u32 mux, dbi_gate, ctrl_gate, linkup;
+	u32 irq_pulse, irq_level, irq_spec;
 	int ret;
 
 	if (target == ep->stage)
@@ -671,9 +704,40 @@ static int exynos990_pcie_set_stage(struct exynos_pcie *ep, unsigned int target)
 		ep->host_initialized = true;
 		ep->stage = 4;
 		linkup = exynos_pcie_readl(pci->elbi_base, PCIE_ELBI_RDLH_LINKUP);
+		irq_pulse = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_PULSE);
+		irq_level = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_LEVEL);
+		irq_spec = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_SPECIAL);
 		dev_info(dev,
-			 "Exynos990 PCIe0 stage 4: host initialized and bus probed (linkup=0x%08x)\n",
-			 linkup);
+			 "Exynos990 PCIe0 stage 4: RC ready and link up (scan deferred; linkup=0x%08x irq=0x%08x/%08x/%08x)\n",
+			 linkup, irq_pulse, irq_level, irq_spec);
+		return 0;
+
+	case 5:
+		ret = dw_pcie_host_scan_bus(&pci->pp);
+		if (ret)
+			return ret;
+		ep->stage = 5;
+		linkup = exynos_pcie_readl(pci->elbi_base, PCIE_ELBI_RDLH_LINKUP);
+		irq_pulse = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_PULSE);
+		irq_level = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_LEVEL);
+		irq_spec = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_SPECIAL);
+		dev_info(dev,
+			 "Exynos990 PCIe0 stage 5: bus scanned (resource assign/portdrv deferred; linkup=0x%08x irq=0x%08x/%08x/%08x)\n",
+			 linkup, irq_pulse, irq_level, irq_spec);
+		return 0;
+
+	case 6:
+		ret = dw_pcie_host_finish_probe(&pci->pp);
+		if (ret)
+			return ret;
+		ep->stage = 6;
+		linkup = exynos_pcie_readl(pci->elbi_base, PCIE_ELBI_RDLH_LINKUP);
+		irq_pulse = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_PULSE);
+		irq_level = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_LEVEL);
+		irq_spec = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_SPECIAL);
+		dev_info(dev,
+			 "Exynos990 PCIe0 stage 6: resources assigned and devices added (linkup=0x%08x irq=0x%08x/%08x/%08x)\n",
+			 linkup, irq_pulse, irq_level, irq_spec);
 		return 0;
 
 	default:
@@ -707,7 +771,7 @@ static ssize_t stage_store(struct device *dev, struct device_attribute *attr,
 	ret = kstrtouint(buf, 10, &target);
 	if (ret)
 		return ret;
-	if (target > 4)
+	if (target > 6)
 		return -EINVAL;
 
 	mutex_lock(&ep->stage_lock);
@@ -725,6 +789,7 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 	u32 linkup = 0;
 	bool has_linkup = false;
 	bool link_up = false;
+	bool bus_scanned = false;
 	ssize_t n;
 
 	mutex_lock(&ep->stage_lock);
@@ -733,18 +798,19 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 		has_linkup = true;
 		link_up = exynos_pcie_link_up(pci);
 	}
+	bus_scanned = pci->pp.bridge && pci->pp.bridge->bus;
 	if (has_linkup)
 		n = sysfs_emit(buf,
-			       "stage=%u vpcie=%d clks=%d irq=%d host_attempted=%d host_init=%d link_up=%d elbi_linkup=0x%08x\n",
+			       "stage=%u vpcie=%d clks=%d irq=%d host_attempted=%d host_init=%d bus_scanned=%d link_up=%d elbi_linkup=0x%08x\n",
 			       ep->stage, ep->vpcie_enabled, ep->clks_enabled,
 			       ep->irq_requested, ep->host_attempted,
-			       ep->host_initialized, link_up, linkup);
+			       ep->host_initialized, bus_scanned, link_up, linkup);
 	else
 		n = sysfs_emit(buf,
-			       "stage=%u vpcie=%d clks=%d irq=%d host_attempted=%d host_init=%d link_up=%d elbi_linkup=n/a\n",
+			       "stage=%u vpcie=%d clks=%d irq=%d host_attempted=%d host_init=%d bus_scanned=%d link_up=%d elbi_linkup=n/a\n",
 			       ep->stage, ep->vpcie_enabled, ep->clks_enabled,
 			       ep->irq_requested, ep->host_attempted,
-			       ep->host_initialized, link_up);
+			       ep->host_initialized, bus_scanned, link_up);
 	mutex_unlock(&ep->stage_lock);
 
 	return n;

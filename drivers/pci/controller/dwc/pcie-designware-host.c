@@ -18,6 +18,7 @@
 #include <linux/of_pci.h>
 #include <linux/pci_regs.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 
 #include "../../pci.h"
 #include "pcie-designware.h"
@@ -664,6 +665,9 @@ int dw_pcie_host_init(struct dw_pcie_rp *pp)
 	if (ret == -ETIMEDOUT)
 		goto err_stop_link;
 
+	if (pp->defer_probe)
+		return 0;
+
 	ret = pci_host_probe(bridge);
 	if (ret)
 		goto err_stop_link;
@@ -697,14 +701,82 @@ err_free_ecam:
 }
 EXPORT_SYMBOL_GPL(dw_pcie_host_init);
 
+int dw_pcie_host_scan_bus(struct dw_pcie_rp *pp)
+{
+	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+	struct pci_host_bridge *bridge = pp->bridge;
+	int ret;
+
+	if (!bridge)
+		return -ENODEV;
+
+	dev_info(pci->dev, "PCIe stage5 marker: starting pci_scan_root_bus_bridge\n");
+	pci_lock_rescan_remove();
+	ret = pci_scan_root_bus_bridge(bridge);
+	pci_unlock_rescan_remove();
+	if (ret < 0) {
+		dev_err(pci->dev, "Scanning root bridge failed: %d\n", ret);
+		return ret;
+	}
+
+	dev_info(pci->dev, "PCIe stage5 marker: pci_scan_root_bus_bridge complete\n");
+	return 0;
+}
+EXPORT_SYMBOL_GPL(dw_pcie_host_scan_bus);
+
+int dw_pcie_host_finish_probe(struct dw_pcie_rp *pp)
+{
+	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+	struct pci_host_bridge *bridge = pp->bridge;
+	struct pci_bus *bus;
+	struct pci_bus *child;
+
+	if (!bridge || !bridge->bus)
+		return -ENODEV;
+
+	bus = bridge->bus;
+
+	if (bridge->preserve_config) {
+		dev_info(pci->dev, "PCIe stage6a marker: claiming bridge resources\n");
+		pci_bus_claim_resources(bus);
+	}
+
+	dev_info(pci->dev, "PCIe stage6a marker: assigning unassigned root bus resources\n");
+	pci_assign_unassigned_root_bus_resources(bus);
+
+	dev_info(pci->dev, "PCIe stage6b marker: configuring PCIe MPS settings\n");
+	list_for_each_entry(child, &bus->children, node)
+		pcie_bus_configure_settings(child);
+
+	dev_info(pci->dev, "PCIe stage6c marker: adding PCI devices (portdrv/endpoint)\n");
+	pci_lock_rescan_remove();
+	pci_bus_add_devices(bus);
+	pci_unlock_rescan_remove();
+
+	dev_info(pci->dev, "PCIe stage6d marker: enabling bridge runtime PM\n");
+	pm_runtime_set_active(&bridge->dev);
+	pm_runtime_no_callbacks(&bridge->dev);
+	devm_pm_runtime_enable(&bridge->dev);
+
+	if (pp->ops->post_init)
+		pp->ops->post_init(pp);
+
+	dwc_pcie_debugfs_init(pci, DW_PCIE_RC_TYPE);
+	dev_info(pci->dev, "PCIe stage6e marker: host probe complete\n");
+	return 0;
+}
+EXPORT_SYMBOL_GPL(dw_pcie_host_finish_probe);
+
 void dw_pcie_host_deinit(struct dw_pcie_rp *pp)
 {
 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
 
 	dwc_pcie_debugfs_deinit(pci);
 
-	pci_stop_root_bus(pp->bridge->bus);
-	pci_remove_root_bus(pp->bridge->bus);
+	if (pp->bridge && pp->bridge->bus) {
+		pci_stop_root_bus(pp->bridge->bus);
+		pci_remove_root_bus(pp->bridge->bus);
+	}
 
 	dw_pcie_stop_link(pci);
 

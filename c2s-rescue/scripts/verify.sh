@@ -2811,15 +2811,22 @@ req_idx = add_fn.find('request_irq(')
 if dis_idx < 0 or req_idx < 0 or dis_idx > req_idx:
     print('BAD S1 violation: exynos_pcie_disable_irq_pulse must precede request_irq in exynos_add_pcie_port')
     sys.exit(1)
+if 'pp->defer_probe = true;' not in add_fn:
+    print('BAD stage a4 violation: exynos_add_pcie_port must set pp->defer_probe = true for Exynos990')
+    sys.exit(1)
 
-# 3. S2: DBI liveness check before dw_pcie_iatu_detect (in stage 3 and host_init)
+# 3. S2 + ASPM mask: DBI liveness check and Root Port ASPM L0s/L1 mask in host_init
 chk_fn = extract_fn(src, r'static int exynos990_pcie_check_dbi\s*\([^)]*\)\s*\{')
 if not chk_fn or 'PCIE_ATU_VIEWPORT' not in chk_fn or 'PCI_VENDOR_ID' not in chk_fn or '0xffffffff' not in chk_fn:
     print('BAD S2 violation: exynos990_pcie_check_dbi incomplete')
     sys.exit(1)
+aspm_fn = extract_fn(src, r'static void exynos990_pcie_disable_aspm\s*\([^)]*\)\s*\{')
+if not aspm_fn or 'PCI_EXP_LNKCAP_ASPM_L0S' not in aspm_fn or 'PCI_EXP_LNKCAP_ASPM_L1' not in aspm_fn or 'dw_pcie_dbi_ro_wr_en' not in aspm_fn:
+    print('BAD stage a4 violation: exynos990_pcie_disable_aspm must clear L0s/L1 via DBI RO write')
+    sys.exit(1)
 hinit_fn = extract_fn(src, r'static int exynos_pcie_host_init\s*\([^)]*\)\s*\{')
-if not hinit_fn or 'exynos990_pcie_check_dbi' not in hinit_fn:
-    print('BAD S2 violation: exynos_pcie_host_init missing exynos990_pcie_check_dbi')
+if not hinit_fn or 'exynos990_pcie_check_dbi' not in hinit_fn or 'exynos990_pcie_disable_aspm' not in hinit_fn:
+    print('BAD exynos_pcie_host_init missing exynos990_pcie_check_dbi or exynos990_pcie_disable_aspm')
     sys.exit(1)
 
 # 4. S7: IRQ handler checks pending pulse and returns IRQ_NONE when idle
@@ -2842,15 +2849,19 @@ if 'DEVICE_ATTR(stage, 0600' not in src or 'DEVICE_ATTR(status, 0400' not in src
     print('BAD sysfs permissions: stage must be 0600 and status must be 0400')
     sys.exit(1)
 store_fn = extract_fn(src, r'static ssize_t stage_store\s*\([^)]*\)\s*\{')
-if not store_fn or 'capable(CAP_SYS_ADMIN)' not in store_fn:
-    print('BAD stage_store missing CAP_SYS_ADMIN check')
+if not store_fn or 'capable(CAP_SYS_ADMIN)' not in store_fn or 'target > 6' not in store_fn:
+    print('BAD stage_store missing CAP_SYS_ADMIN check or target > 6 bound')
     sys.exit(1)
 stage_fn = extract_fn(src, r'static int exynos990_pcie_set_stage\s*\([^)]*\)\s*\{')
 if not stage_fn or 'target != ep->stage + 1' not in stage_fn or 'exynos990_pcie_check_dbi' not in stage_fn:
     print('BAD exynos990_pcie_set_stage missing sequential guard or DBI check')
     sys.exit(1)
+for req_call in ('dw_pcie_host_scan_bus', 'dw_pcie_host_finish_probe'):
+    if req_call not in stage_fn:
+        print('BAD exynos990_pcie_set_stage missing %s' % (req_call,))
+        sys.exit(1)
 
-print('OK pci-exynos.c implements stage-0 inert probe, root-only sequential stages 1..4, and S1/S2/S5/S6/S7/S8 safeguards')
+print('OK pci-exynos.c implements stage-0 inert probe, root-only sequential stages 1..6, ASPM L0s/L1 mask, and S1/S2/S5/S6/S7/S8 safeguards')
 sys.exit(0)
 PYEOF
 }
@@ -2916,7 +2927,80 @@ if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
 else
 	ok "PCIe driver negative control: missing CAP_SYS_ADMIN in stage_store is rejected (gate is sensitive)"
 fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('PCI_EXP_LNKCAP_ASPM_L1', '0'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing ASPM L1 mask) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing Root Port ASPM L1 mask is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('pp->defer_probe = true;', '/* unsplit probe */'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing defer_probe split) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing pp->defer_probe = true is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('dw_pcie_host_scan_bus', 'dw_pcie_host_init'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing stage 5 scan helper) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing dw_pcie_host_scan_bus is rejected (gate is sensitive)"
+fi
 rm -f "${_neg_pci_src}"
+# DWC core deferred scan / finish probe markers gate (diag29d, stage a4, issue #11)
+DWC_HOST_SRC="${REPO_DIR}/drivers/pci/controller/dwc/pcie-designware-host.c"
+_check_dwc_host_src() {
+	python3 - "$1" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+for sym in ('if (pp->defer_probe)', 'dw_pcie_host_scan_bus',
+            'dw_pcie_host_finish_probe', 'PCIe stage5 marker:',
+            'PCIe stage6a marker:', 'PCIe stage6b marker:',
+            'PCIe stage6c marker:', 'PCIe stage6d marker:',
+            'PCIe stage6e marker:', 'if (pp->bridge && pp->bridge->bus)'):
+    if sym not in src:
+        print('BAD missing %s in pcie-designware-host.c' % (sym,))
+        sys.exit(1)
+print('OK pcie-designware-host.c supports deferred scan/finish probe with stage5/6a..6e markers')
+sys.exit(0)
+PYEOF
+}
+_dwc_src_out=$(_check_dwc_host_src "${DWC_HOST_SRC}" 2>&1) && \
+	ok "DWC host deferred probe gate (issue #11): ${_dwc_src_out}" || \
+	bad "DWC host deferred probe gate (issue #11) failed: ${_dwc_src_out}"
+_neg_dwc_src=$(mktemp)
+python3 - "${DWC_HOST_SRC}" "${_neg_dwc_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('if (pp->defer_probe)', 'if (false)'))
+PYEOF
+if _neg_out=$(_check_dwc_host_src "${_neg_dwc_src}" 2>&1); then
+	bad "DWC host negative control (missing defer_probe guard) failed: ${_neg_out}"
+else
+	ok "DWC host negative control: missing pp->defer_probe guard is rejected (gate is sensitive)"
+fi
+python3 - "${DWC_HOST_SRC}" "${_neg_dwc_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('PCIe stage6c marker:', 'removed marker'))
+PYEOF
+if _neg_out=$(_check_dwc_host_src "${_neg_dwc_src}" 2>&1); then
+	bad "DWC host negative control (missing stage6c marker) failed: ${_neg_out}"
+else
+	ok "DWC host negative control: missing stage6c progress marker is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_dwc_src}"
 # Kernel image string check for staged PCIe0 inert boot marker (issue #11)
 if grep -q "Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)" "${IMG_STRINGS}"; then
 	ok "Image embeds Exynos990 PCIe0 stage-0 inert marker string"

@@ -2588,4 +2588,46 @@ AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FD
 ### Verification
 * `verify.sh`: **499 passed, 0 failed** (including config, DT `pinctrl-names="active"` / unpowered `regulator-wlan` / stripped `pcie@133B0000`, brace-balanced driver S1/S2/S5/S6/S7/S8/root-only sysfs gates, `/usr/sbin/c2s-pcie-probe` archive gate, Image marker string gate, and sensitive negative controls for all new checks).
 * `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
-* Unproven on device: awaiting coordinator hardware test (USB gadget + authenticated SSH in Stage 0, followed by deliberate post-SSH stages `1 -> 2 -> 3 -> 4`).
+* Hardware test result on coordinator cable (c2s rescue serial + NCM/RNDIS, 2026-12-02):
+  - Stages `0 -> 1 -> 2 -> 3` succeeded (`DBI live (id=0xa598144d iatu_vp=0x00000000)`).
+  - Stage 4 reached `iATU: unroll F, 3 ob, 5 ib, align 4K, limit 4G`, `PCIe Gen.1 x1 link up`, `pci 0000:00:00.0 [144d:a598]`, `pci 0000:01:00.0 [14e4:4475]` (`BAR 0` 64K, `BAR 2` 4M), and stopped at `[708.806485] pci 0000:01:00.0: ASPM: default states L1` before resource assignment (`BAR ...: assigned`) or Stage 4 completion. SSH TCP accepted without banner, USB ACM stayed quiet, NCM/RNDIS ping remained alive. Root cause not yet proven on hardware; userspace execution after PCI scan remains unverified.
+
+---
+
+## diag29d (Stage P-wifi4 / Issue #11 Stage a4: ASPM L0s/L1 Mask + Deferred Enumeration Stages 4/5/6)
+
+**Branch:** `feature/issue-11-wifi-pcie-stage-a4` (branched from `diag29c` `dd95e2d4d2fa`, whose base is `origin/main` `5a469345eb68`)
+
+### Root-Cause Hypothesis (Source Analysis, Hardware-Unproven)
+In Linux 7.1, `pcie_aspm_override_default_link_state()` (`drivers/pci/pcie/aspm.c`, added post-6.12) prints `ASPM: default states L1` on DT platforms and immediately enables `PCI_EXP_LNKCTL_ASPM_L1` on both Root Port `00:00.0` and Endpoint `01:00.0`. By contrast, the `z3s` 6.12 reference ran with `CONFIG_PCIEASPM_DEFAULT=y` and ASPM inactive (`0`). The very next downstream config access (`pci_update_aspm_saved_state()` / `pcie_set_clkpm()` or BAR assignment) executes under `raw_spin_lock_irqsave(&pci_lock)` in `drivers/pci/access.c`. With Root Port L0s/L1 masked out beforehand, ASPM cannot arm L1 during scan, and splitting enumeration into Stages 4/5/6 isolates link training, bus scan, resource assignment, and `portdrv`/endpoint addition into single-variable transitions.
+
+### Changes
+1. **DWC host probe split (`drivers/pci/controller/dwc/pcie-designware.h`, `drivers/pci/controller/dwc/pcie-designware-host.c`)**:
+   - Added `bool defer_probe:1;` to `struct dw_pcie_rp`. When set, `dw_pcie_host_init()` stops cleanly after `dw_pcie_wait_for_link()`, leaving bridge setup and link training completed without scanning PCI devices.
+   - Guarded `dw_pcie_host_deinit()` with `if (pp->bridge && pp->bridge->bus)` before calling `pci_stop_root_bus()`.
+   - Exported `dw_pcie_host_scan_bus()` (wraps `pci_scan_root_bus_bridge()` with `PCIe stage5 marker:` logs) and `dw_pcie_host_finish_probe()` (wraps `pci_bus_claim_resources()`, `pci_assign_unassigned_root_bus_resources()`, `pcie_bus_configure_settings()`, `pci_bus_add_devices()`, bridge `pm_runtime_*`, `post_init`, and `dwc_pcie_debugfs_init()` with `PCIe stage6a..6e marker:` progress logs).
+2. **Exynos990 PCIe driver (`drivers/pci/controller/dwc/pci-exynos.c`)**:
+   - Added `exynos990_pcie_disable_aspm()` called inside `exynos_pcie_host_init()`: locates `PCI_CAP_ID_EXP` on Root Port DBI, enables DBI RO write (`dw_pcie_dbi_ro_wr_en`), clears `PCI_EXP_LNKCAP_ASPM_L0S | PCI_EXP_LNKCAP_ASPM_L1`, disables DBI RO write (`dw_pcie_dbi_ro_wr_dis`), and logs `LNKCAP` before -> after.
+   - Set `pp->defer_probe = true;` in `exynos_add_pcie_port()` for Exynos990.
+   - Split post-SSH transitions into single-variable steps `4`, `5`, and `6` (`target > 6` rejected cleanly, `status` adds `bus_scanned=%d`):
+     - **Stage 4 (`3 -> 4`)**: `exynos_add_pcie_port()` (RC setup, ASPM L0s/L1 mask, PERST# deassert, Gen1 x1 link up; PCI scan deferred).
+     - **Stage 5 (`4 -> 5`)**: `dw_pcie_host_scan_bus(&pci->pp)` (`pci_scan_root_bus_bridge()` only; resource assignment and `portdrv` deferred).
+     - **Stage 6 (`5 -> 6`)**: `dw_pcie_host_finish_probe(&pci->pp)` (resource assignment, MPS, `pci_bus_add_devices()`, bridge runtime PM, completion).
+3. **Host verification (`c2s-rescue/scripts/verify.sh`)**:
+   - Updated `_check_pci_exynos_src` and added `_check_dwc_host_src` plus sensitive negative controls covering `PCI_EXP_LNKCAP_ASPM_L1`, `pp->defer_probe = true;`, `dw_pcie_host_scan_bus`, `if (pp->defer_probe)`, and `PCIe stage6c marker:`.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29d-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29d, signed) | 61,865,984 B | `a07b6cc219d237684f91ef06677c88f4a70be439328c84a49d487ea7a6021aee` |
+| `Image` (diag29d) | 15,301,120 B | `b85e34f279e159158dfc0736b1e3899212915badd3a544401607c67bb9ffa9e9` |
+| `DTB` | 155,556 B | `d996260009fa0a05be32edb191978461c343850de73f461cdd0d86ee2fb3dbeb` |
+| `initramfs` | 3,376,830 B | `07417b4957612c7532bcdd14604ba8573594a2915d351b28923c166af45a8f7a` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,556 B == kbuild DTB.
+
+### Verification
+* `verify.sh`: **505 passed, 0 failed** (including DWC host split gates, ASPM L0s/L1 mask gate, Stages 0..6 marker gates, and sensitive negative controls).
+* `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
+* Unproven on device: awaiting coordinator hardware test (Stage 0 USB gadget + authenticated SSH, followed by deliberate post-SSH stages `1 -> 2 -> 3 -> 4 -> 5 -> 6`).
