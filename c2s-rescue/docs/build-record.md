@@ -2553,3 +2553,38 @@ AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FD
 * Negative controls verified for all gates.
 * `prove-authorized-keys.sh`: PASS (matches operator key fingerprint).
 * Unproven on device: awaiting coordinator hardware test (Debian 13 SSH >5 min + panfrost active without soft-reset timeout).
+
+
+---
+
+## Candidate diag29g (Issue #10, Stage b1): Program `GPU_COHERENCY_ENABLE` After Reset
+
+### Objective & Source Verification
+On `origin/main` (`5a469345eb68`), `drivers/gpu/drm/panfrost/panfrost_regs.h` defines `GPU_COHERENCY_ENABLE` (`0x304`, reset value `0` = `COHERENCY_ACE_LITE`) and `panfrost_gpu_init_features()` computes `pfdev->features.selected_coherency` (`COHERENCY_NONE` = `31` when `!pfdev->coherent`), yet nothing in the c2s tree writes `GPU_COHERENCY_ENABLE`. Meanwhile `panfrost_mmu.c` configures non-coherent `SH_MIDGARD_INNER` memory attributes and non-coherent page-table walks (`coherent_walk = false`) when `!pfdev->coherent`. Verified against `drivers/gpu/drm/panfrost/` (`panfrost_features.h` sets `HW_FEATURE_COHERENCY_REG` on `hw_features_g77`), `drivers/gpu/drm/panthor/panthor_gpu.c` (`panthor_gpu_coherency_set()` writes `0x304` before L2 power-on), `~/github_repos/s10-linux/patches/panfrost-coherency-enable.patch`, and `~/github_repos/ref/galaxy-s20fe-mainline-linux/docs/findings/gpu-io-coherency.md` (without `dma-coherent`, `selected_coherency` resolves directly to `COHERENCY_NONE` without depending on `GPU_COHERENCY_FEATURES`).
+
+### Changes (One Kernel Variable)
+1. **Kernel (`drivers/gpu/drm/panfrost/panfrost_gpu.c`, `panfrost_gpu_init_quirks()`)**:
+   - After `GPU_JM_CONFIG` setup (and before `vendor_quirk` and `L2_PWRON_LO` in `panfrost_gpu_power_on()`, called after every soft reset in `panfrost_gpu_init()` and `panfrost_device_reset()`), write `GPU_COHERENCY_ENABLE` (`0x304`) with `pfdev->features.selected_coherency` when `panfrost_has_hw_feature(pfdev, HW_FEATURE_COHERENCY_REG)` is set.
+   - `dma-coherent` stays omitted from `gpu@18500000` (single variable isolation vs `diag30` / PR #27); runtime PM, `pd_g3d` always-on, pstore/ramoops, USB SSH, authorized keys, sudo, and partition policy stay unchanged.
+2. **Host verification gates + sensitive negative controls (`c2s-rescue/scripts/verify.sh`, `c2s-rescue/scripts/check-panfrost-coherency-enable.py`)**:
+   - Symbol + disassembly gate verifying the built `Image` at `panfrost_gpu_power_on` (`vmlinux` offset `0x439728`) matches `vmlinux` opcodes and disassembles to a `HW_FEATURE_COHERENCY_REG` (bit 6, `tbz w0, #6`) guarded `GPU_COHERENCY_ENABLE` (`#0x304`) store of a `pfdev`-loaded value before `L2_PWRON_LO` (`#0x1a0`).
+   - Sensitive negative controls: pre-patch `panfrost_gpu_power_on` fixture (`c2s-rescue/tests/fixtures/panfrost_gpu_power_on.pre-coherency-enable.txt`), synthetic unguarded `0x304` write (stripped `tbz #6`), and tampered `Image` (`nop` over `add #0x304`) are all rejected.
+   - One-variable DT gate confirming `/soc@0/gpu@18500000` omits `dma-coherent` + negative control rejecting injected `dma-coherent;`.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29g-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29g, signed) | 61,865,984 B | `128efce1a1c1cc746ab2ed4734cc770c82afae061b4e854f3eac59670558be72` |
+| `Image` (diag29g) | 14,963,200 B | `5a26fbd630b77b6a4e4fc114b36760fdb4fe2b20b560fafeaa1b8d56381ee57d` |
+| `DTB` (identical to diag28b) | 154,629 B | `1f988278f7e4968cd1765e4f372bda0319d0459d82e4348f1bdc3e82e8997d09` |
+| `initramfs` (identical to diag28b) | 3,376,395 B | `9441c1938ea01b84e1a1cdb70f9b7c1d754beaa21f24ea63f6d1917ef6cb30ce` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 154,629 B == kbuild DTB.
+
+### Verification
+* `verify.sh`: **481 passed, 0 failed**.
+* Disassembly gate: `Image@panfrost_gpu_power_on+0x439728` writes `GPU_COHERENCY_ENABLE (0x304)` at `0x439838` (`w1` loaded from `pfdev`), guarded by `HW_FEATURE_COHERENCY_REG` bit 6 at `0x439824` (`tbz w0, #6, 0x43983c`), before `L2_PWRON_LO` at `0x439880`.
+* Negative controls: pre-patch listing, unguarded `0x304` write, tampered `Image`, and injected `dma-coherent` all rejected.
+* `prove-authorized-keys.sh`: PASS (matches `SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode 0600).
+* **Hardware effect unproven**: awaiting coordinator flash and on-device test on Debian + GLES2 with the existing Mesa G77 model entry.

@@ -1,0 +1,261 @@
+# Negative-control fixture for c2s-rescue/scripts/check-panfrost-coherency-enable.py
+#
+# LC_ALL=C aarch64-linux-gnu-objdump -d --disassemble=panfrost_gpu_power_on
+# of the pre-patch vmlinux (diag28b, matching origin/main 5a469345eb68):
+# panfrost_gpu_init_quirks() (inlined into panfrost_gpu_power_on) writes
+# GPU_SHADER_CONFIG (0xf04), GPU_TILER_CONFIG (0xf08), and GPU_JM_CONFIG (0xf00)
+# before L2_PWRON_LO (0x1a0), but never checks HW_FEATURE_COHERENCY_REG (bit 6)
+# and never writes GPU_COHERENCY_ENABLE (0x304).
+#
+# The checker MUST REJECT this listing. If it ever reports PASS on this input,
+# the gate has become insensitive and cannot guard this regression.
+
+
+/tmp/opencode/c2s-diag28b-out/kbuild/vmlinux:     file format elf64-littleaarch64
+
+
+Disassembly of section .head.text:
+
+Disassembly of section .text:
+
+ffff800080439728 <panfrost_gpu_power_on>:
+ffff800080439728:	d503233f 	paciasp
+ffff80008043972c:	a9bc7bfd 	stp	x29, x30, [sp, #-64]!
+ffff800080439730:	52a00022 	mov	w2, #0x10000               	// #65536
+ffff800080439734:	910003fd 	mov	x29, sp
+ffff800080439738:	a90153f3 	stp	x19, x20, [sp, #16]
+ffff80008043973c:	aa0003f3 	mov	x19, x0
+ffff800080439740:	a9025bf5 	stp	x21, x22, [sp, #32]
+ffff800080439744:	f943a000 	ldr	x0, [x0, #1856]
+ffff800080439748:	36401600 	tbz	w0, #8, ffff800080439a08 <panfrost_gpu_power_on+0x2e0>
+ffff80008043974c:	f943a261 	ldr	x1, [x19, #1856]
+ffff800080439750:	f943a260 	ldr	x0, [x19, #1856]
+ffff800080439754:	530d3421 	ubfx	w1, w1, #13, #1
+ffff800080439758:	53104000 	ubfx	w0, w0, #16, #1
+ffff80008043975c:	531a6421 	lsl	w1, w1, #6
+ffff800080439760:	2a006420 	orr	w0, w1, w0, lsl #25
+ffff800080439764:	f943a261 	ldr	x1, [x19, #1856]
+ffff800080439768:	2a020000 	orr	w0, w0, w2
+ffff80008043976c:	37e00141 	tbnz	w1, #28, ffff800080439794 <panfrost_gpu_power_on+0x6c>
+ffff800080439770:	794d0261 	ldrh	w1, [x19, #1664]
+ffff800080439774:	12145c22 	and	w2, w1, #0xfffff00f
+ffff800080439778:	7140043f 	cmp	w1, #0x1, lsl #12
+ffff80008043977c:	1a812041 	csel	w1, w2, w1, cs	// cs = hs, nlast
+ffff800080439780:	711d403f 	cmp	w1, #0x750
+ffff800080439784:	54001344 	b.mi	ffff8000804399ec <panfrost_gpu_power_on+0x2c4>  // b.first
+ffff800080439788:	51220021 	sub	w1, w1, #0x880
+ffff80008043978c:	7100003f 	cmp	w1, #0x0
+ffff800080439790:	5400144d 	b.le	ffff800080439a18 <panfrost_gpu_power_on+0x2f0>
+ffff800080439794:	f943a261 	ldr	x1, [x19, #1856]
+ffff800080439798:	531f7c21 	lsr	w1, w1, #31
+ffff80008043979c:	2a017400 	orr	w0, w0, w1, lsl #29
+ffff8000804397a0:	f9439e61 	ldr	x1, [x19, #1848]
+ffff8000804397a4:	36481201 	tbz	w1, #9, ffff8000804399e4 <panfrost_gpu_power_on+0x2bc>
+ffff8000804397a8:	320f0000 	orr	w0, w0, #0x20000
+ffff8000804397ac:	f9430261 	ldr	x1, [x19, #1536]
+ffff8000804397b0:	913c1021 	add	x1, x1, #0xf04
+ffff8000804397b4:	d50332bf 	dmb	oshst
+ffff8000804397b8:	b9000020 	str	w0, [x1]
+ffff8000804397bc:	f9430260 	ldr	x0, [x19, #1536]
+ffff8000804397c0:	913c2000 	add	x0, x0, #0xf08
+ffff8000804397c4:	b9400000 	ldr	w0, [x0]
+ffff8000804397c8:	d50331bf 	dmb	oshld
+ffff8000804397cc:	2a0003e1 	mov	w1, w0
+ffff8000804397d0:	ca010021 	eor	x1, x1, x1
+ffff8000804397d4:	b5000001 	cbnz	x1, ffff8000804397d4 <panfrost_gpu_power_on+0xac>
+ffff8000804397d8:	f943a261 	ldr	x1, [x19, #1856]
+ffff8000804397dc:	531a6821 	ubfx	w1, w1, #26, #1
+ffff8000804397e0:	2a000020 	orr	w0, w1, w0
+ffff8000804397e4:	f9430261 	ldr	x1, [x19, #1536]
+ffff8000804397e8:	913c2021 	add	x1, x1, #0xf08
+ffff8000804397ec:	d50332bf 	dmb	oshst
+ffff8000804397f0:	b9000020 	str	w0, [x1]
+ffff8000804397f4:	794d0260 	ldrh	w0, [x19, #1664]
+ffff8000804397f8:	713ffc1f 	cmp	w0, #0xfff
+ffff8000804397fc:	54000ca9 	b.ls	ffff800080439990 <panfrost_gpu_power_on+0x268>  // b.plast
+ffff800080439800:	12145c00 	and	w0, w0, #0xfffff00f
+ffff800080439804:	7140181f 	cmp	w0, #0x6, lsl #12
+ffff800080439808:	54000081 	b.ne	ffff800080439818 <panfrost_gpu_power_on+0xf0>  // b.any
+ffff80008043980c:	b946d660 	ldr	w0, [x19, #1748]
+ffff800080439810:	7100081f 	cmp	w0, #0x2
+ffff800080439814:	540010c0 	b.eq	ffff800080439a2c <panfrost_gpu_power_on+0x304>  // b.none
+ffff800080439818:	f9439e60 	ldr	x0, [x19, #1848]
+ffff80008043981c:	37580d80 	tbnz	w0, #11, ffff8000804399cc <panfrost_gpu_power_on+0x2a4>
+ffff800080439820:	f943a660 	ldr	x0, [x19, #1864]
+ffff800080439824:	f9401001 	ldr	x1, [x0, #32]
+ffff800080439828:	b4000061 	cbz	x1, ffff800080439834 <panfrost_gpu_power_on+0x10c>
+ffff80008043982c:	aa1303e0 	mov	x0, x19
+ffff800080439830:	d63f0020 	blr	x1
+ffff800080439834:	f9434e60 	ldr	x0, [x19, #1688]
+ffff800080439838:	f100041f 	cmp	x0, #0x1
+ffff80008043983c:	54000f20 	b.eq	ffff800080439a20 <panfrost_gpu_power_on+0x2f8>  // b.none
+ffff800080439840:	d1000801 	sub	x1, x0, #0x2
+ffff800080439844:	cb0003f4 	neg	x20, x0
+ffff800080439848:	8a010294 	and	x20, x20, x1
+ffff80008043984c:	90004a01 	adrp	x1, ffff800080d79000 <io_key_has_sqarray+0x60>
+ffff800080439850:	2a1403f6 	mov	w22, w20
+ffff800080439854:	396a8c22 	ldrb	w2, [x1, #2723]
+ffff800080439858:	36000f82 	tbz	w2, #0, ffff800080439a48 <panfrost_gpu_power_on+0x320>
+ffff80008043985c:	f9430261 	ldr	x1, [x19, #1536]
+ffff800080439860:	0a0002c0 	and	w0, w22, w0
+ffff800080439864:	91068021 	add	x1, x1, #0x1a0
+ffff800080439868:	d50332bf 	dmb	oshst
+ffff80008043986c:	b9000020 	str	w0, [x1]
+ffff800080439870:	97f25908 	bl	ffff8000800cfc90 <ktime_get>
+ffff800080439874:	d285a001 	mov	x1, #0x2d00                	// #11520
+ffff800080439878:	f2a02621 	movk	x1, #0x131, lsl #16
+ffff80008043987c:	8b010015 	add	x21, x0, x1
+ffff800080439880:	14000008 	b	ffff8000804398a0 <panfrost_gpu_power_on+0x178>
+ffff800080439884:	eb15001f 	cmp	x0, x21
+ffff800080439888:	5400118c 	b.gt	ffff800080439ab8 <panfrost_gpu_power_on+0x390>
+ffff80008043988c:	52800042 	mov	w2, #0x2                   	// #2
+ffff800080439890:	d2800141 	mov	x1, #0xa                   	// #10
+ffff800080439894:	d2800060 	mov	x0, #0x3                   	// #3
+ffff800080439898:	940b00dc 	bl	ffff8000806f9c08 <usleep_range_state>
+ffff80008043989c:	d503203f 	yield
+ffff8000804398a0:	97f258fc 	bl	ffff8000800cfc90 <ktime_get>
+ffff8000804398a4:	f9430263 	ldr	x3, [x19, #1536]
+ffff8000804398a8:	91058062 	add	x2, x3, #0x160
+ffff8000804398ac:	b9400042 	ldr	w2, [x2]
+ffff8000804398b0:	f9434e61 	ldr	x1, [x19, #1688]
+ffff8000804398b4:	8a010281 	and	x1, x20, x1
+ffff8000804398b8:	eb22403f 	cmp	x1, w2, uxtw
+ffff8000804398bc:	54fffe41 	b.ne	ffff800080439884 <panfrost_gpu_power_on+0x15c>  // b.any
+ffff8000804398c0:	f9434660 	ldr	x0, [x19, #1672]
+ffff8000804398c4:	91060063 	add	x3, x3, #0x180
+ffff8000804398c8:	0a0002c0 	and	w0, w22, w0
+ffff8000804398cc:	d50332bf 	dmb	oshst
+ffff8000804398d0:	b9000060 	str	w0, [x3]
+ffff8000804398d4:	97f258ef 	bl	ffff8000800cfc90 <ktime_get>
+ffff8000804398d8:	d285a001 	mov	x1, #0x2d00                	// #11520
+ffff8000804398dc:	f2a02621 	movk	x1, #0x131, lsl #16
+ffff8000804398e0:	8b010015 	add	x21, x0, x1
+ffff8000804398e4:	14000008 	b	ffff800080439904 <panfrost_gpu_power_on+0x1dc>
+ffff8000804398e8:	eb15001f 	cmp	x0, x21
+ffff8000804398ec:	54000d0c 	b.gt	ffff800080439a8c <panfrost_gpu_power_on+0x364>
+ffff8000804398f0:	52800042 	mov	w2, #0x2                   	// #2
+ffff8000804398f4:	d2800141 	mov	x1, #0xa                   	// #10
+ffff8000804398f8:	d2800060 	mov	x0, #0x3                   	// #3
+ffff8000804398fc:	940b00c3 	bl	ffff8000806f9c08 <usleep_range_state>
+ffff800080439900:	d503203f 	yield
+ffff800080439904:	97f258e3 	bl	ffff8000800cfc90 <ktime_get>
+ffff800080439908:	f9430263 	ldr	x3, [x19, #1536]
+ffff80008043990c:	91050062 	add	x2, x3, #0x140
+ffff800080439910:	b9400042 	ldr	w2, [x2]
+ffff800080439914:	f9434661 	ldr	x1, [x19, #1672]
+ffff800080439918:	8a010281 	and	x1, x20, x1
+ffff80008043991c:	eb22403f 	cmp	x1, w2, uxtw
+ffff800080439920:	54fffe41 	b.ne	ffff8000804398e8 <panfrost_gpu_power_on+0x1c0>  // b.any
+ffff800080439924:	b9469260 	ldr	w0, [x19, #1680]
+ffff800080439928:	91064063 	add	x3, x3, #0x190
+ffff80008043992c:	d50332bf 	dmb	oshst
+ffff800080439930:	b9000060 	str	w0, [x3]
+ffff800080439934:	97f258d7 	bl	ffff8000800cfc90 <ktime_get>
+ffff800080439938:	9143d014 	add	x20, x0, #0xf4, lsl #12
+ffff80008043993c:	91090294 	add	x20, x20, #0x240
+ffff800080439940:	14000008 	b	ffff800080439960 <panfrost_gpu_power_on+0x238>
+ffff800080439944:	eb14001f 	cmp	x0, x20
+ffff800080439948:	54000aec 	b.gt	ffff800080439aa4 <panfrost_gpu_power_on+0x37c>
+ffff80008043994c:	52800042 	mov	w2, #0x2                   	// #2
+ffff800080439950:	d2800141 	mov	x1, #0xa                   	// #10
+ffff800080439954:	d2800060 	mov	x0, #0x3                   	// #3
+ffff800080439958:	940b00ac 	bl	ffff8000806f9c08 <usleep_range_state>
+ffff80008043995c:	d503203f 	yield
+ffff800080439960:	97f258cc 	bl	ffff8000800cfc90 <ktime_get>
+ffff800080439964:	f9430261 	ldr	x1, [x19, #1536]
+ffff800080439968:	91054021 	add	x1, x1, #0x150
+ffff80008043996c:	b9400021 	ldr	w1, [x1]
+ffff800080439970:	f9434a62 	ldr	x2, [x19, #1680]
+ffff800080439974:	eb21405f 	cmp	x2, w1, uxtw
+ffff800080439978:	54fffe61 	b.ne	ffff800080439944 <panfrost_gpu_power_on+0x21c>  // b.any
+ffff80008043997c:	a94153f3 	ldp	x19, x20, [sp, #16]
+ffff800080439980:	a9425bf5 	ldp	x21, x22, [sp, #32]
+ffff800080439984:	a8c47bfd 	ldp	x29, x30, [sp], #64
+ffff800080439988:	d50323bf 	autiasp
+ffff80008043998c:	d65f03c0 	ret
+ffff800080439990:	51218000 	sub	w0, w0, #0x860
+ffff800080439994:	529ffbe1 	mov	w1, #0xffdf                	// #65503
+ffff800080439998:	6a01001f 	tst	w0, w1
+ffff80008043999c:	54fff3e1 	b.ne	ffff800080439818 <panfrost_gpu_power_on+0xf0>  // b.any
+ffff8000804399a0:	794d0661 	ldrh	w1, [x19, #1666]
+ffff8000804399a4:	5283ffe0 	mov	w0, #0x1fff                	// #8191
+ffff8000804399a8:	6b00003f 	cmp	w1, w0
+ffff8000804399ac:	54fff369 	b.ls	ffff800080439818 <panfrost_gpu_power_on+0xf0>  // b.plast
+ffff8000804399b0:	f9439e60 	ldr	x0, [x19, #1848]
+ffff8000804399b4:	52803f01 	mov	w1, #0x1f8                 	// #504
+ffff8000804399b8:	72a001e1 	movk	w1, #0xf, lsl #16
+ffff8000804399bc:	7215001f 	tst	w0, #0x800
+ffff8000804399c0:	52803f00 	mov	w0, #0x1f8                 	// #504
+ffff8000804399c4:	1a801021 	csel	w1, w1, w0, ne	// ne = any
+ffff8000804399c8:	14000002 	b	ffff8000804399d0 <panfrost_gpu_power_on+0x2a8>
+ffff8000804399cc:	52a001e1 	mov	w1, #0xf0000               	// #983040
+ffff8000804399d0:	f9430260 	ldr	x0, [x19, #1536]
+ffff8000804399d4:	913c0000 	add	x0, x0, #0xf00
+ffff8000804399d8:	d50332bf 	dmb	oshst
+ffff8000804399dc:	b9000001 	str	w1, [x0]
+ffff8000804399e0:	17ffff90 	b	ffff800080439820 <panfrost_gpu_power_on+0xf8>
+ffff8000804399e4:	34ffeec0 	cbz	w0, ffff8000804397bc <panfrost_gpu_power_on+0x94>
+ffff8000804399e8:	17ffff71 	b	ffff8000804397ac <panfrost_gpu_power_on+0x84>
+ffff8000804399ec:	320e0000 	orr	w0, w0, #0x40000
+ffff8000804399f0:	f943a261 	ldr	x1, [x19, #1856]
+ffff8000804399f4:	531f7c21 	lsr	w1, w1, #31
+ffff8000804399f8:	2a017400 	orr	w0, w0, w1, lsl #29
+ffff8000804399fc:	f9439e61 	ldr	x1, [x19, #1848]
+ffff800080439a00:	364fed61 	tbz	w1, #9, ffff8000804397ac <panfrost_gpu_power_on+0x84>
+ffff800080439a04:	17ffff69 	b	ffff8000804397a8 <panfrost_gpu_power_on+0x80>
+ffff800080439a08:	f943a262 	ldr	x2, [x19, #1856]
+ffff800080439a0c:	53175c42 	ubfx	w2, w2, #23, #1
+ffff800080439a10:	53103c42 	lsl	w2, w2, #16
+ffff800080439a14:	17ffff4e 	b	ffff80008043974c <panfrost_gpu_power_on+0x24>
+ffff800080439a18:	32100000 	orr	w0, w0, #0x10000
+ffff800080439a1c:	17fffff5 	b	ffff8000804399f0 <panfrost_gpu_power_on+0x2c8>
+ffff800080439a20:	12800016 	mov	w22, #0xffffffff            	// #-1
+ffff800080439a24:	92800014 	mov	x20, #0xffffffffffffffff    	// #-1
+ffff800080439a28:	17ffff8d 	b	ffff80008043985c <panfrost_gpu_power_on+0x134>
+ffff800080439a2c:	f9439e60 	ldr	x0, [x19, #1848]
+ffff800080439a30:	52800181 	mov	w1, #0xc                   	// #12
+ffff800080439a34:	72a001e1 	movk	w1, #0xf, lsl #16
+ffff800080439a38:	7215001f 	tst	w0, #0x800
+ffff800080439a3c:	52800180 	mov	w0, #0xc                   	// #12
+ffff800080439a40:	1a801021 	csel	w1, w1, w0, ne	// ne = any
+ffff800080439a44:	17ffffe3 	b	ffff8000804399d0 <panfrost_gpu_power_on+0x2a8>
+ffff800080439a48:	52800020 	mov	w0, #0x1                   	// #1
+ffff800080439a4c:	392a8c20 	strb	w0, [x1, #2723]
+ffff800080439a50:	f9400675 	ldr	x21, [x19, #8]
+ffff800080439a54:	aa1403e0 	mov	x0, x20
+ffff800080439a58:	97fb811d 	bl	ffff800080319ecc <__sw_hweight64>
+ffff800080439a5c:	aa0003e2 	mov	x2, x0
+ffff800080439a60:	f9434660 	ldr	x0, [x19, #1672]
+ffff800080439a64:	f9001fe2 	str	x2, [sp, #56]
+ffff800080439a68:	97fb8119 	bl	ffff800080319ecc <__sw_hweight64>
+ffff800080439a6c:	aa0003e3 	mov	x3, x0
+ffff800080439a70:	f9401fe2 	ldr	x2, [sp, #56]
+ffff800080439a74:	aa1503e0 	mov	x0, x21
+ffff800080439a78:	900021e1 	adrp	x1, ffff800080875000 <kallsyms_seqs_of_names+0x72d50>
+ffff800080439a7c:	913f8021 	add	x1, x1, #0xfe0
+ffff800080439a80:	97ef9723 	bl	ffff80008001f70c <_dev_info>
+ffff800080439a84:	f9434e60 	ldr	x0, [x19, #1688]
+ffff800080439a88:	17ffff75 	b	ffff80008043985c <panfrost_gpu_power_on+0x134>
+ffff800080439a8c:	f9400660 	ldr	x0, [x19, #8]
+ffff800080439a90:	b00021e1 	adrp	x1, ffff800080876000 <kallsyms_seqs_of_names+0x73d50>
+ffff800080439a94:	9100c021 	add	x1, x1, #0x30
+ffff800080439a98:	97ef96b1 	bl	ffff80008001f55c <_dev_err>
+ffff800080439a9c:	f9430263 	ldr	x3, [x19, #1536]
+ffff800080439aa0:	17ffffa1 	b	ffff800080439924 <panfrost_gpu_power_on+0x1fc>
+ffff800080439aa4:	f9400660 	ldr	x0, [x19, #8]
+ffff800080439aa8:	b00021e1 	adrp	x1, ffff800080876000 <kallsyms_seqs_of_names+0x73d50>
+ffff800080439aac:	91004021 	add	x1, x1, #0x10
+ffff800080439ab0:	97ef96ab 	bl	ffff80008001f55c <_dev_err>
+ffff800080439ab4:	17ffffb2 	b	ffff80008043997c <panfrost_gpu_power_on+0x254>
+ffff800080439ab8:	f9400660 	ldr	x0, [x19, #8]
+ffff800080439abc:	b00021e1 	adrp	x1, ffff800080876000 <kallsyms_seqs_of_names+0x73d50>
+ffff800080439ac0:	91014021 	add	x1, x1, #0x50
+ffff800080439ac4:	97ef96a6 	bl	ffff80008001f55c <_dev_err>
+ffff800080439ac8:	f9430263 	ldr	x3, [x19, #1536]
+ffff800080439acc:	17ffff7d 	b	ffff8000804398c0 <panfrost_gpu_power_on+0x198>
+
+Disassembly of section .rodata.text:
+
+Disassembly of section .init.text:
+
+Disassembly of section .exit.text:
