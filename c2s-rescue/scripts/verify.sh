@@ -2588,6 +2588,69 @@ PYEOF
 				ok "packaged ramdisk carries optional /lib/firmware/brcm/${_fw_f}: ${_pkg_fw}"
 			fi
 		done
+		# Also verify the SHA-256 of the firmware/NVRAM bytes directly sliced
+		# from boot.img's ramdisk slot against the local staged inputs (never
+		# printing firmware bytes or NVRAM contents).
+		_pkg_fw_check=$(python3 - "${OUTDIR}/boot.img" "${_local_fw_dir}" "${C2S_REQUIRE_WLAN_FW:-0}" <<'PYEOF'
+import gzip, hashlib, os, struct, sys
+
+img_path, fw_dir, req = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+img = open(img_path, "rb").read()
+page = struct.unpack_from("<I", img, 36)[0]
+ksize = struct.unpack_from("<I", img, 8)[0]
+rsize = struct.unpack_from("<I", img, 16)[0]
+off = page + ((ksize + page - 1) // page) * page
+ram = gzip.decompress(img[off:off + rsize])
+
+def align4(x):
+    return (x + 3) & ~3
+
+found = {}
+o = 0
+while o + 110 <= len(ram):
+    if ram[o:o+6] not in (b"070701", b"070702"):
+        o += 1
+        continue
+    h = ram[o:o+110]
+    nsz = int(h[94:102], 16)
+    fsz = int(h[54:62], 16)
+    name = ram[o+110:o+110+nsz].rstrip(b"\0").decode("utf-8", "replace")
+    if name == "TRAILER!!!":
+        break
+    data_start = align4(o + 110 + nsz)
+    if name.startswith("lib/firmware/brcm/brcmfmac4375b1-pcie."):
+        data = ram[data_start:data_start + fsz]
+        found[os.path.basename(name)] = (len(data), hashlib.sha256(data).hexdigest())
+    o = align4(data_start + fsz)
+
+for fname in ("brcmfmac4375b1-pcie.bin", "brcmfmac4375b1-pcie.clm_blob", "brcmfmac4375b1-pcie.txt"):
+    src = os.path.join(fw_dir, fname)
+    has_src = os.path.isfile(src) and os.path.getsize(src) > 0
+    if not has_src and not req:
+        continue
+    if fname not in found:
+        print("FAIL %s: missing in packaged boot.img ramdisk" % fname)
+        continue
+    pkg_sz, pkg_sha = found[fname]
+    if pkg_sz <= 0:
+        print("FAIL %s: empty in packaged boot.img ramdisk" % fname)
+        continue
+    if has_src:
+        src_bytes = open(src, "rb").read()
+        src_sha = hashlib.sha256(src_bytes).hexdigest()
+        if pkg_sz != len(src_bytes) or pkg_sha != src_sha:
+            print("FAIL %s: packaged ramdisk sha256=%s (%d B) != local %s (%d B)" % (fname, pkg_sha, pkg_sz, src_sha, len(src_bytes)))
+            continue
+    print("OK %s: packaged boot.img ramdisk sha256=%s (%d B)" % (fname, pkg_sha, pkg_sz))
+PYEOF
+)
+		while IFS= read -r _pfw_line; do
+			[ -n "${_pfw_line}" ] || continue
+			case "${_pfw_line}" in
+			OK\ *)   ok "boot.img ramdisk firmware check: ${_pfw_line#OK }" ;;
+			FAIL\ *) bad "boot.img ramdisk firmware check: ${_pfw_line#FAIL }" ;;
+			esac
+		done <<< "${_pkg_fw_check}"
 	fi
 else
 	note "no packaged boot.img in ${OUTDIR}; packaged sudo payload checks skipped"
