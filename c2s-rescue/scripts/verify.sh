@@ -2952,6 +2952,111 @@ else
 	ok "Exynos990 PD always-on negative control: missing GENPD_FLAG_ALWAYS_ON is rejected (gate is sensitive)"
 fi
 rm -f "${_neg_pd_src}"
+# diag29g (issue #10, stage b1): prove the built Image contains the
+# HW_FEATURE_COHERENCY_REG-guarded GPU_COHERENCY_ENABLE (0x304) write before
+# L2_PWRON_LO (0x1a0) via symbol+disassembly verification, and keep dma-coherent
+# out of /soc@0/gpu@18500000 (one variable).
+COH_CHECKER="${SCRIPT_DIR}/check-panfrost-coherency-enable.py"
+COH_FIXTURE="${RESCUE_DIR}/tests/fixtures/panfrost_gpu_power_on.pre-coherency-enable.txt"
+if [ ! -f "${COH_CHECKER}" ]; then
+	bad "Panfrost coherency-enable checker missing: ${COH_CHECKER}"
+elif [ ! -s "${VBUILD}" ]; then
+	bad "Panfrost coherency-enable gate requires vmlinux at ${VBUILD}"
+else
+	if _coh_out=$(python3 "${COH_CHECKER}" --image "${IMAGE}" --vmlinux "${VBUILD}" 2>&1); then
+		ok "Panfrost GPU_COHERENCY_ENABLE Image disassembly gate (diag29g, issue #10): ${_coh_out#PASS: }"
+	else
+		bad "Panfrost GPU_COHERENCY_ENABLE Image disassembly gate (diag29g, issue #10) failed: ${_coh_out}"
+	fi
+	if [ -s "${COH_FIXTURE}" ]; then
+		if _coh_neg1=$(python3 "${COH_CHECKER}" --disasm-file "${COH_FIXTURE}" --expect-fail 2>&1); then
+			ok "Panfrost GPU_COHERENCY_ENABLE negative control (pre-patch listing): ${_coh_neg1#PASS: }"
+		else
+			bad "Panfrost GPU_COHERENCY_ENABLE negative control (pre-patch listing) failed: ${_coh_neg1}"
+		fi
+	else
+		bad "Panfrost coherency-enable negative-control fixture missing: ${COH_FIXTURE}"
+	fi
+	# Negative control 2: strip the HW_FEATURE_COHERENCY_REG (bit 6) guard from
+	# the live vmlinux disassembly and prove an unguarded 0x304 write is rejected.
+	_neg_coh_disasm=$(mktemp)
+	LC_ALL=C aarch64-linux-gnu-objdump -d --disassemble=panfrost_gpu_power_on "${VBUILD}" \
+		| sed -E 's/(36300[0-9a-f]{3}\s+)tbz(\s+w[0-9]+,\s*#6,)/d503201f \tnop\t\/\/ stripped tbz\2/' \
+		> "${_neg_coh_disasm}"
+	if _coh_neg2=$(python3 "${COH_CHECKER}" --disasm-file "${_neg_coh_disasm}" --expect-fail 2>&1); then
+		ok "Panfrost GPU_COHERENCY_ENABLE negative control (unguarded 0x304 write): ${_coh_neg2#PASS: }"
+	else
+		bad "Panfrost GPU_COHERENCY_ENABLE negative control (unguarded 0x304 write) failed: ${_coh_neg2}"
+	fi
+	rm -f "${_neg_coh_disasm}"
+	# Negative control 3: tamper the Image at panfrost_gpu_power_on's 0x304 write
+	# offset and prove the gate detects an altered Image even when vmlinux passes.
+	_neg_coh_img=$(mktemp)
+	cp "${IMAGE}" "${_neg_coh_img}"
+	python3 - "${_neg_coh_img}" "${VBUILD}" <<'PYEOF'
+import re, struct, subprocess, sys
+img_path, vmlinux = sys.argv[1], sys.argv[2]
+nm = subprocess.check_output(['aarch64-linux-gnu-nm', '-S', vmlinux], text=True)
+syms = {}
+for line in nm.splitlines():
+    p = line.split()
+    if len(p) >= 3:
+        syms[p[-1]] = int(p[0], 16)
+off = syms['panfrost_gpu_power_on'] - syms['_text']
+dis = subprocess.check_output(['aarch64-linux-gnu-objdump', '-d', '--disassemble=panfrost_gpu_power_on', vmlinux], text=True)
+m = re.search(r'^\s*([0-9a-f]+):\s+[0-9a-f]{8}\s+add\s+x\d+,\s*x\d+,\s*#0x304\b', dis, re.M)
+assert m, 'add #0x304 instruction not found'
+insn_off = off + (int(m.group(1), 16) - syms['panfrost_gpu_power_on'])
+with open(img_path, 'r+b') as f:
+    f.seek(insn_off)
+    f.write(struct.pack('<I', 0xD503201F))  # NOP
+PYEOF
+	if _coh_neg3=$(python3 "${COH_CHECKER}" --image "${_neg_coh_img}" --vmlinux "${VBUILD}" --expect-fail 2>&1); then
+		ok "Panfrost GPU_COHERENCY_ENABLE negative control (tampered Image): ${_coh_neg3#PASS: }"
+	else
+		bad "Panfrost GPU_COHERENCY_ENABLE negative control (tampered Image) failed: ${_coh_neg3}"
+	fi
+	rm -f "${_neg_coh_img}"
+fi
+# One-variable DT guard (diag29g): /soc@0/gpu@18500000 must NOT carry dma-coherent
+_check_gpu_no_dma_coherent() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+for n in root.walk():
+    if n.path == '/soc@0/gpu@18500000':
+        if n.prop('dma-coherent') is not None:
+            print('BAD /soc@0/gpu@18500000 unexpectedly carries dma-coherent')
+            sys.exit(1)
+        print('OK /soc@0/gpu@18500000 omits dma-coherent (one-variable isolation)')
+        sys.exit(0)
+print('BAD /soc@0/gpu@18500000 node not found')
+sys.exit(1)
+PYEOF
+}
+_gpu_nocoh_out=$(_check_gpu_no_dma_coherent "${DTB}" 2>&1) && \
+	ok "DT GPU non-coherent gate (diag29g, issue #10): ${_gpu_nocoh_out}" || \
+	bad "DT GPU non-coherent gate (diag29g, issue #10) failed: ${_gpu_nocoh_out}"
+_neg_nocoh_dts=$(mktemp)
+_neg_nocoh_dtb=$(mktemp)
+python3 - "${DTB_TXT}" "${_neg_nocoh_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return re.sub(r'(status\s*=\s*"okay";)', 'dma-coherent;\n\t\t\t\\1', m.group(0), count=1)
+out, n = re.subn(r'gpu@18500000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'gpu@18500000 block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_nocoh_dtb}" "${_neg_nocoh_dts}" 2>/dev/null
+if _neg_nocoh_out=$(_check_gpu_no_dma_coherent "${_neg_nocoh_dtb}" 2>&1); then
+	bad "DT GPU non-coherent negative control failed: dma-coherent was not rejected (${_neg_nocoh_out})"
+else
+	ok "DT GPU non-coherent negative control: injected dma-coherent on gpu@18500000 is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_nocoh_dts}" "${_neg_nocoh_dtb}"
 # diag28b (issue #23): prove ramoops@eb308000 is configured in stock debug_snapshot/log_pstore region with no-map
 _check_ramoops_dtb() {
 	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'

@@ -169,6 +169,16 @@ static void panfrost_gpu_init_quirks(struct panfrost_device *pfdev)
 	if (quirks)
 		gpu_write(pfdev, GPU_JM_CONFIG, quirks);
 
+	/*
+	 * Program the selected coherency protocol after every reset. Its reset
+	 * value is 0 (ACE-Lite); on non-coherent integrations such as the
+	 * Exynos 990 Mali-G77 the GPU must be told COHERENCY_NONE, as Arm's
+	 * kbase does in kbase_cache_set_coherency_mode().
+	 */
+	if (panfrost_has_hw_feature(pfdev, HW_FEATURE_COHERENCY_REG))
+		gpu_write(pfdev, GPU_COHERENCY_ENABLE,
+			  pfdev->features.selected_coherency);
+
 	/* Here goes platform specific quirks */
 	if (pfdev->comp->vendor_quirk)
 		pfdev->comp->vendor_quirk(pfdev);
