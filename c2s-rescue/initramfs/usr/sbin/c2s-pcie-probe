@@ -1,0 +1,64 @@
+#!/bin/sh
+# /usr/sbin/c2s-pcie-probe: safe, read-only diagnostic for Exynos990 PCIe0 & WLAN power
+set -u
+
+PCIE_DEV="/sys/bus/platform/devices/133b0000.pcie"
+
+echo "============================================================"
+echo "c2s PCIe0 / WLAN Subsystem Probe (read-only)"
+echo "============================================================"
+
+echo "--- 1. Kernel Messages (PCIe, Exynos990, DWC, Broadcom) ---"
+dmesg | grep -Ei "exynos-pcie|133b0000|pcie|brcm|wlan-enable|14e4" || echo "No matching dmesg entries"
+
+echo ""
+echo "--- 2. Controller Binding & Staged State ---"
+if [ -d "${PCIE_DEV}" ]; then
+    drv=$(readlink "${PCIE_DEV}/driver" 2>/dev/null || echo "unbound")
+    echo "  device: ${PCIE_DEV} (driver: $(basename "${drv}"))"
+    if [ -r "${PCIE_DEV}/stage" ]; then
+        echo "  stage:  $(cat "${PCIE_DEV}/stage" 2>/dev/null || echo unreadable)"
+    else
+        echo "  stage:  unreadable (requires root)"
+    fi
+    if [ -r "${PCIE_DEV}/status" ]; then
+        echo "  status: $(cat "${PCIE_DEV}/status" 2>/dev/null || echo unreadable)"
+    else
+        echo "  status: unreadable (requires root)"
+    fi
+else
+    echo "  ${PCIE_DEV} not present"
+fi
+
+echo ""
+echo "--- 3. WLAN Regulator State ---"
+if [ -d /sys/class/regulator ]; then
+    for r in /sys/class/regulator/*; do
+        [ -d "$r" ] || continue
+        rname=$(cat "$r/name" 2>/dev/null || basename "$r")
+        case "$rname" in
+            *wlan*|*pcie*)
+                state=$(cat "$r/state" 2>/dev/null || echo "unknown")
+                echo "  ${rname}: state=${state}"
+                ;;
+        esac
+    done
+else
+    echo "/sys/class/regulator not available"
+fi
+
+echo ""
+echo "--- 4. PCI Devices & Interrupts ---"
+if [ -d /sys/bus/pci/devices ]; then
+    ls -la /sys/bus/pci/devices/ 2>/dev/null || true
+else
+    echo "/sys/bus/pci/devices not available"
+fi
+if [ -r /proc/interrupts ]; then
+    grep -Ei "pcie|133b0000|brcm" /proc/interrupts || echo "No PCIe interrupts registered"
+fi
+
+echo "============================================================"
+echo "End of PCIe0 Probe"
+echo "============================================================"
+exit 0

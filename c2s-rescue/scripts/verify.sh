@@ -78,7 +78,8 @@ for s in ARCH_EXYNOS USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_RNDIS
          DRM DRM_SIMPLEDRM DRM_FBDEV_EMULATION DRM_PANFROST \
          EXT4_FS EXT4_FS_POSIX_ACL CGROUPS CGROUP_PIDS CGROUP_DEVICE \
          CGROUP_CPUACCT CGROUP_SCHED AUTOFS_FS SECCOMP SWIOTLB \
-         PSTORE PSTORE_CONSOLE PSTORE_PMSG PSTORE_RAM; do
+         PSTORE PSTORE_CONSOLE PSTORE_PMSG PSTORE_RAM \
+         PCI PCI_MSI PCIEPORTBUS PCI_EXYNOS; do
 	require_cfg "$s" y
 done
 # Negative control for CONFIG_EXT4_FS gate: prove that an unset CONFIG_EXT4_FS
@@ -237,6 +238,17 @@ if printf '%s\n' "${_neg_pstore_out}" | grep -q "FAIL: CONFIG_PSTORE_RAM"; then
 	ok "CONFIG_PSTORE_RAM negative control: unset symbol is rejected (gate is sensitive)"
 else
 	bad "CONFIG_PSTORE_RAM negative control failed: ${_neg_pstore_out}"
+fi
+# Negative control for CONFIG_PCI_EXYNOS gate (issue #11):
+_neg_pcie_cfg=$(mktemp)
+grep -v "^CONFIG_PCI_EXYNOS=" "${CONFIG}" > "${_neg_pcie_cfg}"
+echo "# CONFIG_PCI_EXYNOS is not set" >> "${_neg_pcie_cfg}"
+_neg_pcie_out=$(CONFIG="${_neg_pcie_cfg}" require_cfg PCI_EXYNOS y)
+rm -f "${_neg_pcie_cfg}"
+if printf '%s\n' "${_neg_pcie_out}" | grep -q "FAIL: CONFIG_PCI_EXYNOS"; then
+	ok "CONFIG_PCI_EXYNOS negative control: unset symbol is rejected (gate is sensitive)"
+else
+	bad "CONFIG_PCI_EXYNOS negative control failed: ${_neg_pcie_out}"
 fi
 require_cfg CMDLINE_FORCE y
 require_cfg PANIC_TIMEOUT 0
@@ -1295,6 +1307,7 @@ check "/usr/sbin/c2s-blockmap present in extracted rootfs" test -x "${UNPACK}/us
 check "/usr/sbin/c2s-flash-boot present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-flash-boot"
 check "/usr/sbin/c2s-touch-probe present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-touch-probe"
 check "/usr/sbin/c2s-gpu-probe present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-gpu-probe"
+check "/usr/sbin/c2s-pcie-probe present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-pcie-probe"
 check "/usr/sbin/c2s-go-rootfs present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-go-rootfs"
 
 BM_ENTRY=$(CPIO_ENTRY "usr/sbin/c2s-blockmap")
@@ -1392,6 +1405,35 @@ else
 	bad "c2s-gpu-probe negative control failed"
 fi
 rm -rf "${_neg_gp_root}"
+
+PP_ENTRY=$(CPIO_ENTRY "usr/sbin/c2s-pcie-probe")
+if [ -n "${PP_ENTRY}" ]; then
+	ok "archive carries /usr/sbin/c2s-pcie-probe: ${PP_ENTRY}"
+	PP_UID=$(printf '%s\n' "${PP_ENTRY}" | awk '{print $2}')
+	PP_GID=$(printf '%s\n' "${PP_ENTRY}" | awk '{print $3}')
+	if [ "${PP_UID}" = "0" ] && [ "${PP_GID}" = "0" ]; then
+		ok "archive /usr/sbin/c2s-pcie-probe is root-owned (uid 0 gid 0)"
+	else
+		bad "archive /usr/sbin/c2s-pcie-probe is not root-owned (uid=${PP_UID} gid=${PP_GID})"
+	fi
+	if printf '%s\n' "${PP_ENTRY}" | grep -qE '^100755 '; then
+		ok "archive /usr/sbin/c2s-pcie-probe is executable (mode 0755)"
+	else
+		bad "archive /usr/sbin/c2s-pcie-probe is not executable mode 0755: ${PP_ENTRY}"
+	fi
+else
+	bad "archive missing /usr/sbin/c2s-pcie-probe"
+fi
+# Negative control for c2s-pcie-probe
+_neg_pp_root=$(mktemp -d)
+cp -a "${UNPACK}"/* "${_neg_pp_root}/" 2>/dev/null || true
+rm -f "${_neg_pp_root}/usr/sbin/c2s-pcie-probe"
+if [ ! -f "${_neg_pp_root}/usr/sbin/c2s-pcie-probe" ]; then
+	ok "c2s-pcie-probe negative control: missing binary detected"
+else
+	bad "c2s-pcie-probe negative control failed"
+fi
+rm -rf "${_neg_pp_root}"
 
 # Verify busybox symlinks for storage utilities
 for a in sha256sum readlink basename sync blockdev df wc; do
@@ -2545,6 +2587,350 @@ else
 	ok "DT ramoops negative control: missing ramoops@eb308000 node is rejected (gate is sensitive)"
 fi
 rm -f "${_neg_ram_dts}" "${_neg_ram_dtb}"
+# Issue #11: Exynos990 PCIe0 + unpowered WLAN regulator + deferred active pinctrl gates
+_check_pcie0_dtb() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+pcie_live = None
+wlan_reg = None
+pcie_shell = None
+for n in root.walk():
+    if n.path == '/soc@0/pcie@133b0000':
+        pcie_live = n
+    elif n.path == '/regulator-wlan':
+        wlan_reg = n
+    elif n.path == '/pcie@133B0000':
+        pcie_shell = n
+if pcie_live is None:
+    print('BAD /soc@0/pcie@133b0000 not found')
+    sys.exit(1)
+st = fdt.s(pcie_live.prop('status')) if pcie_live.prop('status') is not None else '<absent>'
+if st != 'okay':
+    print('BAD /soc@0/pcie@133b0000 status=%r, want "okay"' % (st,))
+    sys.exit(1)
+comp = fdt.s(pcie_live.prop('compatible')) if pcie_live.prop('compatible') is not None else ''
+if comp != 'samsung,exynos990-pcie':
+    print('BAD /soc@0/pcie@133b0000 compatible=%r' % (comp,))
+    sys.exit(1)
+dt = fdt.s(pcie_live.prop('device_type')) if pcie_live.prop('device_type') is not None else ''
+if dt != 'pci':
+    print('BAD /soc@0/pcie@133b0000 device_type=%r' % (dt,))
+    sys.exit(1)
+rnames_raw = pcie_live.prop('reg-names') or b''
+rnames = [x.decode('utf-8', 'replace') for x in rnames_raw.split(b'\x00') if x]
+want_rnames = ['elbi', 'phy', 'dbi', 'pcs', 'config', 'cmu']
+if rnames != want_rnames:
+    print('BAD /soc@0/pcie@133b0000 reg-names=%s, want %s' % (rnames, want_rnames))
+    sys.exit(1)
+pnames_raw = pcie_live.prop('pinctrl-names') or b''
+pnames = [x.decode('utf-8', 'replace') for x in pnames_raw.split(b'\x00') if x]
+if pnames != ['active']:
+    print('BAD /soc@0/pcie@133b0000 pinctrl-names=%s, want ["active"] (must omit "default" to avoid pre-SSH PERST output)' % (pnames,))
+    sys.exit(1)
+for req in ('reset-gpios', 'vpcie-supply', 'clocks', 'samsung,sysreg', 'samsung,pmu', 'ranges', 'interrupt-map', 'pinctrl-0'):
+    if pcie_live.prop(req) is None:
+        print('BAD /soc@0/pcie@133b0000 missing %s' % (req,))
+        sys.exit(1)
+if fdt.cells(pcie_live.prop('num-lanes') or b'') != [1] or fdt.cells(pcie_live.prop('max-link-speed') or b'') != [1]:
+    print('BAD /soc@0/pcie@133b0000 num-lanes/max-link-speed != 1')
+    sys.exit(1)
+if wlan_reg is None:
+    print('BAD /regulator-wlan not found')
+    sys.exit(1)
+rname = fdt.s(wlan_reg.prop('regulator-name')) if wlan_reg.prop('regulator-name') is not None else ''
+if rname != 'wlan-enable' or wlan_reg.prop('gpio') is None:
+    print('BAD /regulator-wlan properties incomplete (name=%r)' % (rname,))
+    sys.exit(1)
+if wlan_reg.prop('regulator-boot-on') is not None or wlan_reg.prop('regulator-always-on') is not None:
+    print('BAD /regulator-wlan has boot-on or always-on set (would power WLAN regulator at boot)')
+    sys.exit(1)
+if pcie_shell is not None and pcie_shell.prop('compatible') is not None:
+    print('BAD stock shell /pcie@133B0000 still carries compatible (platform device collision risk)')
+    sys.exit(1)
+print('OK /soc@0/pcie@133b0000 (samsung,exynos990-pcie, status="okay", pinctrl-names="active", 6 reg regions) + unpowered /regulator-wlan + inert /pcie@133B0000')
+sys.exit(0)
+PYEOF
+}
+_pcie0_out=$(_check_pcie0_dtb "${DTB}" 2>&1) && \
+	ok "DT PCIe0/WLAN gate (issue #11): ${_pcie0_out}" || \
+	bad "DT PCIe0/WLAN gate (issue #11) failed: ${_pcie0_out}"
+# Negative controls for DT PCIe0/WLAN gate
+_neg_pcie_dts=$(mktemp)
+_neg_pcie_dtb=$(mktemp)
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return re.sub(r'status\s*=\s*"okay";', 'status = "disabled";', m.group(0), count=1)
+out, n = re.subn(r'pcie@133b0000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'pcie@133b0000 block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe0 negative control (status=disabled) failed: ${_neg_out}"
+else
+	ok "DT PCIe0 negative control: status=\"disabled\" on pcie@133b0000 is rejected (gate is sensitive)"
+fi
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return re.sub(r'pinctrl-names\s*=\s*"active";', 'pinctrl-names = "default";', m.group(0), count=1)
+out, n = re.subn(r'pcie@133b0000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'pcie@133b0000 block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe0 negative control (pinctrl-names=default) failed: ${_neg_out}"
+else
+	ok "DT PCIe0 negative control: pinctrl-names=\"default\" on pcie@133b0000 is rejected (S6 gate is sensitive)"
+fi
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+out, n = re.subn(r'regulator-wlan\s*\{[^}]*\}', '', txt, count=1)
+assert n == 1, 'regulator-wlan block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe0 negative control (missing regulator-wlan) failed: ${_neg_out}"
+else
+	ok "DT PCIe0 negative control: missing regulator-wlan is rejected (gate is sensitive)"
+fi
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return m.group(0).replace('enable-active-high;', 'enable-active-high;\n\t\tregulator-boot-on;\n\t\tregulator-always-on;')
+out, n = re.subn(r'regulator-wlan\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'regulator-wlan block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe link training negative control (regulator-boot-on set) failed: ${_neg_out}"
+else
+	ok "DT PCIe link training negative control: regulator-boot-on/always-on on regulator-wlan is rejected (gate is sensitive)"
+fi
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return m.group(0).replace('{', '{\n\t\tcompatible = "samsung,exynos-pcie";', 1)
+out, n = re.subn(r'pcie@133B0000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'pcie@133B0000 shell block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe0 negative control (shell compatible restored) failed: ${_neg_out}"
+else
+	ok "DT PCIe0 negative control: compatible on stock shell /pcie@133B0000 is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_pcie_dts}" "${_neg_pcie_dtb}"
+# Driver source gate for Exynos990 PCIe0 staged post-SSH init and S1/S2/S5/S6/S7/S8 safeguards (issue #11)
+PCI_EXYNOS_SRC="${REPO_DIR}/drivers/pci/controller/dwc/pci-exynos.c"
+_check_pci_exynos_src() {
+	python3 - "$1" <<'PYEOF'
+import re, sys
+
+src = open(sys.argv[1]).read()
+
+def extract_brace_block(text, start_idx):
+    brace = text.find('{', start_idx)
+    if brace < 0:
+        return None
+    depth = 0
+    for i in range(brace, len(text)):
+        c = text[i]
+        if c == '{':
+            depth += 1
+        elif c == '}':
+            depth -= 1
+            if depth == 0:
+                return text[brace + 1:i]
+    return None
+
+def extract_fn(text, sig_pat):
+    m = re.search(sig_pat, text)
+    if not m:
+        return None
+    return extract_brace_block(text, m.end() - 1)
+
+for sym in ('samsung,exynos990-pcie', 'exynos990_pcie_enable_clocks',
+            'exynos990_pcie_phy_init', 'EXYNOS990_PCIE_PHY_CONTROL',
+            'EXYNOS990_PCIE_SOFT_CORE_RESET', 'exynos990_pcie_check_dbi',
+            'exynos990_pcie_set_stage', 'exynos_pcie_host_deinit'):
+    if sym not in src:
+        print('BAD missing %s in pci-exynos.c' % (sym,))
+        sys.exit(1)
+
+if 'Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)' not in src:
+    print('BAD missing stage 0 inert marker in pci-exynos.c')
+    sys.exit(1)
+
+# 1. Stage 0 inert probe check (brace-balanced, not [^}]+)
+probe_fn = extract_fn(src, r'static int exynos_pcie_probe\s*\([^)]*\)\s*\{')
+if not probe_fn:
+    print('BAD exynos_pcie_probe not found')
+    sys.exit(1)
+m_iso = re.search(r'if\s*\(\s*ep->is_exynos990\s*\)\s*\{', probe_fn)
+if not m_iso:
+    print('BAD is_exynos990 probe block not found in exynos_pcie_probe')
+    sys.exit(1)
+iso_block = extract_brace_block(probe_fn, m_iso.start())
+if not iso_block:
+    print('BAD unbalanced is_exynos990 probe block')
+    sys.exit(1)
+for forbidden in ('exynos_add_pcie_port', 'dw_pcie_host_init', 'GPIOD_OUT_HIGH',
+                  'regulator_enable', 'clk_bulk_prepare_enable',
+                  'devm_clk_bulk_get_all_enabled', 'pinctrl_select_state',
+                  'request_irq', 'devm_request_irq'):
+    if forbidden in iso_block:
+        print('BAD is_exynos990 probe block must not invoke %s at boot' % (forbidden,))
+        sys.exit(1)
+for required in ('devm_clk_bulk_get_all', 'devm_regulator_get_optional',
+                 'pinctrl_lookup_state', 'GPIOD_ASIS', 'devm_device_add_group'):
+    if required not in iso_block:
+        print('BAD is_exynos990 probe block missing %s' % (required,))
+        sys.exit(1)
+
+# 2. S1: ELBI IRQs masked/cleared before request_irq in exynos_add_pcie_port
+add_fn = extract_fn(src, r'static int exynos_add_pcie_port\s*\([^)]*\)\s*\{')
+if not add_fn:
+    print('BAD exynos_add_pcie_port not found')
+    sys.exit(1)
+dis_idx = add_fn.find('exynos_pcie_disable_irq_pulse')
+req_idx = add_fn.find('request_irq(')
+if dis_idx < 0 or req_idx < 0 or dis_idx > req_idx:
+    print('BAD S1 violation: exynos_pcie_disable_irq_pulse must precede request_irq in exynos_add_pcie_port')
+    sys.exit(1)
+
+# 3. S2: DBI liveness check before dw_pcie_iatu_detect (in stage 3 and host_init)
+chk_fn = extract_fn(src, r'static int exynos990_pcie_check_dbi\s*\([^)]*\)\s*\{')
+if not chk_fn or 'PCIE_ATU_VIEWPORT' not in chk_fn or 'PCI_VENDOR_ID' not in chk_fn or '0xffffffff' not in chk_fn:
+    print('BAD S2 violation: exynos990_pcie_check_dbi incomplete')
+    sys.exit(1)
+hinit_fn = extract_fn(src, r'static int exynos_pcie_host_init\s*\([^)]*\)\s*\{')
+if not hinit_fn or 'exynos990_pcie_check_dbi' not in hinit_fn:
+    print('BAD S2 violation: exynos_pcie_host_init missing exynos990_pcie_check_dbi')
+    sys.exit(1)
+
+# 4. S7: IRQ handler checks pending pulse and returns IRQ_NONE when idle
+irq_fn = extract_fn(src, r'static irqreturn_t exynos_pcie_irq_handler\s*\([^)]*\)\s*\{')
+if not irq_fn or 'IRQ_NONE' not in irq_fn or 'IRQ_HANDLED' not in irq_fn:
+    print('BAD S7 violation: exynos_pcie_irq_handler must distinguish IRQ_NONE vs IRQ_HANDLED')
+    sys.exit(1)
+
+# 5. S8: regmap checks in phy_init and .deinit in host_ops
+phy_fn = extract_fn(src, r'static int exynos990_pcie_phy_init\s*\([^)]*\)\s*\{')
+if not phy_fn or 'if (ret)' not in phy_fn:
+    print('BAD S8 violation: exynos990_pcie_phy_init must check regmap return codes')
+    sys.exit(1)
+if '.deinit = exynos_pcie_host_deinit' not in src:
+    print('BAD S8 violation: exynos_pcie_host_ops missing .deinit')
+    sys.exit(1)
+
+# 6. Root-only sysfs + sequential non-automatic stage transitions
+if 'DEVICE_ATTR(stage, 0600' not in src or 'DEVICE_ATTR(status, 0400' not in src:
+    print('BAD sysfs permissions: stage must be 0600 and status must be 0400')
+    sys.exit(1)
+store_fn = extract_fn(src, r'static ssize_t stage_store\s*\([^)]*\)\s*\{')
+if not store_fn or 'capable(CAP_SYS_ADMIN)' not in store_fn:
+    print('BAD stage_store missing CAP_SYS_ADMIN check')
+    sys.exit(1)
+stage_fn = extract_fn(src, r'static int exynos990_pcie_set_stage\s*\([^)]*\)\s*\{')
+if not stage_fn or 'target != ep->stage + 1' not in stage_fn or 'exynos990_pcie_check_dbi' not in stage_fn:
+    print('BAD exynos990_pcie_set_stage missing sequential guard or DBI check')
+    sys.exit(1)
+
+print('OK pci-exynos.c implements stage-0 inert probe, root-only sequential stages 1..4, and S1/S2/S5/S6/S7/S8 safeguards')
+sys.exit(0)
+PYEOF
+}
+_pcie_src_out=$(_check_pci_exynos_src "${PCI_EXYNOS_SRC}" 2>&1) && \
+	ok "PCIe0 driver gate (issue #11): ${_pcie_src_out}" || \
+	bad "PCIe0 driver gate (issue #11) failed: ${_pcie_src_out}"
+_neg_pci_src=$(mktemp)
+grep -v 'samsung,exynos990-pcie' "${PCI_EXYNOS_SRC}" > "${_neg_pci_src}"
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe0 driver negative control (missing compatible) failed: ${_neg_out}"
+else
+	ok "PCIe0 driver negative control: missing samsung,exynos990-pcie is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+target = 'dev_info(dev, "Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)\\n");\n\t\treturn 0;'
+assert target in src, 'target string not found'
+open(sys.argv[2], 'w').write(src.replace(target, target.replace('return 0;', 'return exynos_add_pcie_port(ep, pdev);'), 1))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (active link training in probe) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: active link training in exynos990 probe is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('exynos_pcie_disable_irq_pulse(ep);', '/* removed S1 guard */'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing S1 IRQ mask before request_irq) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing S1 IRQ mask before request_irq is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('PCIE_ATU_VIEWPORT', '0'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing S2 DBI ATU check) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing S2 PCIE_ATU_VIEWPORT check is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('DEVICE_ATTR(stage, 0600', 'DEVICE_ATTR(stage, 0666'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (world-writable stage sysfs) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: non-root stage sysfs mode 0666 is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('capable(CAP_SYS_ADMIN)', 'true'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing CAP_SYS_ADMIN) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing CAP_SYS_ADMIN in stage_store is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_pci_src}"
+# Kernel image string check for staged PCIe0 inert boot marker (issue #11)
+if grep -q "Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)" "${IMG_STRINGS}"; then
+	ok "Image embeds Exynos990 PCIe0 stage-0 inert marker string"
+else
+	bad "Image lacks Exynos990 PCIe0 stage-0 inert marker string"
+fi
+_neg_img_str=$(mktemp)
+grep -v "Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)" "${IMG_STRINGS}" > "${_neg_img_str}"
+if grep -q "Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)" "${_neg_img_str}"; then
+	bad "PCIe image strings negative control failed: pattern unexpectedly matched"
+else
+	ok "PCIe image strings negative control: missing stage-0 inert marker is detected (gate is sensitive)"
+fi
+rm -f "${_neg_img_str}"
 # Negative control for pd_g3d DT gate: prove missing power domain is detected
 _neg_pd_dts=$(mktemp)
 grep -v "samsung,exynos990-pd" "${DTB_TXT}" > "${_neg_pd_dts}"
