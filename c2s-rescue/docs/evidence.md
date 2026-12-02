@@ -610,3 +610,22 @@ The load-bearing implementation facts, all from the source:
   - `c2s-rescue/firmware/.gitignore` ignores all `.bin`, `.clm_blob`, `.txt`, and `c2s/` inputs so stock Samsung `c2s` blobs are never committed or redistributed in git.
   - `c2s-rescue/scripts/build.sh` stages `brcmfmac4375b1-pcie.bin`, `brcmfmac4375b1-pcie.clm_blob`, and `brcmfmac4375b1-pcie.txt` into `/lib/firmware/brcm/` when supplied locally in `c2s-rescue/firmware/c2s/`, and succeeds without failing when absent.
   - **Current `diag29e` status:** `brcmfmac4375b1-pcie.bin`: **missing** (unavailable in `linux-firmware`, awaiting verified `c2s` stock blob); `brcmfmac4375b1-pcie.clm_blob`: **missing** (same); `nvram` (`brcmfmac4375b1-pcie.txt`): **missing** (optional runtime input, never copied from `z3s` or another device). Firmware SHA-256 and runtime `wlp*` association remain unproven on `c2s` hardware.
+
+---
+
+### Stock `c2s` BCM4375 Firmware Packaging & Rescue `iw` Tool (Issue #11, Stage a6 / `diag29f`)
+
+* **Measured on `diag29e` Hardware Run (`boot_id=93e51c07-38f1-44d1-b0f6-ce781c047e41`):**
+  - Stage 7 bound `brcmfmac`: first firmware request missed `brcm/brcmfmac4375b1-pcie.bin` (`-2`) and released `phy0`; after staging firmware into RAM, a second bind succeeded (`host_cap=0x00821407`, Exynos990 HSI1 S2MPU grants enabled, legacy INTx, firmware `BCM4375/5 wl0: Jul 19 2022 10:52:21 version 18.41.117 (B1 Network/rsdb) FWID 01-1b4772fd`), bringing up `wlan0` with MAC `28:c2:1f:09:40:0f`.
+  - `ip link set wlan0 up` returned `0` (logging benign `WLC_SET_ROAM_TRIGGER error (-52)` and `no txcap_blob available (err=-2)`), and passive scan returned 30 BSS entries across 2.4 GHz and 5 GHz (`global` country `00`, `phy#1` country `99`). `iw` was absent from the `diag29e` rescue image.
+* **Local Stock `c2s` (`mb008`) Firmware Provenance (Never Committed to Git):**
+  - Source: `mb008` stock `vendor.img` (`samsung/c2sxxx/c2s:11/RP1A.200720.012/N986BXXSDHXH1:user/release-keys`, extracted under `~/phone-second-life-data/mb008/diagnostics/2026-12-02-super-lp/extracted/fw/`):
+    - `bcmdhd_sta.bin_b1` -> `/lib/firmware/brcm/brcmfmac4375b1-pcie.bin`: `1297036` bytes, SHA-256 `1676f46ce56b96f58dc70de08beaab4ab3362ee6dd751465a8d6a0023c3c54ad`.
+    - `bcmdhd_clm.blob` -> `/lib/firmware/brcm/brcmfmac4375b1-pcie.clm_blob`: `29004` bytes, SHA-256 `05b0fe5004b4dd78814b4a06fab10bbe59103839de677690feeab2af78676455`.
+    - `nvram.txt_CS01_semco_b1` -> `/lib/firmware/brcm/brcmfmac4375b1-pcie.txt`: `13435` bytes, SHA-256 `4bdfb769bd526d8bb0a227f37be2d19b37ac9a5e561341a313b474d7728ba064` (selected based on `mb008`'s measured `wlan0` MAC `28:c2:1f:09:40:0f`, IEEE OUI `28:C2:1F` = `SAMSUNG ELECTRO-MECHANICS(THAILAND)`).
+    - Alternative stock `c2s` variant in the same extracted directory: `nvram.txt_1rh_es43_b1` (`14200` bytes, SHA-256 `a2a5a405ba809910932334139891561c86a69c2802071d8ea32b2a40ea8399ab`, Murata `1RH`).
+  - `git ls-files c2s-rescue/firmware/` tracks zero `.bin`, `.clm_blob`, or `.txt` files; `c2s-rescue/firmware/c2s/` remains gitignored.
+* **Rescue `iw` Tool (`iw-6.17-r0.apk` + `libnl3-3.12.0-r0.apk`):**
+  - Staged `/usr/sbin/iw` (`277920` bytes, SHA-256 `461d21832bb594987947a05da1fce21f75044b80daeb2ff41598de7eeeacc340`) with `/usr/lib/libnl-3.so.200` (`libnl-3.so.200.26.0`) and `/usr/lib/libnl-genl-3.so.200` (`libnl-genl-3.so.200.26.0`), tested under `qemu-aarch64` (`iw version 6.17`, `scan`, `reg get`, `phy` present; negative control removes `libnl-genl-3.so.200` and confirms failure).
+* **Unproven:**
+  - On-device boot of `diag29f`, automatic `/lib/firmware/brcm/` loading at Stage 7 without manual RAM staging, `iw dev wlan0 scan passive` / `iw reg get` / `iw phy` output from the rescue shell, NVRAM/RF correctness (`nvram.txt_CS01_semco_b1` vs `nvram.txt_1rh_es43_b1` / `/sys/wifi/cid`), association, DHCP, and WLAN SSH remain unproven.
