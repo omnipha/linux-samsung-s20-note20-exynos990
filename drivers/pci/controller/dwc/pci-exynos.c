@@ -561,6 +561,7 @@ static int exynos_add_pcie_port(struct exynos_pcie *ep,
 		pp->ops = &exynos_pcie_host_ops;
 		pp->msi_irq[0] = -ENODEV;
 		pp->defer_probe = true;
+		pp->defer_ep_bind = true;
 
 		ret = dw_pcie_host_init(pp);
 		if (ret) {
@@ -736,8 +737,22 @@ static int exynos990_pcie_set_stage(struct exynos_pcie *ep, unsigned int target)
 		irq_level = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_LEVEL);
 		irq_spec = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_SPECIAL);
 		dev_info(dev,
-			 "Exynos990 PCIe0 stage 6: resources assigned and devices added (linkup=0x%08x irq=0x%08x/%08x/%08x)\n",
+			 "Exynos990 PCIe0 stage 6: resources assigned and devices added (endpoint probe gated; linkup=0x%08x irq=0x%08x/%08x/%08x)\n",
 			 linkup, irq_pulse, irq_level, irq_spec);
+		return 0;
+
+	case 7:
+		ret = dw_pcie_host_bind_endpoints(&pci->pp);
+		if (ret < 0)
+			return ret;
+		ep->stage = 7;
+		linkup = exynos_pcie_readl(pci->elbi_base, PCIE_ELBI_RDLH_LINKUP);
+		irq_pulse = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_PULSE);
+		irq_level = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_LEVEL);
+		irq_spec = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_SPECIAL);
+		dev_info(dev,
+			 "Exynos990 PCIe0 stage 7: endpoint driver bind triggered (matched=%d linkup=0x%08x irq=0x%08x/%08x/%08x)\n",
+			 ret, linkup, irq_pulse, irq_level, irq_spec);
 		return 0;
 
 	default:
@@ -771,7 +786,7 @@ static ssize_t stage_store(struct device *dev, struct device_attribute *attr,
 	ret = kstrtouint(buf, 10, &target);
 	if (ret)
 		return ret;
-	if (target > 6)
+	if (target > 7)
 		return -EINVAL;
 
 	mutex_lock(&ep->stage_lock);

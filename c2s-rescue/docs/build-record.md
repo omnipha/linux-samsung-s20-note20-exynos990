@@ -2630,4 +2630,43 @@ AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FD
 ### Verification
 * `verify.sh`: **505 passed, 0 failed** (including DWC host split gates, ASPM L0s/L1 mask gate, Stages 0..6 marker gates, and sensitive negative controls).
 * `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
-* Unproven on device: awaiting coordinator hardware test (Stage 0 USB gadget + authenticated SSH, followed by deliberate post-SSH stages `1 -> 2 -> 3 -> 4 -> 5 -> 6`).
+* Hardware test result on coordinator device: stages `0..6` driven from SSH with SSH alive throughout; endpoint `0000:01:00.0 [14e4:4475]` appeared at Stage 5, BAR resources assigned at Stage 6, driver unbound (`CONFIG_MODULES` and `CONFIG_CFG80211` unset).
+
+---
+
+## diag29e (Stage P-wifi5 / Issue #11 Stage a5: Built-in `brcmfmac` + Stage 6 Probe Gate + Stage 7 Bind Trigger)
+
+**Branch:** `feature/issue-11-wifi-brcmfmac-stage-a5` (stacked on `diag29d` `e114a1af2e8a`, PR #32)
+
+### Changes
+1. **Kernel Config (`arch/arm64/configs/c2s_rescue_defconfig`)**:
+   - Enabled `CONFIG_CFG80211=y`, `CONFIG_NETDEVICES=y`, `CONFIG_WLAN=y`, `CONFIG_WLAN_VENDOR_BROADCOM=y`, `CONFIG_BRCMUTIL=y`, `CONFIG_BRCMFMAC=y`, `CONFIG_BRCMFMAC_PCIE=y` (built-in, keeping `CONFIG_MODULES` unset).
+   - No DTS changes needed (`brcmfmac/of.c` falls back to `/` `compatible` cleanly; `exynos990-c2s.dts` untouched).
+2. **`brcmfmac` BCM4375 (`14e4:4475`) Support (`drivers/net/wireless/broadcom/brcm80211/`)**:
+   - Added `BRCM_CC_4375_CHIP_ID` (`0x4375`) and `BRCM_PCIE_4375_DEVICE_ID` (`0x4475`) in `include/brcm_hw_ids.h` and `0x170000` RAM base in `brcmfmac/chip.c`.
+   - Added `BRCMF_FW_CLM_DEF(4375B1, "brcmfmac4375b1-pcie")`, `BRCMF_PCIE_DEVICE(BRCM_PCIE_4375_DEVICE_ID, WCC_SEED)`, legacy INTx selection (`pci_enable_msi()` skipped for `0x4475`), and shared RAM `host_cap` write (`sharedram_addr + 84`) in `brcmfmac/pcie.c`.
+   - Added Exynos990 HSI1 S2MPU 64 KiB DMA grant/revoke wrappers (`brcmfmac/s2mpu.c`, `brcmfmac/s2mpu.h`, wired in `Makefile` + `bus.h` under `CONFIG_BRCMFMAC_PCIE`), scoped strictly to `14e4:4475`.
+3. **Stage 6 Per-Endpoint Probe Gate & Stage 7 Bind (`pcie-designware.h`, `pcie-designware-host.c`, `pci-exynos.c`)**:
+   - Added `pp->defer_ep_bind` (`true` on Exynos990): before `pci_bus_add_devices(bus)` in Stage 6, `dw_pcie_defer_ep_bind_cb()` sets `device_set_driver_override(&pdev->dev, "_c2s_defer_")` on non-bridge endpoints (`!pci_is_bridge(pdev)`), so `pci_bus_match()` -> `device_match_driver_override()` returns `0` during `device_initial_probe()`. Root Port `00:00.0` (`pcieport`) and endpoint BAR assignment / sysfs registration in Stages `0..6` behave identically to `diag29d`.
+   - Exported `dw_pcie_host_bind_endpoints()` and added `echo 7 > /sys/bus/platform/devices/133b0000.pcie/stage` (`target > 7` bound in `stage_store`): clears `driver_override` (`device_set_driver_override(&pdev->dev, "")`) and calls `device_attach(&pdev->dev)` with explicit `PCIe stage7 marker:` and `Exynos990 PCIe0 stage 7: endpoint driver bind triggered` logs.
+4. **Optional Gitignored Firmware Staging (`c2s-rescue/firmware/.gitignore`, `build.sh`, `verify.sh`, `evidence.md`)**:
+   - Created `c2s-rescue/firmware/.gitignore` ignoring all binary/NVRAM runtime inputs under `c2s-rescue/firmware/c2s/`.
+   - Wired optional staging of `/lib/firmware/brcm/{brcmfmac4375b1-pcie.bin,brcmfmac4375b1-pcie.clm_blob,brcmfmac4375b1-pcie.txt}` in `build.sh` when present locally, succeeding cleanly without failing when absent (`nvram: missing`, `fw/...: missing`).
+   - Updated `verify.sh` with positive gates + sensitive negative controls for all 4 Kconfig symbols, Stage 6 probe gate + Stage 7 bind + dmesg markers, built-in `brcmfmac` `14e4:4475` / S2MPU support, and firmware/NVRAM reporting & SHA-256 verification logic.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29e-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29e, signed) | 61,865,984 B | `9819258f590a1f28ac447a6c392294fc2a490b42538023ef545aa2cd219aeafb` |
+| `Image` (diag29e) | 16,116,224 B | `6e62d396103dd40d9500bcd65e8ad77d3f4067c2cbb0e790bc1eef339fa82158` |
+| `DTB` | 155,556 B | `d996260009fa0a05be32edb191978461c343850de73f461cdd0d86ee2fb3dbeb` |
+| `initramfs` | 3,376,817 B | `2b9ae5edef9c34c2ae83cd3bad67fa29941aadf10a0fd0e43a0cf883a1ec1401` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,556 B == kbuild DTB.
+Runtime firmware status in archive: `fw/brcmfmac4375b1-pcie.bin: missing`, `fw/brcmfmac4375b1-pcie.clm_blob: missing`, `nvram: missing`.
+
+### Verification
+* `verify.sh`: **533 passed, 0 failed** (after final doc edits).
+* `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
+* Unproven on device: Stage 7 `brcmfmac` bind, runtime firmware loading, and WLAN operation await coordinator hardware test and stock `c2s` firmware/NVRAM supply.

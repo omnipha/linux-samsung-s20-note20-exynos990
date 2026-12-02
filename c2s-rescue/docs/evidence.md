@@ -598,3 +598,15 @@ The load-bearing implementation facts, all from the source:
   - Samsung PMIC register architecture across all Samsung S2M family PMIC drivers (e.g. `s2mps11`, `s2mps13`, `s2mps14`, `s2mps15`, `s2mps18`, `s2mps19`) places the PMIC ID / revision register at offset `0x00`.
 * **Conclusion**:
   Offset `0x00` is exact, verified on hardware, and confirmed across both Samsung PMIC register maps and z3s devlog/session records. No change to the offset value is required; documented with full attribution.
+
+---
+
+### BCM4375 (`14e4:4475`) WLAN Firmware & Board NVRAM Runtime Inputs (Issue #11, Stage a5 / `diag29e`)
+
+* **Checked Upstream Sources (Host-Side Verification):**
+  - Upstream `linux-firmware.git` (`https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git` `WHENCE`, `brcm/`, `cypress/`), Arch `linux-firmware-broadcom`, Debian `trixie` `firmware-brcm80211` filelist, and local `/lib/firmware/{brcm,cypress}/`: contain **no** `brcmfmac4375b1-pcie.bin` or `brcmfmac4375b1-pcie.clm_blob` (Purism `firmware-brcm43752` targets `0x449d` `43752`, not Samsung `14e4:4475` `4375` B1).
+  - Reference `z3s-mainline-linux/firmware/README.md` confirms Samsung BCM4375 B1 firmware (`bcmdhd_sta.bin_b1` -> `brcmfmac4375b1-pcie.bin`, `bcmdhd_clm.blob` -> `brcmfmac4375b1-pcie.clm_blob`) and board NVRAM (`nvram.txt_*_b1` -> `brcmfmac4375b1-pcie.txt`) are proprietary per-device runtime inputs, not redistributable in git or `linux-firmware`.
+* **Policy & Build Behavior (`c2s-rescue/firmware/c2s/`):**
+  - `c2s-rescue/firmware/.gitignore` ignores all `.bin`, `.clm_blob`, `.txt`, and `c2s/` inputs so stock Samsung `c2s` blobs are never committed or redistributed in git.
+  - `c2s-rescue/scripts/build.sh` stages `brcmfmac4375b1-pcie.bin`, `brcmfmac4375b1-pcie.clm_blob`, and `brcmfmac4375b1-pcie.txt` into `/lib/firmware/brcm/` when supplied locally in `c2s-rescue/firmware/c2s/`, and succeeds without failing when absent.
+  - **Current `diag29e` status:** `brcmfmac4375b1-pcie.bin`: **missing** (unavailable in `linux-firmware`, awaiting verified `c2s` stock blob); `brcmfmac4375b1-pcie.clm_blob`: **missing** (same); `nvram` (`brcmfmac4375b1-pcie.txt`): **missing** (optional runtime input, never copied from `z3s` or another device). Firmware SHA-256 and runtime `wlp*` association remain unproven on `c2s` hardware.

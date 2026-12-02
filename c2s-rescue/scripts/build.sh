@@ -317,6 +317,32 @@ mkdir -p "${ROOT}/etc/pam.d"
 cp "${RESCUE_DIR}/initramfs/etc/pam.d/sudo" "${ROOT}/etc/pam.d/sudo"
 chmod 0644 "${ROOT}/etc/pam.d/sudo"
 
+# Optional WLAN firmware and board NVRAM (issue #11, stage a5 / diag29e).
+# Stock c2s blobs are never committed or copied from other phones; when supplied
+# locally in C2S_WLAN_FW_DIR (default: c2s-rescue/firmware/c2s), stage them
+# under /lib/firmware/brcm. Absent runtime files remain non-fatal on host build.
+WLAN_FW_DIR="${C2S_WLAN_FW_DIR:-${RESCUE_DIR}/firmware/c2s}"
+WLAN_FW_FILES=(
+	"brcmfmac4375b1-pcie.bin"
+	"brcmfmac4375b1-pcie.clm_blob"
+	"brcmfmac4375b1-pcie.txt"
+)
+mkdir -p "${ROOT}/lib/firmware/brcm"
+WLAN_FW_STAGED=()
+for fw_name in "${WLAN_FW_FILES[@]}"; do
+	fw_src="${WLAN_FW_DIR}/${fw_name}"
+	if [ -f "${fw_src}" ]; then
+		cp "${fw_src}" "${ROOT}/lib/firmware/brcm/${fw_name}"
+		chmod 0644 "${ROOT}/lib/firmware/brcm/${fw_name}"
+		WLAN_FW_STAGED+=("${fw_name}")
+		echo "wlan firmware staged: /lib/firmware/brcm/${fw_name} sha256=$(sha256_of "${ROOT}/lib/firmware/brcm/${fw_name}")" | tee -a "${LOG}"
+	elif [ "${fw_name}" = "brcmfmac4375b1-pcie.txt" ]; then
+		echo "nvram: missing (runtime input not present at ${fw_src})" | tee -a "${LOG}"
+	else
+		echo "wlan firmware: ${fw_name} missing (runtime input not present at ${fw_src})" | tee -a "${LOG}"
+	fi
+done
+
 # The unprivileged SSH login account.  dropbear opens
 # ~/.ssh/authorized_keys with seteuid() to the authenticating user, so the
 # rescue account needs its OWN key file - a root-owned 0600 file would be
@@ -357,6 +383,11 @@ LIST="${WORK}/cpio.list"
 	echo "dir /usr/lib/security 0755 0 0"
 	echo "dir /usr/sbin 0755 0 0"
 	echo "dir /lib 0755 0 0"
+	echo "dir /lib/firmware 0755 0 0"
+	echo "dir /lib/firmware/brcm 0755 0 0"
+	for fw_name in "${WLAN_FW_STAGED[@]+"${WLAN_FW_STAGED[@]}"}"; do
+		echo "file /lib/firmware/brcm/${fw_name} ${ROOT}/lib/firmware/brcm/${fw_name} 0644 0 0"
+	done
 	echo "dir /etc 0755 0 0"
 	echo "dir /etc/sudoers.d 0755 0 0"
 	echo "dir /etc/pam.d 0755 0 0"
@@ -530,6 +561,16 @@ step "build results"
 	echo "  size:     $(stat -c %s "${WORK}/initramfs.cpio.gz") bytes"
 	echo "  sha256:   $(sha256_of "${WORK}/initramfs.cpio.gz")"
 	echo "  cpio:     $(sha256_of "${WORK}/initramfs.cpio")"
+	for fw_name in "${WLAN_FW_FILES[@]}"; do
+		fw_dst="${ROOT}/lib/firmware/brcm/${fw_name}"
+		if [ -f "${fw_dst}" ]; then
+			echo "  fw/${fw_name}: $(sha256_of "${fw_dst}") ($(stat -c %s "${fw_dst}") bytes)"
+		elif [ "${fw_name}" = "brcmfmac4375b1-pcie.txt" ]; then
+			echo "  nvram: missing (${fw_name})"
+		else
+			echo "  fw/${fw_name}: missing"
+		fi
+	done
 	echo "log:        ${LOG}"
 } | tee "${OUTDIR}/build-record.txt" | tee -a "${LOG}"
 
