@@ -57,6 +57,15 @@ MUSL_APK_SHA256="${C2S_MUSL_APK_SHA256:-d59b8eecf8bd212162171bd816861c19319a5616
 PAM_APK_SHA256="${C2S_PAM_APK_SHA256:-ca2f422ac08d0b06496900b93e24d83294fa8ae523abafca7cac24b90e1234b8}"
 LIBGCC_APK_SHA256="${C2S_LIBGCC_APK_SHA256:-23653103b2adf85dab73e4e35047f64b8671cd654e2d0291f44bec549084afd1}"
 
+# Rescue-side iw + libnl3 runtime (issue #11, stage a6): needed for repeating
+# `iw dev wlan0 scan passive`, `iw reg get`, and `iw phy` from the rescue shell
+# without altering kernel behavior.
+IW_APK_CACHE="${C2S_IW_APK_CACHE:-/home/gregor/.local/var/iw-pkgs}"
+IW_APK="${C2S_IW_APK:-${IW_APK_CACHE}/iw-6.17-r0.apk}"
+LIBNL3_APK="${C2S_LIBNL3_APK:-${IW_APK_CACHE}/libnl3-3.12.0-r0.apk}"
+IW_APK_SHA256="${C2S_IW_APK_SHA256:-28b12964ec10553bb853cc93fea0b6add20b29fb11573ee4e44e1392837241ce}"
+LIBNL3_APK_SHA256="${C2S_LIBNL3_APK_SHA256:-462da328a92f1f5bd9089b8055e542afba3d91015a820191e36ad3a1fb2011a9}"
+
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--outdir) OUTDIR="$2"; shift 2 ;;
@@ -123,7 +132,8 @@ step "environment"
 # ------------------------------------------------------------- dependencies
 step "verifying external dependencies"
 for f in "${DROPBEAR_TARBALL}" "${BUSYBOX_DEB}" \
-         "${SUDO_APK}" "${MUSL_APK}" "${PAM_APK}" "${LIBGCC_APK}"; do
+         "${SUDO_APK}" "${MUSL_APK}" "${PAM_APK}" "${LIBGCC_APK}" \
+         "${IW_APK}" "${LIBNL3_APK}"; do
 	if [ ! -f "$f" ]; then
 		echo "missing external dependency: $f" >&2
 		exit 1
@@ -135,6 +145,8 @@ echo "${SUDO_APK_SHA256}  ${SUDO_APK}" | sha256sum -c - | tee -a "${LOG}"
 echo "${MUSL_APK_SHA256}  ${MUSL_APK}" | sha256sum -c - | tee -a "${LOG}"
 echo "${PAM_APK_SHA256}  ${PAM_APK}" | sha256sum -c - | tee -a "${LOG}"
 echo "${LIBGCC_APK_SHA256}  ${LIBGCC_APK}" | sha256sum -c - | tee -a "${LOG}"
+echo "${IW_APK_SHA256}  ${IW_APK}" | sha256sum -c - | tee -a "${LOG}"
+echo "${LIBNL3_APK_SHA256}  ${LIBNL3_APK}" | sha256sum -c - | tee -a "${LOG}"
 
 WORK="${OUTDIR}/work"
 rm -rf "${WORK}"
@@ -158,7 +170,8 @@ file "${BUSYBOX_SRC}" | tee -a "${LOG}"
 step "extracting sudo-rs and its runtime libraries"
 APKROOT="${WORK}/apkroot"
 mkdir -p "${APKROOT}"
-for apk in "${SUDO_APK}" "${MUSL_APK}" "${PAM_APK}" "${LIBGCC_APK}"; do
+for apk in "${SUDO_APK}" "${MUSL_APK}" "${PAM_APK}" "${LIBGCC_APK}" \
+           "${IW_APK}" "${LIBNL3_APK}"; do
 	run "extract ${apk##*/}" tar -xzf "${apk}" -C "${APKROOT}"
 done
 # Payload files are copied out individually below; the staged tree keeps the
@@ -171,10 +184,14 @@ MUSL_LIBC="${APKROOT}/lib/libc.musl-aarch64.so.1"
 PAM_LIB="${APKROOT}/usr/lib/libpam.so.0.85.1"
 PAM_PERMIT="${APKROOT}/usr/lib/security/pam_permit.so"
 LIBGCC_S="${APKROOT}/usr/lib/libgcc_s.so.1"
+IW_BIN="${APKROOT}/usr/sbin/iw"
+LIBNL3_LIB="${APKROOT}/usr/lib/libnl-3.so.200.26.0"
+LIBNL_GENL3_LIB="${APKROOT}/usr/lib/libnl-genl-3.so.200.26.0"
 for f in "${SUDO_BIN}" "${MUSL_LOADER}" "${MUSL_LIBC}" "${PAM_LIB}" \
-         "${PAM_PERMIT}" "${LIBGCC_S}"; do
+         "${PAM_PERMIT}" "${LIBGCC_S}" "${IW_BIN}" "${LIBNL3_LIB}" \
+         "${LIBNL_GENL3_LIB}"; do
 	if [ ! -e "$f" ]; then
-		echo "sudo payload missing from apks: $f" >&2
+		echo "apk payload missing: $f" >&2
 		exit 1
 	fi
 	echo "payload sha256: $(sha256_of "$f")  ${f#${APKROOT}}" | tee -a "${LOG}"
@@ -305,6 +322,16 @@ chmod 0755 "${ROOT}/usr/lib/security/pam_permit.so"
 cp "${LIBGCC_S}" "${ROOT}/usr/lib/libgcc_s.so.1"
 chmod 0755 "${ROOT}/usr/lib/libgcc_s.so.1"
 
+# Rescue iw + libnl3 runtime (issue #11, stage a6).
+cp "${IW_BIN}" "${ROOT}/usr/sbin/iw"
+chmod 0755 "${ROOT}/usr/sbin/iw"
+cp "${LIBNL3_LIB}" "${ROOT}/usr/lib/libnl-3.so.200.26.0"
+chmod 0755 "${ROOT}/usr/lib/libnl-3.so.200.26.0"
+ln -sf libnl-3.so.200.26.0 "${ROOT}/usr/lib/libnl-3.so.200"
+cp "${LIBNL_GENL3_LIB}" "${ROOT}/usr/lib/libnl-genl-3.so.200.26.0"
+chmod 0755 "${ROOT}/usr/lib/libnl-genl-3.so.200.26.0"
+ln -sf libnl-genl-3.so.200.26.0 "${ROOT}/usr/lib/libnl-genl-3.so.200"
+
 # sudoers + PAM configuration.  Both must be root-owned and (for the
 # sudoers files) mode 0440 or sudo-rs refuses to load them; the modes are
 # also carried in the cpio list below so the packed archive is correct even
@@ -317,10 +344,11 @@ mkdir -p "${ROOT}/etc/pam.d"
 cp "${RESCUE_DIR}/initramfs/etc/pam.d/sudo" "${ROOT}/etc/pam.d/sudo"
 chmod 0644 "${ROOT}/etc/pam.d/sudo"
 
-# Optional WLAN firmware and board NVRAM (issue #11, stage a5 / diag29e).
+# Optional WLAN firmware and board NVRAM (issue #11, stage a5/a6 / diag29e-f).
 # Stock c2s blobs are never committed or copied from other phones; when supplied
 # locally in C2S_WLAN_FW_DIR (default: c2s-rescue/firmware/c2s), stage them
-# under /lib/firmware/brcm. Absent runtime files remain non-fatal on host build.
+# under /lib/firmware/brcm. Absent runtime files remain non-fatal on host build
+# unless C2S_REQUIRE_WLAN_FW=1. Never print firmware bytes or NVRAM contents.
 WLAN_FW_DIR="${C2S_WLAN_FW_DIR:-${RESCUE_DIR}/firmware/c2s}"
 WLAN_FW_FILES=(
 	"brcmfmac4375b1-pcie.bin"
@@ -329,19 +357,26 @@ WLAN_FW_FILES=(
 )
 mkdir -p "${ROOT}/lib/firmware/brcm"
 WLAN_FW_STAGED=()
+WLAN_FW_MISSING=0
 for fw_name in "${WLAN_FW_FILES[@]}"; do
 	fw_src="${WLAN_FW_DIR}/${fw_name}"
-	if [ -f "${fw_src}" ]; then
+	if [ -s "${fw_src}" ]; then
 		cp "${fw_src}" "${ROOT}/lib/firmware/brcm/${fw_name}"
 		chmod 0644 "${ROOT}/lib/firmware/brcm/${fw_name}"
 		WLAN_FW_STAGED+=("${fw_name}")
-		echo "wlan firmware staged: /lib/firmware/brcm/${fw_name} sha256=$(sha256_of "${ROOT}/lib/firmware/brcm/${fw_name}")" | tee -a "${LOG}"
+		echo "wlan firmware staged: /lib/firmware/brcm/${fw_name} src=${fw_src} size=$(stat -c %s "${fw_src}") sha256=$(sha256_of "${ROOT}/lib/firmware/brcm/${fw_name}")" | tee -a "${LOG}"
 	elif [ "${fw_name}" = "brcmfmac4375b1-pcie.txt" ]; then
+		WLAN_FW_MISSING=1
 		echo "nvram: missing (runtime input not present at ${fw_src})" | tee -a "${LOG}"
 	else
+		WLAN_FW_MISSING=1
 		echo "wlan firmware: ${fw_name} missing (runtime input not present at ${fw_src})" | tee -a "${LOG}"
 	fi
 done
+if [ "${C2S_REQUIRE_WLAN_FW:-0}" = "1" ] && [ "${WLAN_FW_MISSING}" -ne 0 ]; then
+	echo "ERROR: C2S_REQUIRE_WLAN_FW=1 and required WLAN firmware input(s) missing in ${WLAN_FW_DIR}" >&2
+	exit 1
+fi
 
 # The unprivileged SSH login account.  dropbear opens
 # ~/.ssh/authorized_keys with seteuid() to the authenticating user, so the
@@ -438,6 +473,12 @@ LIST="${WORK}/cpio.list"
 	echo "slink /usr/lib/libpam.so.0 libpam.so.0.85.1 0755 0 0"
 	echo "file /usr/lib/security/pam_permit.so ${ROOT}/usr/lib/security/pam_permit.so 0755 0 0"
 	echo "file /usr/lib/libgcc_s.so.1 ${ROOT}/usr/lib/libgcc_s.so.1 0755 0 0"
+	# Rescue iw + libnl3 runtime (issue #11, stage a6).
+	echo "file /usr/sbin/iw ${ROOT}/usr/sbin/iw 0755 0 0"
+	echo "file /usr/lib/libnl-3.so.200.26.0 ${ROOT}/usr/lib/libnl-3.so.200.26.0 0755 0 0"
+	echo "slink /usr/lib/libnl-3.so.200 libnl-3.so.200.26.0 0755 0 0"
+	echo "file /usr/lib/libnl-genl-3.so.200.26.0 ${ROOT}/usr/lib/libnl-genl-3.so.200.26.0 0755 0 0"
+	echo "slink /usr/lib/libnl-genl-3.so.200 libnl-genl-3.so.200.26.0 0755 0 0"
 	# sudoers files: root-owned and 0440, or sudo-rs refuses to load them.
 	echo "file /etc/sudoers ${ROOT}/etc/sudoers 0440 0 0"
 	echo "file /etc/sudoers.d/90-rescue ${ROOT}/etc/sudoers.d/90-rescue 0440 0 0"
@@ -563,14 +604,16 @@ step "build results"
 	echo "  cpio:     $(sha256_of "${WORK}/initramfs.cpio")"
 	for fw_name in "${WLAN_FW_FILES[@]}"; do
 		fw_dst="${ROOT}/lib/firmware/brcm/${fw_name}"
-		if [ -f "${fw_dst}" ]; then
-			echo "  fw/${fw_name}: $(sha256_of "${fw_dst}") ($(stat -c %s "${fw_dst}") bytes)"
+		fw_src="${WLAN_FW_DIR}/${fw_name}"
+		if [ -s "${fw_dst}" ]; then
+			echo "  fw/${fw_name}: $(sha256_of "${fw_dst}") ($(stat -c %s "${fw_dst}") bytes, src=${fw_src})"
 		elif [ "${fw_name}" = "brcmfmac4375b1-pcie.txt" ]; then
 			echo "  nvram: missing (${fw_name})"
 		else
 			echo "  fw/${fw_name}: missing"
 		fi
 	done
+	echo "  iw:       $(sha256_of "${ROOT}/usr/sbin/iw") ($(stat -c %s "${ROOT}/usr/sbin/iw") bytes)"
 	echo "log:        ${LOG}"
 } | tee "${OUTDIR}/build-record.txt" | tee -a "${LOG}"
 

@@ -1459,10 +1459,11 @@ else
 fi
 rm -rf "${_neg_pp_root}"
 
-# Optional WLAN firmware and board NVRAM archive gate (diag29e, stage a5, issue #11):
+# Optional/local WLAN firmware and board NVRAM archive gate (diag29e/diag29f, stage a5/a6, issue #11):
 # Proprietary c2s blobs are never committed to git; local inputs are staged
-# from gitignored c2s-rescue/firmware/c2s/. Report exact SHA-256 when present
-# or report missing status ("nvram: missing" etc.) cleanly without failing.
+# from gitignored c2s-rescue/firmware/c2s/. Report exact SHA-256 and byte size
+# when present, enforce strict match when local inputs (or C2S_REQUIRE_WLAN_FW=1)
+# are present, and never print firmware bytes or NVRAM contents.
 check "archive contains /lib/firmware/brcm directory" \
 	test -d "${UNPACK}/lib/firmware/brcm"
 FW_DIR_ENTRY=$(CPIO_ENTRY "lib/firmware/brcm")
@@ -1482,45 +1483,83 @@ _check_wlan_fw_tree() {
 	local allow_missing="${2:-1}"
 	local expect_bin_sha="${3:-}"
 	local expect_clm_sha="${4:-}"
-	local f path actual_sha expect_sha rc=0
+	local expect_txt_sha="${5:-}"
+	local f path actual_sha expect_sha sz rc=0
 
 	for f in brcmfmac4375b1-pcie.bin brcmfmac4375b1-pcie.clm_blob brcmfmac4375b1-pcie.txt; do
 		path="${tree}/lib/firmware/brcm/${f}"
 		if [ -f "${path}" ] && [ -s "${path}" ]; then
 			actual_sha=$(sha256sum "${path}" | cut -d' ' -f1)
+			sz=$(stat -c %s "${path}")
 			expect_sha=""
 			[ "${f}" = "brcmfmac4375b1-pcie.bin" ] && expect_sha="${expect_bin_sha}"
 			[ "${f}" = "brcmfmac4375b1-pcie.clm_blob" ] && expect_sha="${expect_clm_sha}"
+			[ "${f}" = "brcmfmac4375b1-pcie.txt" ] && expect_sha="${expect_txt_sha}"
 			if [ -n "${expect_sha}" ] && [ "${actual_sha}" != "${expect_sha}" ]; then
 				echo "FAIL fw/${f}: sha256 mismatch (got ${actual_sha}, expected ${expect_sha})"
 				rc=1
 			elif [ "${f}" = "brcmfmac4375b1-pcie.txt" ]; then
-				echo "OK nvram: present (/lib/firmware/brcm/${f}, sha256=${actual_sha})"
+				echo "OK nvram: present (/lib/firmware/brcm/${f}, ${sz} bytes, sha256=${actual_sha})"
 			else
-				echo "OK fw/${f}: present (/lib/firmware/brcm/${f}, sha256=${actual_sha})"
+				echo "OK fw/${f}: present (/lib/firmware/brcm/${f}, ${sz} bytes, sha256=${actual_sha})"
 			fi
 		else
 			if [ "${f}" = "brcmfmac4375b1-pcie.txt" ]; then
-				echo "INFO nvram: missing (optional runtime input /lib/firmware/brcm/${f})"
-			else
-				echo "INFO fw/${f}: missing (runtime input not present in archive)"
 				if [ "${allow_missing}" != "1" ]; then
-					echo "FAIL fw/${f}: required in strict mode"
+					echo "FAIL nvram: missing or empty (/lib/firmware/brcm/${f} required in strict mode)"
 					rc=1
+				else
+					echo "INFO nvram: missing (optional runtime input /lib/firmware/brcm/${f})"
+				fi
+			else
+				if [ "${allow_missing}" != "1" ]; then
+					echo "FAIL fw/${f}: missing or empty (required in strict mode)"
+					rc=1
+				else
+					echo "INFO fw/${f}: missing (runtime input not present in archive)"
 				fi
 			fi
 		fi
 	done
 	return "${rc}"
 }
+_local_fw_dir="${C2S_WLAN_FW_DIR:-${RESCUE_DIR}/firmware/c2s}"
+_expect_bin_sha=""
+_expect_clm_sha=""
+_expect_txt_sha=""
+_local_fw_count=0
+if [ -s "${_local_fw_dir}/brcmfmac4375b1-pcie.bin" ]; then
+	_expect_bin_sha=$(sha256sum "${_local_fw_dir}/brcmfmac4375b1-pcie.bin" | cut -d' ' -f1)
+	_local_fw_count=$((_local_fw_count + 1))
+fi
+if [ -s "${_local_fw_dir}/brcmfmac4375b1-pcie.clm_blob" ]; then
+	_expect_clm_sha=$(sha256sum "${_local_fw_dir}/brcmfmac4375b1-pcie.clm_blob" | cut -d' ' -f1)
+	_local_fw_count=$((_local_fw_count + 1))
+fi
+if [ -s "${_local_fw_dir}/brcmfmac4375b1-pcie.txt" ]; then
+	_expect_txt_sha=$(sha256sum "${_local_fw_dir}/brcmfmac4375b1-pcie.txt" | cut -d' ' -f1)
+	_local_fw_count=$((_local_fw_count + 1))
+fi
+_allow_fw_missing=1
+if [ "${C2S_REQUIRE_WLAN_FW:-0}" = "1" ] || [ "${_local_fw_count}" -eq 3 ]; then
+	_allow_fw_missing=0
+fi
 while IFS= read -r _fw_line; do
 	case "${_fw_line}" in
 	OK\ *)   ok "WLAN archive firmware check: ${_fw_line#OK }" ;;
 	INFO\ *) ok "WLAN archive firmware status (non-fatal): ${_fw_line#INFO }" ;;
 	FAIL\ *) bad "WLAN archive firmware check: ${_fw_line#FAIL }" ;;
 	esac
-done < <(_check_wlan_fw_tree "${UNPACK}" 1)
+done < <(_check_wlan_fw_tree "${UNPACK}" "${_allow_fw_missing}" "${_expect_bin_sha}" "${_expect_clm_sha}" "${_expect_txt_sha}")
 for _fw_f in brcmfmac4375b1-pcie.bin brcmfmac4375b1-pcie.clm_blob brcmfmac4375b1-pcie.txt; do
+	if [ -s "${_local_fw_dir}/${_fw_f}" ]; then
+		if [ -s "${UNPACK}/lib/firmware/brcm/${_fw_f}" ] \
+		   && cmp -s "${_local_fw_dir}/${_fw_f}" "${UNPACK}/lib/firmware/brcm/${_fw_f}"; then
+			ok "archive /lib/firmware/brcm/${_fw_f} matches local ${_local_fw_dir}/${_fw_f} byte-for-byte ($(stat -c %s "${_local_fw_dir}/${_fw_f}") bytes)"
+		else
+			bad "archive /lib/firmware/brcm/${_fw_f} missing or differs from ${_local_fw_dir}/${_fw_f}"
+		fi
+	fi
 	if [ -f "${UNPACK}/lib/firmware/brcm/${_fw_f}" ]; then
 		_fw_entry=$(CPIO_ENTRY "lib/firmware/brcm/${_fw_f}")
 		if printf '%s\n' "${_fw_entry}" | grep -qE '^100644 0 0 '; then
@@ -1530,32 +1569,108 @@ for _fw_f in brcmfmac4375b1-pcie.bin brcmfmac4375b1-pcie.clm_blob brcmfmac4375b1
 		fi
 	fi
 done
-# Negative controls for WLAN firmware sha256 + presence verification logic:
+# Negative controls for WLAN firmware + NVRAM sha256 and missing-input gates:
 _neg_fw_dir=$(mktemp -d)
 mkdir -p "${_neg_fw_dir}/lib/firmware/brcm"
 printf 'mock-brcm4375-bin' > "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.bin"
 printf 'mock-brcm4375-clm' > "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.clm_blob"
+printf 'mock-brcm4375-txt' > "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.txt"
 _mock_bin_sha=$(sha256sum "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.bin" | cut -d' ' -f1)
 _mock_clm_sha=$(sha256sum "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.clm_blob" | cut -d' ' -f1)
-if _check_wlan_fw_tree "${_neg_fw_dir}" 0 "${_mock_bin_sha}" "${_mock_clm_sha}" >/dev/null 2>&1; then
-	ok "WLAN firmware gate positive control: present mock bin+clm_blob pass exact sha256 check"
+_mock_txt_sha=$(sha256sum "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.txt" | cut -d' ' -f1)
+if _check_wlan_fw_tree "${_neg_fw_dir}" 0 "${_mock_bin_sha}" "${_mock_clm_sha}" "${_mock_txt_sha}" >/dev/null 2>&1; then
+	ok "WLAN firmware gate positive control: present mock bin+clm_blob+txt pass strict sha256 check"
 else
 	bad "WLAN firmware gate positive control failed on matching mock blobs"
 fi
-_neg_fw_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "0000000000000000000000000000000000000000000000000000000000000000" "${_mock_clm_sha}" 2>&1 || true)
+_neg_fw_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "0000000000000000000000000000000000000000000000000000000000000000" "${_mock_clm_sha}" "${_mock_txt_sha}" 2>&1 || true)
 if printf '%s\n' "${_neg_fw_out}" | grep -q "sha256 mismatch"; then
 	ok "WLAN firmware negative control: sha256 mismatch is detected (gate is sensitive)"
 else
 	bad "WLAN firmware negative control failed: sha256 mismatch was not detected (${_neg_fw_out})"
 fi
+: > "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.txt"
+_neg_fw_zero_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "${_mock_bin_sha}" "${_mock_clm_sha}" "" 2>&1 || true)
+if printf '%s\n' "${_neg_fw_zero_out}" | grep -q "FAIL nvram: missing or empty"; then
+	ok "WLAN NVRAM negative control: zero-byte NVRAM is rejected in strict mode (gate is sensitive)"
+else
+	bad "WLAN NVRAM negative control failed: zero-byte NVRAM was not rejected (${_neg_fw_zero_out})"
+fi
+rm -f "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.txt"
+_neg_fw_nvram_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "${_mock_bin_sha}" "${_mock_clm_sha}" "" 2>&1 || true)
+if printf '%s\n' "${_neg_fw_nvram_out}" | grep -q "FAIL nvram: missing or empty"; then
+	ok "WLAN NVRAM negative control: missing NVRAM .txt is rejected in strict mode (gate is sensitive)"
+else
+	bad "WLAN NVRAM negative control failed: missing NVRAM .txt was not rejected (${_neg_fw_nvram_out})"
+fi
+rm -f "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.clm_blob"
+_neg_fw_clm_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "${_mock_bin_sha}" "" "" 2>&1 || true)
+if printf '%s\n' "${_neg_fw_clm_out}" | grep -q "FAIL fw/brcmfmac4375b1-pcie.clm_blob"; then
+	ok "WLAN firmware negative control: missing clm_blob is rejected in strict mode (gate is sensitive)"
+else
+	bad "WLAN firmware negative control failed: missing clm_blob was not detected (${_neg_fw_clm_out})"
+fi
 rm -f "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.bin"
-_neg_fw_miss_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "" "${_mock_clm_sha}" 2>&1 || true)
+_neg_fw_miss_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "" "" "" 2>&1 || true)
 if printf '%s\n' "${_neg_fw_miss_out}" | grep -q "FAIL fw/brcmfmac4375b1-pcie.bin"; then
 	ok "WLAN firmware negative control: missing firmware binary rejected in strict mode (gate is sensitive)"
 else
 	bad "WLAN firmware negative control failed: missing firmware binary was not detected (${_neg_fw_miss_out})"
 fi
 rm -rf "${_neg_fw_dir}"
+
+# Rescue-side iw + libnl3 gates (diag29f, stage a6, issue #11):
+IW_ENTRY=$(CPIO_ENTRY "usr/sbin/iw")
+if [ -n "${IW_ENTRY}" ] && printf '%s\n' "${IW_ENTRY}" | grep -qE '^100755 0 0 '; then
+	ok "archive carries /usr/sbin/iw root-owned 0755: ${IW_ENTRY}"
+else
+	bad "archive missing or wrong mode/owner for /usr/sbin/iw: ${IW_ENTRY:-<absent>}"
+fi
+for _nl_p in "usr/lib/libnl-3.so.200.26.0" "usr/lib/libnl-3.so.200" \
+             "usr/lib/libnl-genl-3.so.200.26.0" "usr/lib/libnl-genl-3.so.200"; do
+	_nl_e=$(CPIO_ENTRY "${_nl_p}")
+	if [ -n "${_nl_e}" ]; then
+		ok "archive carries /${_nl_p} (iw runtime): ${_nl_e}"
+	else
+		bad "archive missing /${_nl_p} (iw runtime)"
+	fi
+done
+check "/usr/sbin/iw is an aarch64 ELF with musl interpreter" \
+	bash -c 'aarch64-linux-gnu-readelf -l "$1" 2>/dev/null | grep -q "program interpreter: /lib/ld-musl-aarch64.so.1"' _ "${UNPACK}/usr/sbin/iw"
+check "/usr/sbin/iw links against libnl-3.so.200 and libnl-genl-3.so.200" \
+	bash -c 'd=$(aarch64-linux-gnu-readelf -d "$1" 2>/dev/null); printf "%s\n" "$d" | grep -q "libnl-3.so.200" && printf "%s\n" "$d" | grep -q "libnl-genl-3.so.200"' _ "${UNPACK}/usr/sbin/iw"
+check "/init PATH includes /usr/sbin for iw" \
+	grep -qE '^export PATH=.*:/usr/sbin' "${UNPACK}/init"
+if command -v qemu-aarch64 > /dev/null 2>&1; then
+	_iw_ver_out=$(qemu-aarch64 -L "${UNPACK}" "${UNPACK}/usr/sbin/iw" --version 2>&1)
+	_iw_ver_rc=$?
+	if [ "${_iw_ver_rc}" -eq 0 ] && printf '%s\n' "${_iw_ver_out}" | grep -q '^iw version '; then
+		ok "qemu-aarch64 /usr/sbin/iw --version succeeds: ${_iw_ver_out}"
+	else
+		bad "qemu-aarch64 /usr/sbin/iw --version failed (rc=${_iw_ver_rc}): ${_iw_ver_out}"
+	fi
+	_iw_help_out=$(qemu-aarch64 -L "${UNPACK}" "${UNPACK}/usr/sbin/iw" help 2>&1 || true)
+	if printf '%s\n' "${_iw_help_out}" | grep -q 'scan' \
+	   && printf '%s\n' "${_iw_help_out}" | grep -q 'reg get' \
+	   && printf '%s\n' "${_iw_help_out}" | grep -q 'phy'; then
+		ok "qemu-aarch64 /usr/sbin/iw help exposes scan, reg get, and phy subcommands"
+	else
+		bad "qemu-aarch64 /usr/sbin/iw help missing expected scan/reg/phy subcommands"
+	fi
+	# Negative control: removing libnl-genl-3.so.200 must break iw execution
+	_neg_iw_root=$(mktemp -d)
+	cp -a "${UNPACK}/." "${_neg_iw_root}/"
+	rm -f "${_neg_iw_root}/usr/lib/libnl-genl-3.so.200" "${_neg_iw_root}/usr/lib/libnl-genl-3.so.200.26.0"
+	_neg_iw_out=$(qemu-aarch64 -L "${_neg_iw_root}" "${_neg_iw_root}/usr/sbin/iw" --version 2>&1 || true)
+	if qemu-aarch64 -L "${_neg_iw_root}" "${_neg_iw_root}/usr/sbin/iw" --version >/dev/null 2>&1; then
+		bad "iw negative control failed: iw ran without libnl-genl-3.so.200"
+	else
+		ok "iw negative control: missing libnl-genl-3.so.200 prevents iw startup (gate is sensitive): $(printf '%s\n' "${_neg_iw_out}" | head -n1)"
+	fi
+	rm -rf "${_neg_iw_root}"
+else
+	note "qemu-aarch64 unavailable: runtime iw dynamic-link check skipped"
+fi
 
 # Verify busybox symlinks for storage utilities
 for a in sha256sum readlink basename sync blockdev df wc; do
@@ -2447,6 +2562,32 @@ PYEOF
 		else
 			bad "packaged ramdisk is missing /etc/passwd"
 		fi
+		PKG_IW=$(PKG_ENTRY "usr/sbin/iw")
+		if [ -n "${PKG_IW}" ] && printf '%s\n' "${PKG_IW}" | grep -qE '^100755 0 0 '; then
+			ok "packaged ramdisk carries /usr/sbin/iw root-owned 0755: ${PKG_IW}"
+		else
+			bad "packaged ramdisk missing or wrong mode/owner for /usr/sbin/iw: ${PKG_IW:-<absent>}"
+		fi
+		for p in "usr/lib/libnl-3.so.200.26.0" "usr/lib/libnl-3.so.200" \
+		         "usr/lib/libnl-genl-3.so.200.26.0" "usr/lib/libnl-genl-3.so.200"; do
+			if [ -n "$(PKG_ENTRY "${p}")" ]; then
+				ok "packaged ramdisk carries /${p} (iw runtime)"
+			else
+				bad "packaged ramdisk is missing /${p} (iw runtime)"
+			fi
+		done
+		for _fw_f in brcmfmac4375b1-pcie.bin brcmfmac4375b1-pcie.clm_blob brcmfmac4375b1-pcie.txt; do
+			_pkg_fw=$(PKG_ENTRY "lib/firmware/brcm/${_fw_f}")
+			if [ -s "${_local_fw_dir}/${_fw_f}" ] || [ "${C2S_REQUIRE_WLAN_FW:-0}" = "1" ]; then
+				if [ -n "${_pkg_fw}" ] && printf '%s\n' "${_pkg_fw}" | grep -qE '^100644 0 0 '; then
+					ok "packaged ramdisk carries /lib/firmware/brcm/${_fw_f} root-owned 0644: ${_pkg_fw}"
+				else
+					bad "packaged ramdisk missing or wrong mode/owner for /lib/firmware/brcm/${_fw_f}: ${_pkg_fw:-<absent>}"
+				fi
+			elif [ -n "${_pkg_fw}" ]; then
+				ok "packaged ramdisk carries optional /lib/firmware/brcm/${_fw_f}: ${_pkg_fw}"
+			fi
+		done
 	fi
 else
 	note "no packaged boot.img in ${OUTDIR}; packaged sudo payload checks skipped"

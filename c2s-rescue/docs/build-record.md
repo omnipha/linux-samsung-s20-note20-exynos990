@@ -2670,3 +2670,40 @@ Runtime firmware status in archive: `fw/brcmfmac4375b1-pcie.bin: missing`, `fw/b
 * `verify.sh`: **533 passed, 0 failed** (after final doc edits).
 * `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
 * Unproven on device: Stage 7 `brcmfmac` bind, runtime firmware loading, and WLAN operation await coordinator hardware test and stock `c2s` firmware/NVRAM supply.
+
+---
+
+## diag29f (Stage P-wifi6 / Issue #11 Stage a6: Reproducible Gitignored Stock Firmware Packaging & Rescue `iw`)
+
+**Branch:** `feature/issue-11-wifi-fw-iw-stage-a6` (stacked on `diag29e` `ffa3f8222071d59c687075f5d7498f98a17f75c9`, PR #33)
+
+### Changes
+1. **Gitignored Stock `c2s` Firmware Staging (`c2s-rescue/firmware/c2s/`, `build.sh`)**:
+   - Populated local gitignored `c2s-rescue/firmware/c2s/` from `mb008` stock `vendor.img` (`~/phone-second-life-data/mb008/diagnostics/2026-12-02-super-lp/extracted/fw/`):
+     - `bcmdhd_sta.bin_b1` (`1297036` B, SHA-256 `1676f46ce56b96f58dc70de08beaab4ab3362ee6dd751465a8d6a0023c3c54ad`) -> `/lib/firmware/brcm/brcmfmac4375b1-pcie.bin`
+     - `bcmdhd_clm.blob` (`29004` B, SHA-256 `05b0fe5004b4dd78814b4a06fab10bbe59103839de677690feeab2af78676455`) -> `/lib/firmware/brcm/brcmfmac4375b1-pcie.clm_blob`
+     - `nvram.txt_CS01_semco_b1` (`13435` B, SHA-256 `4bdfb769bd526d8bb0a227f37be2d19b37ac9a5e561341a313b474d7728ba064`) -> `/lib/firmware/brcm/brcmfmac4375b1-pcie.txt` (selected for `mb008` based on measured `wlan0` MAC `28:c2:1f:09:40:0f`, OUI `28:C2:1F` Samsung Electro-Mechanics; alternative `nvram.txt_1rh_es43_b1` `14200` B SHA-256 `a2a5a405ba809910932334139891561c86a69c2802071d8ea32b2a40ea8399ab` not staged simultaneously).
+   - Updated `c2s-rescue/scripts/build.sh` to record input path, byte size, and SHA-256 without printing firmware bytes or NVRAM contents, and support `C2S_REQUIRE_WLAN_FW=1`.
+2. **Rescue `iw` Tool (`c2s-rescue/scripts/build.sh`)**:
+   - Added SHA-256-pinned extraction of `iw-6.17-r0.apk` (`28b12964ec10553bb853cc93fea0b6add20b29fb11573ee4e44e1392837241ce`) and `libnl3-3.12.0-r0.apk` (`462da328a92f1f5bd9089b8055e542afba3d91015a820191e36ad3a1fb2011a9`) to stage `/usr/sbin/iw` (`277920` B, SHA-256 `461d21832bb594987947a05da1fce21f75044b80daeb2ff41598de7eeeacc340`) and `libnl-3.so.200` / `libnl-genl-3.so.200` under `/usr/lib`.
+   - Zero kernel, DTB, PCIe stage, roam-trigger, or txcap code changes (`exynos990-c2s.dtb` byte-identical to `diag29e`).
+3. **Verification Gates & Negative Controls (`c2s-rescue/scripts/verify.sh`)**:
+   - Enforced strict presence, non-empty size, mode `0644` `0:0`, and byte-for-byte / SHA-256 match for all three `/lib/firmware/brcm/brcmfmac4375b1-pcie.*` entries in both the unpacked initramfs and `boot.img` ramdisk when local inputs or `C2S_REQUIRE_WLAN_FW=1` are present.
+   - Added sensitive negative controls for missing `.bin`, missing `.clm_blob`, missing `.txt` (NVRAM), zero-byte NVRAM, SHA-256 mismatch, and missing `libnl-genl-3.so.200` preventing `iw --version` execution under `qemu-aarch64`.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29f-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29f, signed) | 61,865,984 B | `b7386249975d279205dc4fe1e23c739dc065a694deccce92dc48cf548a8ef424` |
+| `Image` (diag29f) | 17,099,264 B | `25a2ec3fdf59ed98f095d8511e7d0672b872259ccda98e7093bdcd151382ac62` |
+| `DTB` | 155,556 B | `d996260009fa0a05be32edb191978461c343850de73f461cdd0d86ee2fb3dbeb` |
+| `initramfs` | 4,392,652 B | `4f0ea3333f62b51d81cfd677f673e85a6da5ab14bff825c7504438220f9bcaa7` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,556 B == kbuild DTB.
+Packaged `/lib/firmware/brcm/` status: `.bin` (`1297036` B), `.clm_blob` (`29004` B), `.txt` (`13435` B) all present and verified byte-for-byte against `c2s-rescue/firmware/c2s/`.
+
+### Verification
+* `verify.sh`: **562 passed, 0 failed** (including strict firmware + NVRAM SHA-256 gates, negative controls for missing `.bin`/`.clm_blob`/`.txt`/zero-byte/mismatch, `iw` + `libnl3` archive/ELF/`qemu-aarch64` checks, and `libnl-genl-3` negative control).
+* `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
+* Unproven on device: Stage 7 firmware auto-load from `/lib/firmware/brcm/`, `iw dev wlan0 scan passive` / `iw reg get` / `iw phy` execution from rescue shell, NVRAM/RF correctness, association, DHCP, and WLAN SSH await coordinator hardware test.
