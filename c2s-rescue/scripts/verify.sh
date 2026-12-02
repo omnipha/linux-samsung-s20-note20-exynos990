@@ -65,7 +65,7 @@ require_cfg() {
 for s in ARCH_EXYNOS USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_RNDIS \
          USB_CONFIGFS_ACM USB_LIBCOMPOSITE USB_U_ETHER USB_U_SERIAL USB_F_NCM \
          USB_F_RNDIS USB_F_ACM USB_DWC3 USB_DWC3_GADGET USB_DWC3_EXYNOS \
-         PHY_EXYNOS5_USBDRD NET UNIX INET DEVTMPFS TMPFS BLK_DEV_INITRD RD_GZIP \
+         PHY_EXYNOS5_USBDRD NET PACKET UNIX INET DEVTMPFS TMPFS BLK_DEV_INITRD RD_GZIP \
          BINFMT_ELF BINFMT_SCRIPT MULTIUSER UNIX98_PTYS FB \
          FRAMEBUFFER_CONSOLE VT VT_CONSOLE INPUT INPUT_EVDEV KEYBOARD_GPIO \
          IKCONFIG IKCONFIG_PROC PRINTK_TIME \
@@ -264,6 +264,75 @@ for _wsym in CFG80211 BRCMUTIL BRCMFMAC BRCMFMAC_PCIE; do
 		bad "CONFIG_${_wsym} negative control failed: ${_neg_w_out}"
 	fi
 done
+# Negative control for CONFIG_PACKET gate (diag29h, stage a7, issue #11):
+_neg_pkt_cfg=$(mktemp)
+grep -v "^CONFIG_PACKET=" "${CONFIG}" > "${_neg_pkt_cfg}"
+echo "# CONFIG_PACKET is not set" >> "${_neg_pkt_cfg}"
+_neg_pkt_out=$(CONFIG="${_neg_pkt_cfg}" require_cfg PACKET y)
+rm -f "${_neg_pkt_cfg}"
+if printf '%s\n' "${_neg_pkt_out}" | grep -q "FAIL: CONFIG_PACKET"; then
+	ok "CONFIG_PACKET negative control: unset symbol is rejected (gate is sensitive)"
+else
+	bad "CONFIG_PACKET negative control failed: ${_neg_pkt_out}"
+fi
+
+# Built Image extract-ikconfig gate for CONFIG_PACKET=y (diag29h, stage a7, issue #11):
+# scripts/extract-ikconfig inspects the gzipped IKCFG_ST payload embedded in
+# the actual Image binary (not just KBUILD/.config) and confirms CONFIG_PACKET=y
+# is built in while CONFIG_RFKILL remains off (one variable).
+_check_image_ikconfig_packet() {
+	local img="$1"
+	local cfg_tmp rc=0
+	cfg_tmp=$(mktemp)
+	if ! sh "${REPO_DIR}/scripts/extract-ikconfig" "${img}" > "${cfg_tmp}" 2>/dev/null; then
+		echo "extract-ikconfig failed on ${img}"
+		rm -f "${cfg_tmp}"
+		return 1
+	fi
+	if ! grep -qx "CONFIG_PACKET=y" "${cfg_tmp}"; then
+		echo "extracted ikconfig missing CONFIG_PACKET=y"
+		rc=1
+	elif grep -qx "CONFIG_RFKILL=y" "${cfg_tmp}"; then
+		echo "extracted ikconfig unexpectedly has CONFIG_RFKILL=y"
+		rc=1
+	fi
+	rm -f "${cfg_tmp}"
+	return "${rc}"
+}
+_make_neg_ikconfig_blob() {
+	local src_img="$1" dst_blob="$2"
+	python3 - "${REPO_DIR}/scripts/extract-ikconfig" "${src_img}" "${dst_blob}" <<'PYEOF'
+import gzip, subprocess, sys
+
+extract_sh, src_img, dst_blob = sys.argv[1:4]
+cfg = subprocess.check_output(["sh", extract_sh, src_img], text=True)
+lines = []
+for line in cfg.splitlines():
+    if line == "CONFIG_PACKET=y":
+        lines.append("# CONFIG_PACKET is not set")
+    else:
+        lines.append(line)
+stripped = ("\n".join(lines) + "\n").encode("utf-8")
+with open(dst_blob, "wb") as f:
+    f.write(b"IKCFG_ST" + gzip.compress(stripped) + b"IKCFG_ED")
+PYEOF
+}
+if _ik_out=$(_check_image_ikconfig_packet "${IMAGE}" 2>&1); then
+	ok "Image extract-ikconfig confirms CONFIG_PACKET=y and CONFIG_RFKILL off"
+else
+	bad "Image extract-ikconfig CONFIG_PACKET gate failed: ${_ik_out}"
+fi
+_neg_ik_blob=$(mktemp)
+if _make_neg_ikconfig_blob "${IMAGE}" "${_neg_ik_blob}" 2>/dev/null; then
+	if _neg_ik_out=$(_check_image_ikconfig_packet "${_neg_ik_blob}" 2>&1); then
+		bad "Image extract-ikconfig CONFIG_PACKET negative control failed: missing option was not rejected"
+	else
+		ok "Image extract-ikconfig CONFIG_PACKET negative control: missing CONFIG_PACKET=y is rejected (${_neg_ik_out})"
+	fi
+else
+	bad "Image extract-ikconfig CONFIG_PACKET negative control setup failed"
+fi
+rm -f "${_neg_ik_blob}"
 require_cfg CMDLINE_FORCE y
 require_cfg PANIC_TIMEOUT 0
 # pinned release string, see the defconfig comment
@@ -2651,6 +2720,43 @@ PYEOF
 			FAIL\ *) bad "boot.img ramdisk firmware check: ${_pfw_line#FAIL }" ;;
 			esac
 		done <<< "${_pkg_fw_check}"
+
+		# Packaged kernel Image extract-ikconfig gate (diag29h, stage a7, issue #11):
+		# Slice the kernel slot directly out of boot.img and verify its embedded
+		# ikconfig via scripts/extract-ikconfig has CONFIG_PACKET=y (with RFKILL off).
+		_pkg_kimg=$(mktemp)
+		if python3 - "${OUTDIR}/boot.img" "${_pkg_kimg}" <<'PYEOF'
+import struct, sys
+
+img_path, out_path = sys.argv[1], sys.argv[2]
+img = open(img_path, "rb").read()
+ksize = struct.unpack_from("<I", img, 8)[0]
+page = struct.unpack_from("<I", img, 36)[0]
+if ksize == 0 or page == 0 or page + ksize > len(img):
+    sys.exit("invalid boot.img kernel slot (%d+%d > %d)" % (page, ksize, len(img)))
+open(out_path, "wb").write(img[page:page + ksize])
+PYEOF
+		then
+			if _pkg_ik_out=$(_check_image_ikconfig_packet "${_pkg_kimg}" 2>&1); then
+				ok "boot.img packaged Image extract-ikconfig confirms CONFIG_PACKET=y and CONFIG_RFKILL off"
+			else
+				bad "boot.img packaged Image extract-ikconfig gate failed: ${_pkg_ik_out}"
+			fi
+			_neg_pkg_ik_blob=$(mktemp)
+			if _make_neg_ikconfig_blob "${_pkg_kimg}" "${_neg_pkg_ik_blob}" 2>/dev/null; then
+				if _neg_pkg_ik_out=$(_check_image_ikconfig_packet "${_neg_pkg_ik_blob}" 2>&1); then
+					bad "boot.img packaged Image extract-ikconfig negative control failed: missing CONFIG_PACKET=y was not rejected"
+				else
+					ok "boot.img packaged Image extract-ikconfig negative control: missing CONFIG_PACKET=y is rejected (${_neg_pkg_ik_out})"
+				fi
+			else
+				bad "boot.img packaged Image extract-ikconfig negative control setup failed"
+			fi
+			rm -f "${_neg_pkg_ik_blob}"
+		else
+			bad "boot.img kernel slot extraction failed"
+		fi
+		rm -f "${_pkg_kimg}"
 	fi
 else
 	note "no packaged boot.img in ${OUTDIR}; packaged sudo payload checks skipped"

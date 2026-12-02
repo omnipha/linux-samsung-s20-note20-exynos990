@@ -629,3 +629,18 @@ The load-bearing implementation facts, all from the source:
   - Staged `/usr/sbin/iw` (`277920` bytes, SHA-256 `461d21832bb594987947a05da1fce21f75044b80daeb2ff41598de7eeeacc340`) with `/usr/lib/libnl-3.so.200` (`libnl-3.so.200.26.0`) and `/usr/lib/libnl-genl-3.so.200` (`libnl-genl-3.so.200.26.0`), tested under `qemu-aarch64` (`iw version 6.17`, `scan`, `reg get`, `phy` present; negative control removes `libnl-genl-3.so.200` and confirms failure).
 * **Unproven:**
   - On-device boot of `diag29f`, automatic `/lib/firmware/brcm/` loading at Stage 7 without manual RAM staging, `iw dev wlan0 scan passive` / `iw reg get` / `iw phy` output from the rescue shell, device-specific module/CID and RF calibration (`diag29e` firmware init + passive scan do **not** prove NVRAM/RF correctness), association, DHCP, and WLAN SSH remain unproven.
+
+---
+
+### Built-In `CONFIG_PACKET=y` for `wpa_supplicant` `nl80211` `PF_PACKET` (Issue #11, Stage a7 / `diag29h`)
+
+* **Measured on `diag29f` Hardware Run (Coordinator):**
+  - Stage 7 firmware autoload from `/lib/firmware/brcm/`, `wlan0` bring-up, and `iw` scan (`24 BSS`) succeeded on `diag29f`.
+  - Running `wpa_supplicant` 2.10 (musl bundle in `/run/wpa`) with `-Dnl80211` ended with `"wlan0: Failed to initialize driver interface"` immediately after `"nl80211: RFKILL status not available"`.
+  - Running kernel config on `diag29f` (`/tmp/opencode/c2s-diag29f-out/kbuild/.config` and `scripts/extract-ikconfig` on the `diag29f` `Image`): `# CONFIG_PACKET is not set`, `# CONFIG_RFKILL is not set`, `CONFIG_CFG80211=y`, `CONFIG_BRCMFMAC=y`, `# CONFIG_MODULES is not set`; `/proc/net/packet` absent.
+* **Kernel Source Confirmation:**
+  - `net/packet/Kconfig` + `net/packet/Makefile`: `obj-$(CONFIG_PACKET) += af_packet.o`.
+  - `net/packet/af_packet.c`: `packet_init()` registers `PF_PACKET` (`sock_register(&packet_family_ops)`), and `packet_net_init()` creates `/proc/net/packet` (`proc_create_net("packet", 0, net->proc_net, &packet_seq_ops, ...)`). With `CONFIG_PACKET` unset and `CONFIG_MODULES` off, `PF_PACKET` is unregistered (`socket(PF_PACKET, ...)` fails) and `/proc/net/packet` is absent, blocking `wpa_supplicant` `-Dnl80211` (`l2_packet_init` / `eapol_tx_sock` in `src/drivers/driver_nl80211.c`, `src/l2_packet/l2_packet_linux.c`).
+* **Stage a7 (`diag29h`) Change & Unproven Scope:**
+  - Enabled `CONFIG_PACKET=y` in `arch/arm64/configs/c2s_rescue_defconfig` (keeping `CONFIG_RFKILL` off, one variable; no DTB, driver, PCIe stage, NVRAM, initramfs, or tool changes).
+  - Unproven: association, `/proc/net/packet` on device, DHCP, and WLAN SSH remain unproven until the coordinator runs `wpa_supplicant` on `diag29h` hardware.

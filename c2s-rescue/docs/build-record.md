@@ -2707,3 +2707,35 @@ Packaged `/lib/firmware/brcm/` status: `.bin` (`1297036` B, `1676f46ce56b96f58dc
 * `verify.sh`: **565 passed, 0 failed** (including strict firmware + NVRAM SHA-256 gates on both unpacked initramfs and `boot.img` ramdisk, negative controls for missing `.bin`/`.clm_blob`/`.txt`/zero-byte/mismatch, `iw` + `libnl3` archive/ELF/`qemu-aarch64` checks, and `libnl-genl-3` negative control).
 * `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
 * Unproven on device: Stage 7 firmware auto-load from `/lib/firmware/brcm/`, `iw dev wlan0 scan passive` / `iw reg get` / `iw phy` execution from rescue shell, device-specific module/CID and RF calibration (firmware init + scan do not prove it correct), association, DHCP, and WLAN SSH await coordinator hardware test.
+
+---
+
+## diag29h (Stage P-wifi7 / Issue #11 Stage a7: Built-In `CONFIG_PACKET=y` for `wpa_supplicant` `PF_PACKET`)
+
+**Branch:** `feature/issue-11-wifi-packet-stage-a7` (stacked on `diag29f` `c0e335eeafc93b5d6debecbf70d7e321bab90887`, PR #34)
+
+### Changes
+1. **Kernel Config (`arch/arm64/configs/c2s_rescue_defconfig`)**:
+   - Enabled strictly one kernel config change: `CONFIG_PACKET=y` built-in (after `CONFIG_NET=y`).
+   - `CONFIG_RFKILL` kept off (non-fatal in `wpa_supplicant`, one variable at a time); `.config` diff against `diag29f` is solely `# CONFIG_PACKET is not set` -> `CONFIG_PACKET=y` (plus `# CONFIG_PACKET_DIAG is not set`).
+   - Zero DTB, driver, PCIe stage, NVRAM, initramfs, or rescue tool changes (`exynos990-c2s.dtb` and `initramfs.cpio.gz` byte-identical to `diag29f`).
+2. **Verification Gates & Negative Controls (`c2s-rescue/scripts/verify.sh`)**:
+   - Added `PACKET` to `require_cfg` and its unset-symbol negative control.
+   - Added `scripts/extract-ikconfig` positive gates on both built `Image` and the packaged `Image` sliced out of `boot.img` proving `CONFIG_PACKET=y` is embedded while `CONFIG_RFKILL` remains off, each paired with a negative control wrapping a stripped `IKCFG_ST`+gzip blob (`# CONFIG_PACKET is not set`) and confirming the gate rejects it.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29h-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29h, signed) | 61,865,984 B | `a6fb4a4659700cea40c2dc78b07685e7b17f05afee78b7b38f0984b173560f18` |
+| `Image` (diag29h) | 17,164,800 B | `696d5f27d7c8be4b4f3df5021bc5861afc3a6174caf73eb47d83f4a216448c92` |
+| `DTB` | 155,556 B | `d996260009fa0a05be32edb191978461c343850de73f461cdd0d86ee2fb3dbeb` |
+| `initramfs` | 4,392,710 B | `c88521943fd910acd169f6065d71a7209a0ad7b794ddef6f4ce898399911b59d` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,556 B == kbuild DTB.
+Packaged `/lib/firmware/brcm/` status: `.bin` (`1297036` B, `1676f46ce56b96f58dc70de08beaab4ab3362ee6dd751465a8d6a0023c3c54ad`), `.clm_blob` (`29004` B, `05b0fe5004b4dd78814b4a06fab10bbe59103839de677690feeab2af78676455`), `.txt` (`14200` B, `a2a5a405ba809910932334139891561c86a69c2802071d8ea32b2a40ea8399ab`), all verified byte-for-byte against `c2s-rescue/firmware/c2s/` and directly inside `boot.img`'s ramdisk slot.
+
+### Verification
+* `verify.sh`: **571 passed, 0 failed** (including `CONFIG_PACKET=y` `.config` gate + negative control and `scripts/extract-ikconfig` positive/negative gates on both `Image` and `boot.img`'s packaged kernel `Image`).
+* `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
+* Unproven on device: association, `/proc/net/packet`, DHCP, and WLAN SSH remain unproven until the coordinator runs `wpa_supplicant` on hardware.
