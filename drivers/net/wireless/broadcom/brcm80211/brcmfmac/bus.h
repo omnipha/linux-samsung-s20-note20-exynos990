@@ -338,6 +338,7 @@ static inline int brcmf_usb_register(void) { return 0; }
 #endif
 
 #ifdef CONFIG_BRCMFMAC_PCIE
+#include "s2mpu.h"
 void brcmf_pcie_exit(void);
 int brcmf_pcie_register(void);
 #else

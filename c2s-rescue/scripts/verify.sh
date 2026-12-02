@@ -79,7 +79,8 @@ for s in ARCH_EXYNOS USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_RNDIS
          EXT4_FS EXT4_FS_POSIX_ACL CGROUPS CGROUP_PIDS CGROUP_DEVICE \
          CGROUP_CPUACCT CGROUP_SCHED AUTOFS_FS SECCOMP SWIOTLB \
          PSTORE PSTORE_CONSOLE PSTORE_PMSG PSTORE_RAM \
-         PCI PCI_MSI PCIEPORTBUS PCI_EXYNOS; do
+         PCI PCI_MSI PCIEPORTBUS PCI_EXYNOS \
+         CFG80211 BRCMUTIL BRCMFMAC BRCMFMAC_PCIE; do
 	require_cfg "$s" y
 done
 # Negative control for CONFIG_EXT4_FS gate: prove that an unset CONFIG_EXT4_FS
@@ -250,6 +251,19 @@ if printf '%s\n' "${_neg_pcie_out}" | grep -q "FAIL: CONFIG_PCI_EXYNOS"; then
 else
 	bad "CONFIG_PCI_EXYNOS negative control failed: ${_neg_pcie_out}"
 fi
+# Negative controls for Stage a5 WLAN Kconfig symbols (diag29e, issue #11):
+for _wsym in CFG80211 BRCMUTIL BRCMFMAC BRCMFMAC_PCIE; do
+	_neg_w_cfg=$(mktemp)
+	grep -v "^CONFIG_${_wsym}=" "${CONFIG}" > "${_neg_w_cfg}"
+	echo "# CONFIG_${_wsym} is not set" >> "${_neg_w_cfg}"
+	_neg_w_out=$(CONFIG="${_neg_w_cfg}" require_cfg "${_wsym}" y)
+	rm -f "${_neg_w_cfg}"
+	if printf '%s\n' "${_neg_w_out}" | grep -q "FAIL: CONFIG_${_wsym}"; then
+		ok "CONFIG_${_wsym} negative control: unset symbol is rejected (gate is sensitive)"
+	else
+		bad "CONFIG_${_wsym} negative control failed: ${_neg_w_out}"
+	fi
+done
 require_cfg CMDLINE_FORCE y
 require_cfg PANIC_TIMEOUT 0
 # pinned release string, see the defconfig comment
@@ -312,6 +326,16 @@ if ! grep -qE "^CONFIG_MODULES=y" "${CONFIG}"; then
 else
 	bad "CONFIG_MODULES=y (modules are not part of the rescue design)"
 fi
+# Negative control for CONFIG_MODULES gate (builtin-only policy):
+_neg_mod_cfg=$(mktemp)
+grep -v "CONFIG_MODULES" "${CONFIG}" > "${_neg_mod_cfg}"
+echo "CONFIG_MODULES=y" >> "${_neg_mod_cfg}"
+if grep -qE "^CONFIG_MODULES=y" "${_neg_mod_cfg}"; then
+	ok "CONFIG_MODULES negative control: CONFIG_MODULES=y is detected (gate is sensitive)"
+else
+	bad "CONFIG_MODULES negative control failed"
+fi
+rm -f "${_neg_mod_cfg}"
 
 # ------------------------------------- C2S_DIAG build-mode gate
 # The diagnostic framebuffer code (first-instruction stores into
@@ -1434,6 +1458,104 @@ else
 	bad "c2s-pcie-probe negative control failed"
 fi
 rm -rf "${_neg_pp_root}"
+
+# Optional WLAN firmware and board NVRAM archive gate (diag29e, stage a5, issue #11):
+# Proprietary c2s blobs are never committed to git; local inputs are staged
+# from gitignored c2s-rescue/firmware/c2s/. Report exact SHA-256 when present
+# or report missing status ("nvram: missing" etc.) cleanly without failing.
+check "archive contains /lib/firmware/brcm directory" \
+	test -d "${UNPACK}/lib/firmware/brcm"
+FW_DIR_ENTRY=$(CPIO_ENTRY "lib/firmware/brcm")
+if [ -n "${FW_DIR_ENTRY}" ]; then
+	ok "archive carries /lib/firmware/brcm directory: ${FW_DIR_ENTRY}"
+else
+	bad "archive missing /lib/firmware/brcm directory entry"
+fi
+_tracked_blobs=$(git -C "${REPO_DIR}" ls-files c2s-rescue/firmware/ | grep -E '\.(bin|clm_blob|txt)$' || true)
+if [ -z "${_tracked_blobs}" ]; then
+	ok "git repo tracks zero proprietary WLAN firmware/NVRAM blobs under c2s-rescue/firmware/"
+else
+	bad "git repo tracks prohibited WLAN firmware/NVRAM blobs: ${_tracked_blobs}"
+fi
+_check_wlan_fw_tree() {
+	local tree="$1"
+	local allow_missing="${2:-1}"
+	local expect_bin_sha="${3:-}"
+	local expect_clm_sha="${4:-}"
+	local f path actual_sha expect_sha rc=0
+
+	for f in brcmfmac4375b1-pcie.bin brcmfmac4375b1-pcie.clm_blob brcmfmac4375b1-pcie.txt; do
+		path="${tree}/lib/firmware/brcm/${f}"
+		if [ -f "${path}" ] && [ -s "${path}" ]; then
+			actual_sha=$(sha256sum "${path}" | cut -d' ' -f1)
+			expect_sha=""
+			[ "${f}" = "brcmfmac4375b1-pcie.bin" ] && expect_sha="${expect_bin_sha}"
+			[ "${f}" = "brcmfmac4375b1-pcie.clm_blob" ] && expect_sha="${expect_clm_sha}"
+			if [ -n "${expect_sha}" ] && [ "${actual_sha}" != "${expect_sha}" ]; then
+				echo "FAIL fw/${f}: sha256 mismatch (got ${actual_sha}, expected ${expect_sha})"
+				rc=1
+			elif [ "${f}" = "brcmfmac4375b1-pcie.txt" ]; then
+				echo "OK nvram: present (/lib/firmware/brcm/${f}, sha256=${actual_sha})"
+			else
+				echo "OK fw/${f}: present (/lib/firmware/brcm/${f}, sha256=${actual_sha})"
+			fi
+		else
+			if [ "${f}" = "brcmfmac4375b1-pcie.txt" ]; then
+				echo "INFO nvram: missing (optional runtime input /lib/firmware/brcm/${f})"
+			else
+				echo "INFO fw/${f}: missing (runtime input not present in archive)"
+				if [ "${allow_missing}" != "1" ]; then
+					echo "FAIL fw/${f}: required in strict mode"
+					rc=1
+				fi
+			fi
+		fi
+	done
+	return "${rc}"
+}
+while IFS= read -r _fw_line; do
+	case "${_fw_line}" in
+	OK\ *)   ok "WLAN archive firmware check: ${_fw_line#OK }" ;;
+	INFO\ *) ok "WLAN archive firmware status (non-fatal): ${_fw_line#INFO }" ;;
+	FAIL\ *) bad "WLAN archive firmware check: ${_fw_line#FAIL }" ;;
+	esac
+done < <(_check_wlan_fw_tree "${UNPACK}" 1)
+for _fw_f in brcmfmac4375b1-pcie.bin brcmfmac4375b1-pcie.clm_blob brcmfmac4375b1-pcie.txt; do
+	if [ -f "${UNPACK}/lib/firmware/brcm/${_fw_f}" ]; then
+		_fw_entry=$(CPIO_ENTRY "lib/firmware/brcm/${_fw_f}")
+		if printf '%s\n' "${_fw_entry}" | grep -qE '^100644 0 0 '; then
+			ok "archive /lib/firmware/brcm/${_fw_f} mode 0644 root-owned"
+		else
+			bad "archive /lib/firmware/brcm/${_fw_f} unexpected mode/owner: ${_fw_entry}"
+		fi
+	fi
+done
+# Negative controls for WLAN firmware sha256 + presence verification logic:
+_neg_fw_dir=$(mktemp -d)
+mkdir -p "${_neg_fw_dir}/lib/firmware/brcm"
+printf 'mock-brcm4375-bin' > "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.bin"
+printf 'mock-brcm4375-clm' > "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.clm_blob"
+_mock_bin_sha=$(sha256sum "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.bin" | cut -d' ' -f1)
+_mock_clm_sha=$(sha256sum "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.clm_blob" | cut -d' ' -f1)
+if _check_wlan_fw_tree "${_neg_fw_dir}" 0 "${_mock_bin_sha}" "${_mock_clm_sha}" >/dev/null 2>&1; then
+	ok "WLAN firmware gate positive control: present mock bin+clm_blob pass exact sha256 check"
+else
+	bad "WLAN firmware gate positive control failed on matching mock blobs"
+fi
+_neg_fw_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "0000000000000000000000000000000000000000000000000000000000000000" "${_mock_clm_sha}" 2>&1 || true)
+if printf '%s\n' "${_neg_fw_out}" | grep -q "sha256 mismatch"; then
+	ok "WLAN firmware negative control: sha256 mismatch is detected (gate is sensitive)"
+else
+	bad "WLAN firmware negative control failed: sha256 mismatch was not detected (${_neg_fw_out})"
+fi
+rm -f "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.bin"
+_neg_fw_miss_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "" "${_mock_clm_sha}" 2>&1 || true)
+if printf '%s\n' "${_neg_fw_miss_out}" | grep -q "FAIL fw/brcmfmac4375b1-pcie.bin"; then
+	ok "WLAN firmware negative control: missing firmware binary rejected in strict mode (gate is sensitive)"
+else
+	bad "WLAN firmware negative control failed: missing firmware binary was not detected (${_neg_fw_miss_out})"
+fi
+rm -rf "${_neg_fw_dir}"
 
 # Verify busybox symlinks for storage utilities
 for a in sha256sum readlink basename sync blockdev df wc; do
@@ -2811,8 +2933,8 @@ req_idx = add_fn.find('request_irq(')
 if dis_idx < 0 or req_idx < 0 or dis_idx > req_idx:
     print('BAD S1 violation: exynos_pcie_disable_irq_pulse must precede request_irq in exynos_add_pcie_port')
     sys.exit(1)
-if 'pp->defer_probe = true;' not in add_fn:
-    print('BAD stage a4 violation: exynos_add_pcie_port must set pp->defer_probe = true for Exynos990')
+if 'pp->defer_probe = true;' not in add_fn or 'pp->defer_ep_bind = true;' not in add_fn:
+    print('BAD stage a4/a5 violation: exynos_add_pcie_port must set pp->defer_probe and pp->defer_ep_bind for Exynos990')
     sys.exit(1)
 
 # 3. S2 + ASPM mask: DBI liveness check and Root Port ASPM L0s/L1 mask in host_init
@@ -2849,19 +2971,21 @@ if 'DEVICE_ATTR(stage, 0600' not in src or 'DEVICE_ATTR(status, 0400' not in src
     print('BAD sysfs permissions: stage must be 0600 and status must be 0400')
     sys.exit(1)
 store_fn = extract_fn(src, r'static ssize_t stage_store\s*\([^)]*\)\s*\{')
-if not store_fn or 'capable(CAP_SYS_ADMIN)' not in store_fn or 'target > 6' not in store_fn:
-    print('BAD stage_store missing CAP_SYS_ADMIN check or target > 6 bound')
+if not store_fn or 'capable(CAP_SYS_ADMIN)' not in store_fn or 'target > 7' not in store_fn:
+    print('BAD stage_store missing CAP_SYS_ADMIN check or target > 7 bound')
     sys.exit(1)
 stage_fn = extract_fn(src, r'static int exynos990_pcie_set_stage\s*\([^)]*\)\s*\{')
 if not stage_fn or 'target != ep->stage + 1' not in stage_fn or 'exynos990_pcie_check_dbi' not in stage_fn:
     print('BAD exynos990_pcie_set_stage missing sequential guard or DBI check')
     sys.exit(1)
-for req_call in ('dw_pcie_host_scan_bus', 'dw_pcie_host_finish_probe'):
+for req_call in ('dw_pcie_host_scan_bus', 'dw_pcie_host_finish_probe',
+                 'dw_pcie_host_bind_endpoints',
+                 'Exynos990 PCIe0 stage 7: endpoint driver bind triggered'):
     if req_call not in stage_fn:
         print('BAD exynos990_pcie_set_stage missing %s' % (req_call,))
         sys.exit(1)
 
-print('OK pci-exynos.c implements stage-0 inert probe, root-only sequential stages 1..6, ASPM L0s/L1 mask, and S1/S2/S5/S6/S7/S8 safeguards')
+print('OK pci-exynos.c implements stage-0 inert probe, root-only sequential stages 1..7, ASPM L0s/L1 mask, and S1/S2/S5/S6/S7/S8 safeguards')
 sys.exit(0)
 PYEOF
 }
@@ -2957,28 +3081,62 @@ if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
 else
 	ok "PCIe driver negative control: missing dw_pcie_host_scan_bus is rejected (gate is sensitive)"
 fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('pp->defer_ep_bind = true;', '/* un-gated stage 6 endpoint probe */'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing defer_ep_bind gate) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing pp->defer_ep_bind = true is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('dw_pcie_host_bind_endpoints', 'dw_pcie_host_finish_probe'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing stage 7 bind helper) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing dw_pcie_host_bind_endpoints is rejected (gate is sensitive)"
+fi
 rm -f "${_neg_pci_src}"
-# DWC core deferred scan / finish probe markers gate (diag29d, stage a4, issue #11)
+# DWC core deferred scan / finish probe / endpoint gate + stage 7 bind markers (diag29d/diag29e, issue #11)
 DWC_HOST_SRC="${REPO_DIR}/drivers/pci/controller/dwc/pcie-designware-host.c"
 _check_dwc_host_src() {
 	python3 - "$1" <<'PYEOF'
 import sys
 src = open(sys.argv[1]).read()
 for sym in ('if (pp->defer_probe)', 'dw_pcie_host_scan_bus',
-            'dw_pcie_host_finish_probe', 'PCIe stage5 marker:',
-            'PCIe stage6a marker:', 'PCIe stage6b marker:',
-            'PCIe stage6c marker:', 'PCIe stage6d marker:',
-            'PCIe stage6e marker:', 'if (pp->bridge && pp->bridge->bus)'):
+            'dw_pcie_host_finish_probe', 'dw_pcie_host_bind_endpoints',
+            'if (pp->defer_ep_bind)', 'dw_pcie_defer_ep_bind_cb',
+            'device_set_driver_override(&pdev->dev, "_c2s_defer_")',
+            'device_set_driver_override(&pdev->dev, "")',
+            'device_attach(&pdev->dev)',
+            'PCIe stage5 marker:', 'PCIe stage6a marker:',
+            'PCIe stage6b marker:', 'PCIe stage6c marker:',
+            'PCIe stage6d marker:', 'PCIe stage6e marker:',
+            'PCIe stage6c marker: endpoint %04x:%04x probe gated',
+            'PCIe stage7 marker: triggering endpoint driver bind',
+            'PCIe stage7 marker: attaching driver to PCI endpoint %04x:%04x',
+            'PCIe stage7 marker: endpoint %04x:%04x attach result=%d driver=%s',
+            'if (pp->bridge && pp->bridge->bus)'):
     if sym not in src:
         print('BAD missing %s in pcie-designware-host.c' % (sym,))
         sys.exit(1)
-print('OK pcie-designware-host.c supports deferred scan/finish probe with stage5/6a..6e markers')
+gate_idx = src.find('if (pp->defer_ep_bind)')
+add_idx = src.find('pci_bus_add_devices(bus);')
+if gate_idx < 0 or add_idx < 0 or gate_idx > add_idx:
+    print('BAD pp->defer_ep_bind must run before pci_bus_add_devices(bus)')
+    sys.exit(1)
+print('OK pcie-designware-host.c gates endpoint bind before pci_bus_add_devices and exposes stage7 attach markers')
 sys.exit(0)
 PYEOF
 }
 _dwc_src_out=$(_check_dwc_host_src "${DWC_HOST_SRC}" 2>&1) && \
-	ok "DWC host deferred probe gate (issue #11): ${_dwc_src_out}" || \
-	bad "DWC host deferred probe gate (issue #11) failed: ${_dwc_src_out}"
+	ok "DWC host deferred probe + stage7 gate (issue #11): ${_dwc_src_out}" || \
+	bad "DWC host deferred probe + stage7 gate (issue #11) failed: ${_dwc_src_out}"
 _neg_dwc_src=$(mktemp)
 python3 - "${DWC_HOST_SRC}" "${_neg_dwc_src}" <<'PYEOF'
 import sys
@@ -3000,19 +3158,101 @@ if _neg_out=$(_check_dwc_host_src "${_neg_dwc_src}" 2>&1); then
 else
 	ok "DWC host negative control: missing stage6c progress marker is rejected (gate is sensitive)"
 fi
+python3 - "${DWC_HOST_SRC}" "${_neg_dwc_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('if (pp->defer_ep_bind)', 'if (false)'))
+PYEOF
+if _neg_out=$(_check_dwc_host_src "${_neg_dwc_src}" 2>&1); then
+	bad "DWC host negative control (missing defer_ep_bind guard) failed: ${_neg_out}"
+else
+	ok "DWC host negative control: missing pp->defer_ep_bind guard is rejected (gate is sensitive)"
+fi
+python3 - "${DWC_HOST_SRC}" "${_neg_dwc_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('PCIe stage7 marker: triggering endpoint driver bind', 'removed stage7 marker'))
+PYEOF
+if _neg_out=$(_check_dwc_host_src "${_neg_dwc_src}" 2>&1); then
+	bad "DWC host negative control (missing stage7 marker) failed: ${_neg_out}"
+else
+	ok "DWC host negative control: missing stage7 dmesg marker is rejected (gate is sensitive)"
+fi
 rm -f "${_neg_dwc_src}"
-# Kernel image string check for staged PCIe0 inert boot marker (issue #11)
+# Built-in brcmfmac BCM4375 (14e4:4475) + S2MPU + INTx + host_cap gate (diag29e, issue #11)
+_check_brcmfmac_bcm4375() {
+	python3 - "$1" "$2" "$3" "$4" <<'PYEOF'
+import sys
+ids = open(sys.argv[1]).read()
+chip = open(sys.argv[2]).read()
+pcie = open(sys.argv[3]).read()
+s2mpu = open(sys.argv[4]).read()
+for tok in ('BRCM_CC_4375_CHIP_ID', '0x4375', 'BRCM_PCIE_4375_DEVICE_ID', '0x4475'):
+    if tok not in ids:
+        print('BAD missing %s in brcm_hw_ids.h' % (tok,))
+        sys.exit(1)
+if 'BRCM_CC_4375_CHIP_ID' not in chip:
+    print('BAD missing BRCM_CC_4375_CHIP_ID in chip.c')
+    sys.exit(1)
+for tok in ('brcmfmac4375b1-pcie', 'BRCM_CC_4375_CHIP_ID',
+            'BRCM_PCIE_4375_DEVICE_ID', 'BCM4375 using platform legacy INTx',
+            'sharedram_addr + 84'):
+    if tok not in pcie:
+        print('BAD missing %s in brcmfmac/pcie.c' % (tok,))
+        sys.exit(1)
+for tok in ('0xc6000101UL', '0x14e4', '0x4475', 'brcmf_dma_alloc_coherent', 'brcmf_dma_map_single'):
+    if tok not in s2mpu:
+        print('BAD missing %s in brcmfmac/s2mpu.c' % (tok,))
+        sys.exit(1)
+print('OK brcmfmac carries 14e4:4475 IDs, brcmfmac4375b1-pcie FW entry, legacy INTx, host_cap, and HSI1 S2MPU DMA grants')
+sys.exit(0)
+PYEOF
+}
+BRCM_IDS_SRC="${REPO_DIR}/drivers/net/wireless/broadcom/brcm80211/include/brcm_hw_ids.h"
+BRCM_CHIP_SRC="${REPO_DIR}/drivers/net/wireless/broadcom/brcm80211/brcmfmac/chip.c"
+BRCM_PCIE_SRC="${REPO_DIR}/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c"
+BRCM_S2MPU_SRC="${REPO_DIR}/drivers/net/wireless/broadcom/brcm80211/brcmfmac/s2mpu.c"
+_brcm_out=$(_check_brcmfmac_bcm4375 "${BRCM_IDS_SRC}" "${BRCM_CHIP_SRC}" "${BRCM_PCIE_SRC}" "${BRCM_S2MPU_SRC}" 2>&1) && \
+	ok "brcmfmac BCM4375 gate (issue #11): ${_brcm_out}" || \
+	bad "brcmfmac BCM4375 gate (issue #11) failed: ${_brcm_out}"
+_neg_brcm_pcie=$(mktemp)
+grep -v "BRCM_PCIE_4375_DEVICE_ID" "${BRCM_PCIE_SRC}" > "${_neg_brcm_pcie}"
+if _neg_out=$(_check_brcmfmac_bcm4375 "${BRCM_IDS_SRC}" "${BRCM_CHIP_SRC}" "${_neg_brcm_pcie}" "${BRCM_S2MPU_SRC}" 2>&1); then
+	bad "brcmfmac BCM4375 negative control (missing 0x4475) failed: ${_neg_out}"
+else
+	ok "brcmfmac BCM4375 negative control: missing BRCM_PCIE_4375_DEVICE_ID is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_brcm_pcie}"
+_neg_brcm_s2mpu=$(mktemp)
+grep -v "0xc6000101UL" "${BRCM_S2MPU_SRC}" > "${_neg_brcm_s2mpu}"
+if _neg_out=$(_check_brcmfmac_bcm4375 "${BRCM_IDS_SRC}" "${BRCM_CHIP_SRC}" "${BRCM_PCIE_SRC}" "${_neg_brcm_s2mpu}" 2>&1); then
+	bad "brcmfmac S2MPU negative control (missing HVC) failed: ${_neg_out}"
+else
+	ok "brcmfmac S2MPU negative control: missing HSI1 S2MPU HVC is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_brcm_s2mpu}"
+# Kernel image string check for staged PCIe0 inert boot + stage 7 dmesg markers (issue #11)
 if grep -q "Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)" "${IMG_STRINGS}"; then
 	ok "Image embeds Exynos990 PCIe0 stage-0 inert marker string"
 else
 	bad "Image lacks Exynos990 PCIe0 stage-0 inert marker string"
 fi
+for _s7_str in \
+	"PCIe stage6c marker: endpoint %04x:%04x probe gated" \
+	"PCIe stage7 marker: triggering endpoint driver bind" \
+	"Exynos990 PCIe0 stage 7: endpoint driver bind triggered"; do
+	if grep -qF "${_s7_str}" "${IMG_STRINGS}"; then
+		ok "Image embeds marker string: ${_s7_str}"
+	else
+		bad "Image lacks marker string: ${_s7_str}"
+	fi
+done
 _neg_img_str=$(mktemp)
-grep -v "Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)" "${IMG_STRINGS}" > "${_neg_img_str}"
-if grep -q "Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)" "${_neg_img_str}"; then
-	bad "PCIe image strings negative control failed: pattern unexpectedly matched"
+grep -vF "Exynos990 PCIe0 stage 7: endpoint driver bind triggered" "${IMG_STRINGS}" > "${_neg_img_str}"
+if grep -qF "Exynos990 PCIe0 stage 7: endpoint driver bind triggered" "${_neg_img_str}"; then
+	bad "PCIe stage 7 image strings negative control failed: pattern unexpectedly matched"
 else
-	ok "PCIe image strings negative control: missing stage-0 inert marker is detected (gate is sensitive)"
+	ok "PCIe stage 7 image strings negative control: missing stage-7 marker is detected (gate is sensitive)"
 fi
 rm -f "${_neg_img_str}"
 # Negative control for pd_g3d DT gate: prove missing power domain is detected

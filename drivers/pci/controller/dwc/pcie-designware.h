@@ -447,6 +447,7 @@ struct dw_pcie_rp {
 	bool			keep_rp_msi_en:1;
 	bool			cfg0_io_shared:1;
 	bool			defer_probe:1;
+	bool			defer_ep_bind:1;
 	u64			cfg0_base;
 	void __iomem		*va_cfg0_base;
 	u32			cfg0_size;
@@ -871,6 +872,7 @@ int dw_pcie_setup_rc(struct dw_pcie_rp *pp);
 int dw_pcie_host_init(struct dw_pcie_rp *pp);
 int dw_pcie_host_scan_bus(struct dw_pcie_rp *pp);
 int dw_pcie_host_finish_probe(struct dw_pcie_rp *pp);
+int dw_pcie_host_bind_endpoints(struct dw_pcie_rp *pp);
 void dw_pcie_host_deinit(struct dw_pcie_rp *pp);
 int dw_pcie_allocate_domains(struct dw_pcie_rp *pp);
 void __iomem *dw_pcie_own_conf_map_bus(struct pci_bus *bus, unsigned int devfn,
@@ -915,6 +917,11 @@ static inline int dw_pcie_host_scan_bus(struct dw_pcie_rp *pp)
 }
 
 static inline int dw_pcie_host_finish_probe(struct dw_pcie_rp *pp)
+{
+	return 0;
+}
+
+static inline int dw_pcie_host_bind_endpoints(struct dw_pcie_rp *pp)
 {
 	return 0;
 }
