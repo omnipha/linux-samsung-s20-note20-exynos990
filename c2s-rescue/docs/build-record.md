@@ -2553,3 +2553,39 @@ AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FD
 * Negative controls verified for all gates.
 * `prove-authorized-keys.sh`: PASS (matches operator key fingerprint).
 * Unproven on device: awaiting coordinator hardware test (Debian 13 SSH >5 min + panfrost active without soft-reset timeout).
+
+---
+
+## Candidate diag29c (Issue #11, Stage a3): Post-SSH Staged Exynos990 PCIe0 Bring-Up
+
+### Objective
+Build on `origin/main` (`5a469345eb68`, preserving `build-rootfs.sh` software rendering default, `pd_g3d` always-on, `ramoops@eb308000`, USB SSH, sudo, and partition policy) plus the Exynos990 PCIe0 foundation from PR #26 (`diag29b`), while addressing the boot-safety and driver ordering gaps identified in host review:
+1. **Stage 0 (boot default, inert before USB gadget / SSH)**:
+   - `exynos_pcie_probe()` maps `elbi`, `phy`, `pcs`, `cmu`, `dbi` (`pci->dbi_phys_addr` set) and looks up `sysreg_hsi1` / `pmu` syscons with zero MMIO reads/writes.
+   - Acquires `clks` via `devm_clk_bulk_get_all()` without enabling `CLK_GOUT_CMU_HSI1_PCIE`.
+   - Acquires `vpcie-supply` (`wlan_power`) via `devm_regulator_get_optional(dev, "vpcie")` without enabling it (`wlan-enable` remains LOW at boot; no `regulator-boot-on`/`regulator-always-on`).
+   - Uses `pinctrl-names = "active";` (omitting `"default"`) in `exynos990-c2s.dts` so `pinctrl_bind_pins()` does not drive `gpf0-1` (`PERST`) as `OUTPUT` before SSH; `probe` looks up `"active"` without selecting it and gets `reset-gpios` with `GPIOD_ASIS`.
+   - Exposes root-only (`0600`/`0400` + `CAP_SYS_ADMIN`) `/sys/bus/platform/devices/133b0000.pcie/stage` and `status`, logging `"Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)"`.
+2. **Sequential, non-automatic post-SSH stages (`1..4`, one step per write)**:
+   - **Stage 1 (`0 -> 1`)**: Enables `vpcie-supply` (`WL_REG_ON` / `gpb0-4` HIGH). Reversible back to `0` (`1 -> 0` disables `vpcie`).
+   - **Stage 2 (`1 -> 2`)**: Selects `"active"` pinctrl (`pcie0_clkreq`, `pcie0_perst`), asserts `PERST#` (`gpiod_direction_output(ep->perst, 1)` = physical LOW), enables `CLK_GOUT_CMU_HSI1_PCIE` + HSI1 local CMU mux/gates, and logs CMU/ELBI readbacks.
+   - **Stage 3 (`2 -> 3`)**: Runs `exynos990_pcie_phy_init()` (checking regmap returns + logging before/after `pmu+0x718`, `sysreg+0x0`, `sysreg+0xc`), soft core reset (`elbi+0x1d0`), `QCH_SEL` (`elbi+0x2c8`), and S2 DBI liveness check (`PCI_VENDOR_ID` and `PCIE_ATU_VIEWPORT != 0xffffffff`) before allowing Stage 4.
+   - **Stage 4 (`3 -> 4`, one-shot per boot)**: Masks/clears ELBI IRQs before `request_irq()` (S1), handler distinguishes `IRQ_NONE` vs `IRQ_HANDLED` (S7), runs `dw_pcie_host_init()` with `.deinit` (S8) and S2 check in `exynos_pcie_host_init()`, deasserts `PERST#`, starts LTSSM, waits for link, and probes PCI bus.
+   - **Rollback**: Stage `1 -> 0` is software-reversible via `regulator_disable()`. Stages `>= 2` reject software reset to `0` (`-EBUSY`) rather than claiming untested PHY/CMU teardown; reboot returns to Stage 0 inert rescue SSH.
+3. **Read-only diagnostic helper**: `/usr/sbin/c2s-pcie-probe` (`0755`, root-owned) staged in initramfs.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29c-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29c, signed) | 61,865,984 B | `def08cd0d1946cd8c9cd2e4f621faa00983795aca39bb901a530a0bdb9710a55` |
+| `Image` (diag29c) | 15,301,120 B | `f897c074fdd4177d8c83054e27c3a8c7781d98d46f4e73c941e36b66d77debdf` |
+| `DTB` | 155,556 B | `d996260009fa0a05be32edb191978461c343850de73f461cdd0d86ee2fb3dbeb` |
+| `initramfs` | 3,376,830 B | `07417b4957612c7532bcdd14604ba8573594a2915d351b28923c166af45a8f7a` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,556 B == kbuild DTB.
+
+### Verification
+* `verify.sh`: **499 passed, 0 failed** (including config, DT `pinctrl-names="active"` / unpowered `regulator-wlan` / stripped `pcie@133B0000`, brace-balanced driver S1/S2/S5/S6/S7/S8/root-only sysfs gates, `/usr/sbin/c2s-pcie-probe` archive gate, Image marker string gate, and sensitive negative controls for all new checks).
+* `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
+* Unproven on device: awaiting coordinator hardware test (USB gadget + authenticated SSH in Stage 0, followed by deliberate post-SSH stages `1 -> 2 -> 3 -> 4`).

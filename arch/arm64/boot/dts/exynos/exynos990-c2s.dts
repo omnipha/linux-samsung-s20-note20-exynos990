@@ -78,6 +78,20 @@
 		regulator-always-on;
 	};
 
+	/*
+	 * No regulator-boot-on / regulator-always-on: WL_REG_ON (gpb0-4)
+	 * stays LOW at boot until the Exynos990 PCIe0 driver's post-SSH
+	 * stage 1 explicitly enables vpcie-supply.
+	 */
+	wlan_power: regulator-wlan {
+		compatible = "regulator-fixed";
+		regulator-name = "wlan-enable";
+		gpio = <&gpb0 4 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cfg_wlanen>;
+	};
+
 	g3d_reg: regulator-g3d {
 		compatible = "regulator-fixed";
 		regulator-name = "s_vdd_buck1";
@@ -531,12 +545,29 @@
 	/delete-property/ compatible;
 };
 
+&pcie_0 {
+	/delete-property/ compatible;
+};
+
 &ufs_0 {
 	vcc-supply = <&ufs_vcc_reg>;
 	status = "okay";
 };
 
 &ufs_0_phy {
+	status = "okay";
+};
+
+/*
+ * Omit "default" pinctrl state so pinctrl_bind_pins() does not drive
+ * pcie0_perst (gpf0-1 OUTPUT) or touch pcie0_clkreq (gpf0-0) at boot;
+ * pci-exynos selects "active" only on explicit post-SSH stage 2.
+ */
+&pcie_wifi {
+	reset-gpios = <&gpf0 1 GPIO_ACTIVE_LOW>;
+	pinctrl-names = "active";
+	pinctrl-0 = <&pcie0_clkreq &pcie0_perst>;
+	vpcie-supply = <&wlan_power>;
 	status = "okay";
 };
 
