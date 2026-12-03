@@ -644,3 +644,15 @@ The load-bearing implementation facts, all from the source:
 * **Stage a7 (`diag29h`) Change & Unproven Scope:**
   - Enabled `CONFIG_PACKET=y` in `arch/arm64/configs/c2s_rescue_defconfig` (keeping `CONFIG_RFKILL` off, one variable; no DTB, driver, PCIe stage, NVRAM, initramfs, or tool changes).
   - Unproven: association, `/proc/net/packet` on device, DHCP, and WLAN SSH remain unproven until the coordinator runs `wpa_supplicant` on `diag29h` hardware.
+
+---
+
+### Reproducible Post-USB-SSH PCIe0 Stage 1..7 Activation (Issue #11, Stage a8)
+
+* **Design (`c2s-pcie.sh`, `c2s-pcie-init`, `/init`, `/etc/rescue.conf`):**
+  - Preserves stage-0 inert kernel probe in `drivers/pci/controller/dwc/pci-exynos.c` and runs `/usr/sbin/c2s-pcie-init` from `/init` strictly after USB gadget (`ttyGS0`, NCM/RNDIS) + `start_dropbear` + `scan_storage` and before `boot_menu`, bounded by `timeout "${RESCUE_PCIE_TIMEOUT:-15}"` and gated on `RESCUE_PCIE_AUTO="1"`.
+  - Reads `/sys/bus/platform/devices/133b0000.pcie/stage`, stays idempotent when already at target (`7`), advances sequentially one stage at a time (`cur + 1`..`7`, max 7 steps, zero arbitrary sleeps, zero invented registers, zero WLAN credentials), verifies each transition via sysfs readback, stops visibly on the first failure, records state in `/run/c2s-pcie.status`, and logs failure non-fatally so rescue USB/SSH and `boot_menu` are never compromised.
+* **Host Test Evidence (`c2s-rescue/scripts/test-pcie-init.sh`):**
+  - **14 passed, 0 failed** against fake sysfs trees + stateful kernel-contract mock (`0 -> 7` direct write, strict `1 2 3 4 5 6 7` trace, partial `3 -> 7` resume + `wlan0` log, `7 -> 7` idempotence with 0 writes, missing device, missing/0444 stage, stage 4 write failure stopping at stage 3, stage 4 readback mismatch stopping at stage 3, invalid current stage `9`, invalid target `8`, `timeout(1)` bound, `/init` post-USB-SSH ordering, and `dash -n` POSIX syntax).
+* **Host Limitations & Unproven Scope:**
+  - Host fake-sysfs tests cannot observe real Exynos990 clocks/PHY/PERST/DBI/ASPM hardware transitions, BCM4375 link training, `brcmfmac` probe / firmware autoload, `wlan0`, `wpa_supplicant` association, or an uninterruptible `D`-state kernel hang. No simultaneous kernel build was run during coordinator hardware testing; hardware verification awaits coordinator boot of a future combined image.

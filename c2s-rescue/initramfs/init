@@ -230,6 +230,22 @@ scan_storage() {
 }
 scan_storage
 
+# ------------------------------------------------------------- PCIe / WLAN
+# Post-USB-SSH bounded activation of Exynos990 PCIe0 stages 1..7 (issue #11).
+# USB gadget (ttyGS0, NCM/RNDIS) and dropbear SSH are already started above,
+# so any PCIe failure stops visibly without compromising the rescue channel.
+if [ "${RESCUE_PCIE_AUTO:-1}" = "1" ] && [ -x /usr/sbin/c2s-pcie-init ]; then
+    log "pcie: starting post-USB-SSH PCIe0 activation (target=7, timeout=${RESCUE_PCIE_TIMEOUT:-15}s)"
+    if timeout "${RESCUE_PCIE_TIMEOUT:-15}" /usr/sbin/c2s-pcie-init; then
+        log "pcie: post-USB-SSH PCIe0 activation succeeded"
+    else
+        _pcie_rc=$?
+        log "pcie: post-USB-SSH PCIe0 activation failed (rc=${_pcie_rc}); rescue USB/SSH unaffected"
+    fi
+else
+    log "pcie: automatic post-USB-SSH activation skipped (RESCUE_PCIE_AUTO=${RESCUE_PCIE_AUTO:-0})"
+fi
+
 # ------------------------------------------------------------- switch_root
 try_switch_root() {
     local target="/dev/block/by-name/userdata"

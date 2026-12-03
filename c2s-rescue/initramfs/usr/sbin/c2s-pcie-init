@@ -1,0 +1,43 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# /usr/sbin/c2s-pcie-init: bounded, idempotent Exynos990 PCIe0 stage 1..7
+# activation helper for the c2s rescue image (issue #11).
+#
+# Usage: c2s-pcie-init [--target N]
+#   --target N   advance sequentially from current stage up to N (1..7, default 7)
+
+set -u
+
+usage() {
+	echo "Usage: c2s-pcie-init [--target 1..7]" >&2
+}
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--target)
+		[ $# -ge 2 ] || { usage; exit 2; }
+		export C2S_PCIE_TARGET="$2"
+		shift 2
+		;;
+	-h|--help)
+		usage
+		exit 0
+		;;
+	*)
+		echo "c2s-pcie-init: unknown argument: $1" >&2
+		usage
+		exit 2
+		;;
+	esac
+done
+
+PCIE_LIB="${C2S_PCIE_LIB:-/usr/lib/c2s-pcie.sh}"
+if [ ! -r "${PCIE_LIB}" ]; then
+	echo "c2s-rescue: pcie: missing library ${PCIE_LIB}" >&2
+	exit 1
+fi
+
+# shellcheck source=/dev/null
+. "${PCIE_LIB}"
+c2s_pcie_activate
