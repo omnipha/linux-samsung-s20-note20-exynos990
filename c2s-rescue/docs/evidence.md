@@ -656,3 +656,15 @@ The load-bearing implementation facts, all from the source:
   - **14 passed, 0 failed** against fake sysfs trees + stateful kernel-contract mock (`0 -> 7` direct write, strict `1 2 3 4 5 6 7` trace, partial `3 -> 7` resume + `wlan0` log, `7 -> 7` idempotence with 0 writes, missing device, missing/0444 stage, stage 4 write failure stopping at stage 3, stage 4 readback mismatch stopping at stage 3, invalid current stage `9`, invalid target `8`, `timeout(1)` bound, `/init` post-USB-SSH ordering, and `dash -n` POSIX syntax).
 * **Host Limitations & Unproven Scope:**
   - Host fake-sysfs tests cannot observe real Exynos990 clocks/PHY/PERST/DBI/ASPM hardware transitions, BCM4375 link training, `brcmfmac` probe / firmware autoload, `wlan0`, `wpa_supplicant` association, or an uninterruptible `D`-state kernel hang. No simultaneous kernel build was run during coordinator hardware testing; hardware verification awaits coordinator boot of a future combined image.
+
+---
+
+### Non-Destructive Mesa EGL/GLES2 Acceptance & Failure Capture (Issue #10, Stage b2)
+
+* **Scope & Preserved Fallbacks:**
+  - Branched off `feature/diag30-wifi-gpu-combined` (`4e870b483d34`), which carries `GPU_COHERENCY_ENABLE` (`0x304`) + `CONFIG_PACKET=y` + `brcmfmac` + `pstore`/`ramoops`.
+  - Helper `c2s-rescue/scripts/c2s-gpu-accept.sh` and procedure `c2s-rescue/docs/gpu-gles2-acceptance.md` keep Phosh/greetd on Pixman (`WLR_RENDERER=pixman`, `LIBGL_ALWAYS_SOFTWARE=1`, `GSK_RENDERER=cairo`), never restart `greetd`, never poke magic registers, and never assume idle `/dev/dri/renderD128` probe proves accelerated rendering.
+* **Host Test Evidence (`c2s-rescue/scripts/test-gpu-accept.sh`):**
+  - **14 passed, 0 failed** across fake sysfs/proc/dmesg/pstore/greetd harnesses: positive Panfrost two-burst FBO + `glReadPixels()` + 0 fault delta + GPU power + USB-SSH health, plus negative controls for `llvmpipe` fallback, idle/no-readback, `GPU_SHAREABILITY_FAULT` + `AS_ACTIVE bit stuck` delta, `shader power transition timeout` delta, `timeout(1)` render hang, missing `/dev/dri/renderD128`, broken Pixman fallback, mid-run `greetd` PID change, USB-SSH degradation, `/sys/fs/pstore` crash detection / `--ignore-prior-pstore`, `bash -n` / `shellcheck`, and `py_compile` of the embedded GBM/EGL/GLES2 probe.
+* **Host Limitations & Unproven Scope:**
+  - Host tests cannot run real Mesa Panfrost on Mali-G77 (`0x9080`), prove `GPU_COHERENCY_ENABLE` resolves `GPU_SHAREABILITY_FAULT` or runtime-PM power-transition timeouts on `mb008`, or observe live USB-SSH survival under GPU load. Hardware acceptance awaits coordinator execution on `mb008`.
