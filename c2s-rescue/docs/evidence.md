@@ -644,3 +644,15 @@ The load-bearing implementation facts, all from the source:
 * **Stage a7 (`diag29h`) Change & Unproven Scope:**
   - Enabled `CONFIG_PACKET=y` in `arch/arm64/configs/c2s_rescue_defconfig` (keeping `CONFIG_RFKILL` off, one variable; no DTB, driver, PCIe stage, NVRAM, initramfs, or tool changes).
   - Unproven: association, `/proc/net/packet` on device, DHCP, and WLAN SSH remain unproven until the coordinator runs `wpa_supplicant` on `diag29h` hardware.
+
+---
+
+### Non-Destructive Mesa EGL/GLES2 Acceptance & Failure Capture (Issue #10, Stage b2)
+
+* **Scope & Preserved Fallbacks:**
+  - Branched off `feature/diag30-wifi-gpu-combined` (`4e870b483d34`), which carries `GPU_COHERENCY_ENABLE` (`0x304`) + `CONFIG_PACKET=y` + `brcmfmac` + `pstore`/`ramoops`.
+  - Helper `c2s-rescue/scripts/c2s-gpu-accept.sh` and procedure `c2s-rescue/docs/gpu-gles2-acceptance.md` keep Phosh/greetd on Pixman (`WLR_RENDERER=pixman`, `LIBGL_ALWAYS_SOFTWARE=1`, `GSK_RENDERER=cairo`), never restart `greetd`, never poke magic registers, and never assume idle `/dev/dri/renderD128` probe proves accelerated rendering.
+* **Host Test Evidence (`c2s-rescue/scripts/test-gpu-accept.sh`):**
+  - **14 passed, 0 failed** across fake sysfs/proc/dmesg/pstore/greetd harnesses: positive Panfrost two-burst FBO + `glReadPixels()` + 0 fault delta + GPU power + USB-SSH health, plus negative controls for `llvmpipe` fallback, idle/no-readback, `GPU_SHAREABILITY_FAULT` + `AS_ACTIVE bit stuck` delta, `shader power transition timeout` delta, `timeout(1)` render hang, missing `/dev/dri/renderD128`, broken Pixman fallback, mid-run `greetd` PID change, USB-SSH degradation, `/sys/fs/pstore` crash detection / `--ignore-prior-pstore`, `bash -n` / `shellcheck`, and `py_compile` of the embedded GBM/EGL/GLES2 probe.
+* **Host Limitations & Unproven Scope:**
+  - Host tests cannot run real Mesa Panfrost on Mali-G77 (`0x9080`), prove `GPU_COHERENCY_ENABLE` resolves `GPU_SHAREABILITY_FAULT` or runtime-PM power-transition timeouts on `mb008`, or observe live USB-SSH survival under GPU load. Hardware acceptance awaits coordinator execution on `mb008`.

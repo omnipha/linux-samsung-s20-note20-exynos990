@@ -4435,6 +4435,22 @@ else
 	bad "test-gadget-init: rc=${GI_RC} pass=${GI_PASS} fail=${GI_FAIL}"
 fi
 
+# --------------------------------- GPU/GLES2 acceptance helper test (host)
+section "GPU/GLES2 acceptance and failure-capture test (host, fake sysfs)"
+GA_OUT=$(bash "${SCRIPT_DIR}/test-gpu-accept.sh" 2>&1)
+GA_RC=$?
+GA_PASS=$(printf '%s\n' "${GA_OUT}" | grep -c '^PASS:')
+GA_FAIL=$(printf '%s\n' "${GA_OUT}" | grep -c '^FAIL:')
+printf '%s\n' "${GA_OUT}" | grep '^FAIL:' | while read -r l; do bad "test-gpu-accept: ${l#FAIL: }"; done
+if [ "${GA_RC}" -eq 0 ] && [ "${GA_FAIL}" -eq 0 ] && [ "${GA_PASS}" -ge 14 ]; then
+	ok "test-gpu-accept: ${GA_PASS} checks passed, 0 failed (all positive/negative controls verified)"
+else
+	bad "test-gpu-accept: rc=${GA_RC} pass=${GA_PASS} fail=${GA_FAIL}"
+fi
+printf '%s\n' "${GA_OUT}" | grep -q 'cannot be observed without physical c2s hardware' \
+	&& ok "test-gpu-accept: host test limitations are explicitly stated in output" \
+	|| bad "test-gpu-accept: does not state host test limitations"
+
 # ------------------------------------------- host-run functional smoke test
 section "functional smoke test (host-run dropbear, key-only)"
 # This exercises the *same* dropbear binary that goes into the initramfs,
