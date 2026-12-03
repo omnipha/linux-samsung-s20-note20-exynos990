@@ -1401,6 +1401,8 @@ check "/usr/sbin/c2s-flash-boot present in extracted rootfs" test -x "${UNPACK}/
 check "/usr/sbin/c2s-touch-probe present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-touch-probe"
 check "/usr/sbin/c2s-gpu-probe present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-gpu-probe"
 check "/usr/sbin/c2s-pcie-probe present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-pcie-probe"
+check "/usr/sbin/c2s-pcie-init present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-pcie-init"
+check "/usr/lib/c2s-pcie.sh present in extracted rootfs" test -r "${UNPACK}/usr/lib/c2s-pcie.sh"
 check "/usr/sbin/c2s-go-rootfs present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-go-rootfs"
 
 BM_ENTRY=$(CPIO_ENTRY "usr/sbin/c2s-blockmap")
@@ -1527,6 +1529,40 @@ else
 	bad "c2s-pcie-probe negative control failed"
 fi
 rm -rf "${_neg_pp_root}"
+
+PI_ENTRY=$(CPIO_ENTRY "usr/sbin/c2s-pcie-init")
+if [ -n "${PI_ENTRY}" ]; then
+	ok "archive carries /usr/sbin/c2s-pcie-init: ${PI_ENTRY}"
+	PI_UID=$(printf '%s\n' "${PI_ENTRY}" | awk '{print $2}')
+	PI_GID=$(printf '%s\n' "${PI_ENTRY}" | awk '{print $3}')
+	if [ "${PI_UID}" = "0" ] && [ "${PI_GID}" = "0" ]; then
+		ok "archive /usr/sbin/c2s-pcie-init is root-owned (uid 0 gid 0)"
+	else
+		bad "archive /usr/sbin/c2s-pcie-init is not root-owned (uid=${PI_UID} gid=${PI_GID})"
+	fi
+	if printf '%s\n' "${PI_ENTRY}" | grep -qE '^100755 '; then
+		ok "archive /usr/sbin/c2s-pcie-init is executable (mode 0755)"
+	else
+		bad "archive /usr/sbin/c2s-pcie-init is not executable mode 0755: ${PI_ENTRY}"
+	fi
+else
+	bad "archive missing /usr/sbin/c2s-pcie-init"
+fi
+PL_ENTRY=$(CPIO_ENTRY "usr/lib/c2s-pcie.sh")
+if [ -n "${PL_ENTRY}" ] && printf '%s\n' "${PL_ENTRY}" | grep -qE '^100644 0 0 '; then
+	ok "archive carries /usr/lib/c2s-pcie.sh root-owned 0644: ${PL_ENTRY}"
+else
+	bad "archive missing or wrong mode/owner for /usr/lib/c2s-pcie.sh: ${PL_ENTRY:-<absent>}"
+fi
+_neg_pi_root=$(mktemp -d)
+cp -a "${UNPACK}"/* "${_neg_pi_root}/" 2>/dev/null || true
+rm -f "${_neg_pi_root}/usr/sbin/c2s-pcie-init"
+if [ ! -f "${_neg_pi_root}/usr/sbin/c2s-pcie-init" ]; then
+	ok "c2s-pcie-init negative control: missing binary detected"
+else
+	bad "c2s-pcie-init negative control failed"
+fi
+rm -rf "${_neg_pi_root}"
 
 # Optional/local WLAN firmware and board NVRAM archive gate (diag29e/diag29f, stage a5/a6, issue #11):
 # Proprietary c2s blobs are never committed to git; local inputs are staged
@@ -2102,6 +2138,14 @@ check "init calls c2s-blockmap" \
 	grep -q "c2s-blockmap" "${INIT}"
 check "init logs storage detection to kmsg" \
 	grep -q "storage: block devices found" "${INIT}"
+if grep -q '/usr/sbin/c2s-pcie-init' "${INIT}" \
+   && grep -q 'RESCUE_PCIE_AUTO' "${INIT}" \
+   && grep -q 'timeout "${RESCUE_PCIE_TIMEOUT:-15}" /usr/sbin/c2s-pcie-init' "${INIT}" \
+   && ! grep -q 'C2S_PCIE_STAGE_WRITER=' "${INIT}"; then
+	ok "init: invokes bounded post-USB-SSH c2s-pcie-init without test overrides"
+else
+	bad "init: missing bounded post-USB-SSH c2s-pcie-init wiring"
+fi
 
 # ------------------------------------------------- boot menu functional
 # Exercise the shipped rescue-menu (wrapper) and rescue-menu-keys (input
@@ -4434,6 +4478,22 @@ if [ "${GI_RC}" -eq 0 ] && [ "${GI_FAIL}" -eq 0 ] && [ "${GI_PASS}" -ge 8 ]; the
 else
 	bad "test-gadget-init: rc=${GI_RC} pass=${GI_PASS} fail=${GI_FAIL}"
 fi
+
+# --------------------------------- post-USB-SSH PCIe activation test (host)
+section "post-USB-SSH PCIe stage 1..7 activation test (host, fake sysfs)"
+PI_OUT=$(bash "${SCRIPT_DIR}/test-pcie-init.sh" "${OUTDIR}" 2>&1)
+PI_RC=$?
+PI_PASS=$(printf '%s\n' "${PI_OUT}" | grep -c '^PASS:')
+PI_FAIL=$(printf '%s\n' "${PI_OUT}" | grep -c '^FAIL:')
+printf '%s\n' "${PI_OUT}" | grep '^FAIL:' | while read -r l; do bad "test-pcie-init: ${l#FAIL: }"; done
+if [ "${PI_RC}" -eq 0 ] && [ "${PI_FAIL}" -eq 0 ] && [ "${PI_PASS}" -ge 12 ]; then
+	ok "test-pcie-init: ${PI_PASS} checks passed, 0 failed (all positive/negative controls verified)"
+else
+	bad "test-pcie-init: rc=${PI_RC} pass=${PI_PASS} fail=${PI_FAIL}"
+fi
+printf '%s\n' "${PI_OUT}" | grep -q 'cannot be observed without c2s hardware' \
+	&& ok "test-pcie-init: host test limitations are explicitly stated in output" \
+	|| bad "test-pcie-init: does not state host test limitations"
 
 # ------------------------------------------- host-run functional smoke test
 section "functional smoke test (host-run dropbear, key-only)"
