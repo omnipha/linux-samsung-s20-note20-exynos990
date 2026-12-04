@@ -580,6 +580,21 @@
 	pinctrl-0 = <&attn_irq>;
 };
 
+/*
+ * MAX77705 ModelGauge m5 fuel gauge on HSI2C7 (0x36), issue #30 step C.
+ * Hardware-evidenced shunt: maxim,rsns-microohm = <5000> (DesignCap=0x0fdc ->
+ * 4060 mAh, ICHGTerm=0x0830 -> 655 mA matching stock full_check_current_1st,
+ * idle/load Current delta matching VCell droop). Setting rsns enables current
+ * sense and skips CGAIN/MiscCFG/LearnCFG writes in max17042_battery.c.
+ */
+&hsi2c_pmic {
+	fuelgauge: fuelgauge@36 {
+		compatible = "maxim,max17050";
+		reg = <0x36>;
+		maxim,rsns-microohm = <5000>;
+	};
+};
+
 &gpu {
 	mali-supply = <&g3d_reg>;
 	operating-points-v2 = <&gpu_opp_table>;
