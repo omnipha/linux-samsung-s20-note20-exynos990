@@ -541,6 +541,10 @@
 	/delete-property/ compatible;
 };
 
+&hsi2c_7 {
+	/delete-property/ compatible;
+};
+
 &hsi2c_15 {
 	/delete-property/ compatible;
 };
