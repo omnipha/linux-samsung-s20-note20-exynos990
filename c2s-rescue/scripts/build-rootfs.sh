@@ -498,6 +498,31 @@ sudo -n tee "${MNT}/etc/NetworkManager/conf.d/10-unmanaged-usb.conf" > /dev/null
 unmanaged-devices=interface-name:ncm*;interface-name:rndis*;interface-name:usb*;interface-name:enx*
 EOF
 
+# Raise MAX77705 input/charge current limits to 2 A on boot (AICL caps to source)
+sudo -n mkdir -p "${MNT}/usr/local/bin"
+sudo -n tee "${MNT}/usr/local/bin/c2s-charge-setup" > /dev/null <<'EOF'
+#!/bin/sh
+CH=/sys/class/power_supply/max77705-charger
+[ -d "$CH" ] || exit 0
+echo 2000000 > "$CH/input_current_limit" 2>/dev/null || true
+echo 2000000 > "$CH/constant_charge_current" 2>/dev/null || true
+EOF
+sudo -n chmod 0755 "${MNT}/usr/local/bin/c2s-charge-setup"
+sudo -n tee "${MNT}/etc/systemd/system/c2s-charge.service" > /dev/null <<'EOF'
+[Unit]
+Description=c2s: raise MAX77705 charge + input current limits
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/c2s-charge-setup
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo -n ln -sf /etc/systemd/system/c2s-charge.service "${MNT}/etc/systemd/system/multi-user.target.wants/c2s-charge.service"
+
 # BCM4375 WLAN firmware & NVRAM (gitignored local inputs, never committed)
 WLAN_FW_DIR="${C2S_WLAN_FW_DIR:-${RESCUE_DIR}/firmware/c2s}"
 WLAN_FW_MISSING=0
