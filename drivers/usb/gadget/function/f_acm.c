@@ -140,7 +140,7 @@ static struct usb_cdc_acm_descriptor acm_descriptor = {
 	.bLength =		sizeof(acm_descriptor),
 	.bDescriptorType =	USB_DT_CS_INTERFACE,
 	.bDescriptorSubType =	USB_CDC_ACM_TYPE,
-	.bmCapabilities =	USB_CDC_CAP_LINE,
+	.bmCapabilities =	USB_CDC_CAP_LINE | USB_CDC_CAP_BRK,
 };
 
 static struct usb_cdc_union_desc acm_union_desc = {
@@ -392,7 +392,9 @@ static int acm_setup(struct usb_function *f, const struct usb_ctrlrequest *ctrl)
 		if (w_index != acm->ctrl_id)
 			goto invalid;
 
+		gserial_handle_break(&acm->port, w_value);
 		acm_send_break(&acm->port, w_value);
+		value = 0;
 		break;
 
 	default:
