@@ -1,8 +1,8 @@
 #!/bin/sh
-# c2s rescue boot menu: choose between SSH-only rescue (default) and
-# rescue with the unauthenticated USB telnet armed.
+# c2s rescue boot menu: choose between Debian rootfs (default),
+# SSH-only rescue, and rescue with the unauthenticated USB telnet armed.
 #
-# Prints the selected mode ("rescue" or "telnet") as the ONLY line on
+# Prints the selected mode ("rootfs", "rescue", or "telnet") as the ONLY line on
 # stdout; every other output (menu text, feedback) goes to the console
 # and to the kernel log (so a later SSH session can still show what was
 # selected at boot).
@@ -10,10 +10,11 @@
 # Input channels (both explicit, both USB/console only - nothing here
 # opens a network listener):
 #   USB ACM serial (/dev/ttyGS0): type "telnet" -> telnet mode,
-#                                 type "rescue" or press Enter -> rescue
-#   gpio-keys evdev:               volume down = telnet,
-#                                  volume up / power = rescue
-# No input within RESCUE_MENU_TIMEOUT seconds -> rescue (telnet off).
+#                                 type "rescue" -> rescue mode,
+#                                 type "rootfs" or press Enter -> rootfs
+#   gpio-keys evdev:               volume down = rescue,
+#                                  volume up / power = rootfs
+# No input within RESCUE_MENU_TIMEOUT seconds -> rootfs (telnet off).
 #
 # The device is NOT assumed to be /dev/input/event0: the gpio-keys
 # device is discovered through sysfs (device name and/or the key
@@ -131,16 +132,16 @@ fi
 say ""
 say "c2s boot menu (timeout ${TIMEOUT}s)"
 say "----------------------------"
-say " default / timeout      : rescue mode (stay in initramfs)"
+say " default / timeout      : boot Debian rootfs (userdata c2s-root)"
 say " vol-up / power / 'rootfs': boot Debian rootfs"
-say " vol-down or 'rescue'   : rescue mode"
+say " vol-down or 'rescue'   : rescue mode (stay in initramfs)"
 say " 'telnet'               : rescue + USB telnet (DEBUG)"
 say "----------------------------"
 say " selecting for ${TIMEOUT}s ..."
 
 if [ ! -x "$KEYS" ]; then
-    say "boot menu: $KEYS missing; default rescue mode"
-    echo "rescue"
+    say "boot menu: $KEYS missing; default rootfs mode"
+    echo "rootfs"
     exit 0
 fi
 

@@ -10,12 +10,13 @@
  * keys simply appeared to be dead.
  *
  * Selection (first match wins, feedback is printed for every decision):
- *   EV_KEY press 114 (KEY_VOLUMEDOWN)   -> telnet
- *   EV_KEY press 115 (KEY_VOLUMEUP)     -> rescue
- *   EV_KEY press 116 (KEY_POWER)        -> rescue
+ *   EV_KEY press 114 (KEY_VOLUMEDOWN)   -> rescue
+ *   EV_KEY press 115 (KEY_VOLUMEUP)     -> rootfs
+ *   EV_KEY press 116 (KEY_POWER)        -> rootfs
  *   serial line "telnet" + Enter        -> telnet
- *   serial line "rescue"/"ssh"/Enter    -> rescue
- *   nothing within the timeout          -> rescue (telnet stays OFF)
+ *   serial line "rescue"/"ssh" + Enter  -> rescue
+ *   serial line "rootfs"/"boot"/Enter   -> rootfs
+ *   nothing within the timeout          -> rootfs (boot Debian userdata; bounded fallback to rescue)
  *
  * The serial selection is line based on purpose: a single character would
  * be triggered by the echo of the menu text a terminal sends back ("telnet"
@@ -148,9 +149,9 @@ int main(int argc, char **argv)
 
 	banner_len = snprintf(banner, sizeof(banner),
 		"c2s boot menu (timeout %.0fs)\r\n"
-		"  default / timeout        : rescue mode (stay in initramfs)\r\n"
+		"  default / timeout        : boot rootfs (userdata c2s-root)\r\n"
 		"  vol-up / power / 'rootfs': boot rootfs (userdata c2s-root)\r\n"
-		"  vol-down or type rescue  : rescue mode\r\n"
+		"  vol-down or type rescue  : rescue mode (stay in initramfs)\r\n"
 		"  type telnet              : rescue + USB telnet (DEBUG)\r\n",
 		timeout);
 	if (banner_len < 0)
@@ -206,8 +207,8 @@ int main(int argc, char **argv)
 		nfds++;
 	}
 	if (nfds == 0) {
-		feedback("no input device could be opened; default rescue");
-		printf("rescue\n");
+		feedback("no input device could be opened; default rootfs");
+		printf("rootfs\n");
 		return 0;
 	}
 
@@ -296,14 +297,14 @@ int main(int argc, char **argv)
 								mode = "telnet";
 								feedback("serial 'telnet' -> telnet (USB only, explicit)");
 							} else if (line_is(cmd, "rescue") ||
-								   line_is(cmd, "ssh") ||
-								   cmd[0] == '\0') {
+								   line_is(cmd, "ssh")) {
 								mode = "rescue";
-								feedback("serial enter/rescue -> rescue mode");
+								feedback("serial 'rescue' -> rescue mode");
 							} else if (line_is(cmd, "rootfs") ||
-								   line_is(cmd, "boot")) {
+								   line_is(cmd, "boot") ||
+								   cmd[0] == '\0') {
 								mode = "rootfs";
-								feedback("serial 'rootfs' -> boot rootfs");
+								feedback("serial enter/rootfs -> boot rootfs");
 							} else {
 								char msg[160];
 								snprintf(msg, sizeof(msg),
@@ -329,8 +330,8 @@ int main(int argc, char **argv)
 	}
 
 	if (!mode) {
-		mode = "rescue";
-		feedback("timeout; default rescue mode (stay in initramfs)");
+		mode = "rootfs";
+		feedback("timeout; default rootfs mode (boot userdata c2s-root)");
 	}
 	printf("%s\n", mode);
 	return 0;
