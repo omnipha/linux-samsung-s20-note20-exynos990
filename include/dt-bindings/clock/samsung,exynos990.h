@@ -436,4 +436,24 @@
 #define CLK_GOUT_PERIS_OTP_CON_TOP_OSCCLK	19
 #define CLK_GOUT_PERIS_TMU_SUB_PCLK		20
 
+/* CMU_AUD (from z3s reference) */
+#define CLK_FOUT_AUD0_PLL			1
+#define CLK_FOUT_AUD1_PLL			2
+#define CLK_MOUT_AUD_CPU_USER			3
+#define CLK_MOUT_AUD_CPU			4
+#define CLK_MOUT_AUD_UAIF3			5
+#define CLK_MOUT_AUD_CNT			6
+#define CLK_DOUT_AUD_PLL			7
+#define CLK_DOUT_AUD_AUDIF			8
+#define CLK_DOUT_AUD_BUS			9
+#define CLK_DOUT_AUD_BUSP			10
+#define CLK_DOUT_AUD_CNT			11
+#define CLK_DOUT_AUD_UAIF3			12
+#define CLK_GOUT_AUD_ABOX_ACLK			13
+#define CLK_GOUT_AUD_ABOX_BCLK_CNT		14
+#define CLK_GOUT_AUD_ABOX_BCLK_UAIF3		15
+#define CLK_GOUT_AUD_SYSREG_PCLK		16
+#define CLK_GOUT_AUD_SMMU_S1			17
+#define CLK_GOUT_AUD_CMU_PCLK			18
+
 #endif
