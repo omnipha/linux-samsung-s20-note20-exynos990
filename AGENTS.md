@@ -19,6 +19,6 @@
 ## Working Loop
 
 - Flash, boot, and measure directly on `mb008` (`dmesg`, `clk_summary`, Phosh on GPU, WLAN, UFS health).
-- Time-box: max 2 flashes per hypothesis, max 10 minutes of analysis before flashing. If a hypothesis fails, revert and move on.
+- Decide flashes and analysis depth based on engineering evidence; if a hypothesis fails, revert or fix forward based on data.
 - Distinguish static firmware carveouts (`no-map;`, e.g., `s2mpu_table`, `seclog_mem`, `el3mon_reserve`, `el2_code`, `cp_rmem`, `secure_camera`) from dynamic driver/CMA allocations in stock `/proc/iomem`.
 - Merge verified working changes to `main`, update the GitHub issue concisely (what was tried, what is measured, what remains), and keep unverified issues open.
