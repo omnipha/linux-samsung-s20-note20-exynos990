@@ -2194,7 +2194,8 @@ fi
 #     /dev/input/event0,
 #   - menu-echo on the serial line (what a terminal mirrors back) cannot
 #     select anything during the drain window,
-#   - timeout and missing devices default to rescue,
+#   - timeout and missing devices default to rootfs (with bounded fallback
+#     in init to rescue if rootfs is unavailable),
 #   - stdout carries exactly one line: the selected mode.
 section "boot menu selection (shipped rescue-menu + rescue-menu-keys)"
 MENUDIR="${OUTDIR}/menu-test"
@@ -2258,22 +2259,22 @@ open(sys.argv[1], 'ab').write(struct.pack('<QQHHi', 0, 0,
 		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev2")" = "rescue" ] \
 			&& ok "keys: release+press sequence selects rescue" \
 			|| bad "keys: release+press sequence did not select rescue"
-		# 3. release alone (value 0) -> default rescue
+		# 3. release alone (value 0) -> default rootfs
 		: > "${MENUDIR}/ev3"; ev "${MENUDIR}/ev3" 1 114 0
-		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev3")" = "rescue" ] \
-			&& ok "keys: release event does not select (defaults to rescue)" \
+		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev3")" = "rootfs" ] \
+			&& ok "keys: release event does not select (defaults to rootfs)" \
 			|| bad "keys: release event changed default selection"
-		# 4. autorepeat (value 2) on 115/116 -> default rescue (never triggers rootfs)
+		# 4. autorepeat (value 2) on 114/115/116 -> default rootfs (never triggers rescue/telnet)
 		: > "${MENUDIR}/ev4"
-		ev "${MENUDIR}/ev4" 1 115 2; ev "${MENUDIR}/ev4" 1 116 2
-		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev4")" = "rescue" ] \
-			&& ok "keys: autorepeat events do not select (defaults to rescue)" \
+		ev "${MENUDIR}/ev4" 1 114 2; ev "${MENUDIR}/ev4" 1 115 2; ev "${MENUDIR}/ev4" 1 116 2
+		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev4")" = "rootfs" ] \
+			&& ok "keys: autorepeat events do not select (defaults to rootfs)" \
 			|| bad "keys: autorepeat events changed the selection"
-		# 5. foreign key press (113 mute) + EV_SYN (type 0) -> default rescue
+		# 5. foreign key press (113 mute) + EV_SYN (type 0) -> default rootfs
 		: > "${MENUDIR}/ev5"
 		ev "${MENUDIR}/ev5" 1 113 1; ev "${MENUDIR}/ev5" 0 0 0
-		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev5")" = "rescue" ] \
-			&& ok "keys: foreign key press and EV_SYN do not select (defaults to rescue)" \
+		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev5")" = "rootfs" ] \
+			&& ok "keys: foreign key press and EV_SYN do not select (defaults to rootfs)" \
 			|| bad "keys: foreign event selected a mode"
 		# 6. volume-up (115) and power (116) press -> rootfs
 		: > "${MENUDIR}/ev6"
@@ -2286,11 +2287,11 @@ open(sys.argv[1], 'ab').write(struct.pack('<QQHHi', 0, 0,
 		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev6b")" = "rootfs" ] \
 			&& ok "keys: power selects rootfs" \
 			|| bad "keys: power did not select rootfs"
-		# 7. timeout -> rescue, and stdout must be exactly one line
+		# 7. timeout -> rootfs, and stdout must be exactly one line
 		OUT=$(run_keys -t 1 -- "${NODEV}" "${NODEV}")
-		[ "${OUT}" = "rescue" ] \
-			&& ok "keys: timeout defaults to rescue" \
-			|| bad "keys: timeout did not default to rescue"
+		[ "${OUT}" = "rootfs" ] \
+			&& ok "keys: timeout defaults to rootfs" \
+			|| bad "keys: timeout did not default to rootfs"
 		[ "$(printf '%s\n' "${OUT}" | wc -l)" -eq 1 ] \
 			&& ok "keys: stdout carries exactly one line" \
 			|| bad "keys: stdout is not a single line"
@@ -2305,13 +2306,13 @@ open(sys.argv[1], 'ab').write(struct.pack('<QQHHi', 0, 0,
 			&& ok "keys: serial line 'telnet' selects telnet (after drain)" \
 			|| bad "keys: serial 'telnet' did not select telnet"
 		# 9. echo of the menu text during the drain window must NOT select:
-		#    the banner the helper would echo contains "telnet"; a terminal
+		#    the banner the helper would echo contains "telnet"/"rescue"; a terminal
 		#    with local echo sends exactly such lines back immediately.
 		( exec 3> "${SER}"; printf '  vol-down or type rescue  : rescue mode (stay in initramfs)\r\n' >&3; sleep 0.2; exec 3>&- ) &
 		OUT=$(run_keys -t 2 -- "${SER}" "${NODEV}")
 		wait || true
-		[ "${OUT}" = "rescue" ] \
-			&& ok "keys: menu-echo line during drain does not select" \
+		[ "${OUT}" = "rootfs" ] \
+			&& ok "keys: menu-echo line during drain does not select (defaults to rootfs)" \
 			|| bad "keys: echoed menu text selected a mode"
 		# 9b. buffered input at menu start (arrives during the drain
 		#     window, before raw mode could flush it) must not select:
@@ -2319,10 +2320,10 @@ open(sys.argv[1], 'ab').write(struct.pack('<QQHHi', 0, 0,
 		( exec 3> "${SER}"; printf 'telnet\r\n' >&3; sleep 0.2; exec 3>&- ) &
 		OUT=$(run_keys -t 2 -- "${SER}" "${NODEV}")
 		wait || true
-		[ "${OUT}" = "rescue" ] \
-			&& ok "keys: buffered line during drain window is discarded" \
-			|| bad "keys: buffered line during drain selected rescue"
-		# 10. serial line "rescue" and empty Enter -> rescue
+		[ "${OUT}" = "rootfs" ] \
+			&& ok "keys: buffered line during drain window is discarded (defaults to rootfs)" \
+			|| bad "keys: buffered line during drain selected a mode"
+		# 10. serial line "rescue" -> rescue; empty Enter and "rootfs" -> rootfs
 		( exec 3> "${SER}"; sleep 0.6; printf 'rescue\n' >&3; sleep 0.2; exec 3>&- ) &
 		OUT=$(run_keys -t 3 -- "${SER}" "${NODEV}")
 		wait || true
@@ -2332,8 +2333,8 @@ open(sys.argv[1], 'ab').write(struct.pack('<QQHHi', 0, 0,
 		( exec 3> "${SER}"; sleep 0.6; printf '\r\n' >&3; sleep 0.2; exec 3>&- ) &
 		OUT=$(run_keys -t 3 -- "${SER}" "${NODEV}")
 		wait || true
-		[ "${OUT}" = "rescue" ] \
-			&& ok "keys: serial Enter selects rescue (default)" \
+		[ "${OUT}" = "rootfs" ] \
+			&& ok "keys: serial Enter selects rootfs (default)" \
 			|| bad "keys: serial Enter failed"
 		( exec 3> "${SER}"; sleep 0.6; printf 'rootfs\n' >&3; sleep 0.2; exec 3>&- ) &
 		OUT=$(run_keys -t 3 -- "${SER}" "${NODEV}")
@@ -2341,12 +2342,12 @@ open(sys.argv[1], 'ab').write(struct.pack('<QQHHi', 0, 0,
 		[ "${OUT}" = "rootfs" ] \
 			&& ok "keys: serial 'rootfs' selects rootfs" \
 			|| bad "keys: serial 'rootfs' failed"
-		# 11. garbage serial line -> ignored, timeout -> rescue
+		# 11. garbage serial line -> ignored, timeout -> rootfs
 		( exec 3> "${SER}"; sleep 0.6; printf 'hello world\n' >&3; sleep 0.2; exec 3>&- ) &
 		OUT=$(run_keys -t 2 -- "${SER}" "${NODEV}")
 		wait || true
-		[ "${OUT}" = "rescue" ] \
-			&& ok "keys: garbage serial line ignored (timeout -> rescue)" \
+		[ "${OUT}" = "rootfs" ] \
+			&& ok "keys: garbage serial line ignored (timeout -> rootfs)" \
 			|| bad "keys: garbage serial line changed the selection"
 
 		# 12. events arriving over time on a fifo (writer opens first,
@@ -2376,8 +2377,8 @@ PYEOF
 		( exec 3> "${FIFO2}"; exec 3>&- ) &
 		OUT=$(run_keys -t 1 -- "${NODEV}" "${FIFO2}")
 		wait || true
-		[ "${OUT}" = "rescue" ] \
-			&& ok "keys: closed fifo writer times out to rescue" \
+		[ "${OUT}" = "rootfs" ] \
+			&& ok "keys: closed fifo writer times out to rootfs" \
 			|| bad "keys: closed fifo writer did not time out cleanly"
 
 		# ---- wrapper (rescue-menu): sysfs discovery, NOT event0 ----
@@ -2422,19 +2423,24 @@ PYEOF
 		: > "${FAKE}/dev/input/event7"
 		rm -rf "${FAKE}/sys/event7"
 		OUT=$(run_menu "${MENUDIR}/wrapper2.log")
-		[ "$(printf '%s\n' "${OUT}" | tail -n 1)" = "rescue" ] \
-			&& ok "menu: non-gpio event0 (no key caps) is not used (defaults to rescue)" \
+		[ "$(printf '%s\n' "${OUT}" | tail -n 1)" = "rootfs" ] \
+			&& ok "menu: non-gpio event0 (no key caps) is not used (defaults to rootfs)" \
 			|| bad "menu: hostile event0 was used for input"
-		# no gpio-keys at all -> wrapper must still default to rescue
+		# no gpio-keys at all -> wrapper must still default to rootfs
 		OUT=$(env -i PATH=/usr/bin:/bin \
 			RESCUE_MENU_SYSFS="${MENUDIR}/does-not-exist" \
 			RESCUE_MENU_TIMEOUT=3 \
 			RESCUE_MENU_KEYS="${KEYS}" \
 			timeout 30 "${QEMU}" "${UNPACK}/bin/busybox" ash "${MENU}" \
 			2> "${MENUDIR}/wrapper3.log")
-		[ "$(printf '%s\n' "${OUT}" | tail -n 1)" = "rescue" ] \
-			&& ok "menu: no gpio-keys found -> rescue (default)" \
-			|| bad "menu: missing gpio-keys did not default to rescue"
+		[ "$(printf '%s\n' "${OUT}" | tail -n 1)" = "rootfs" ] \
+			&& ok "menu: no gpio-keys found -> rootfs (default)" \
+			|| bad "menu: missing gpio-keys did not default to rootfs"
+		# init boot_menu must default to try_switch_root with bounded fallback to rescue
+		grep -q 'boot menu: rootfs mode selected (default)' "${INIT}" \
+			&& grep -q 'falling back to rescue mode' "${INIT}" \
+			&& ok "init: boot_menu defaults to rootfs with bounded rescue fallback" \
+			|| bad "init: boot_menu missing rootfs default or rescue fallback"
 	fi
 fi
 # root-owned, strict permissions on the credential path

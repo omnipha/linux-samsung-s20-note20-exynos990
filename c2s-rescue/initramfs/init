@@ -366,19 +366,19 @@ boot_menu() {
         try_switch_root
         return 0
     fi
-    mode=$(rescue-menu 2>>/dev/kmsg)
+    mode=$(RESCUE_MENU_TIMEOUT="${RESCUE_MENU_TIMEOUT:-5}" rescue-menu 2>>/dev/kmsg)
     case "$mode" in
         telnet)
             : > /etc/enable-telnet
             RESCUE_ENABLE_TELNET=1
             log "boot menu: telnet mode selected (USB-only, until rescue-telnet disarm)"
             ;;
-        rootfs)
-            log "boot menu: rootfs mode selected (explicit trigger); attempting switch_root"
-            try_switch_root
+        rescue)
+            log "boot menu: rescue mode selected (explicit; staying in initramfs)"
             ;;
         *)
-            log "boot menu: rescue mode selected (default; staying in initramfs)"
+            log "boot menu: rootfs mode selected (default); attempting switch_root"
+            try_switch_root
             ;;
     esac
 }
