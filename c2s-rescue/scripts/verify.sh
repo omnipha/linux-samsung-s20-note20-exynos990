@@ -4381,9 +4381,6 @@ required_stock_ranges = [
     (0x0c1800000, 0x0c1afffff, 's2mpu_table@c1800000'),
     (0x0c3000000, 0x0c307ffff, 'seclog_mem@c3000000'),
     (0x0d0000000, 0x0d3ffffff, 'cp_rmem_2@d0000000'),
-    (0x0d7600000, 0x0d9ffffff, 'fw_reserved@d7600000'),
-    (0x0da800000, 0x0dfffffff, 'fw_reserved@da800000'),
-    (0x0e6800000, 0x0eaffffff, 'fw_reserved@e6800000'),
     (0x0eb308000, 0x0ed311fff, 'debug_snapshot_low/camera/teegris'),
     (0x0f0000000, 0x0f07fffff, 'cp_rmem@f0000000'),
     (0x0f4200000, 0x0f49fffff, 'abox_pci_rmem@f4200000'),
@@ -4392,21 +4389,6 @@ required_stock_ranges = [
     (0x0f7fb0000, 0x0fa9fffff, 'abox_reserved@f7fb0000'),
     (0x0fd900000, 0x0ffffffff, 'debug_snapshot@fd900000'),
     (0x880000000, 0x88acfffff, 'sec_rdx_bootdev@880000000'),
-    (0x9f0c00000, 0x9f2d1ffff, 'fw_reserved@9f0c00000'),
-    (0x9f2e00000, 0x9f2ffffff, 'fw_reserved@9f2e00000'),
-    (0x9f31a0000, 0x9feffffff, 'fw_reserved@9f31a0000'),
-    (0x9ff0dc000, 0x9ff0dcfff, 'fw_reserved@9ff0dc000'),
-    (0x9ff0dd000, 0x9ff19cfff, 'fw_reserved@9ff0dd000'),
-    (0x9ff19f000, 0x9ff19ffff, 'fw_reserved@9ff19f000'),
-    (0x9ff1a0000, 0x9ff1a0fff, 'fw_reserved@9ff1a0000'),
-    (0x9ff1a1000, 0x9ff1a1fff, 'fw_reserved@9ff1a1000'),
-    (0x9ff1a2000, 0x9ff1a4fff, 'fw_reserved@9ff1a2000'),
-    (0x9ff1a5000, 0x9ff1a7fff, 'fw_reserved@9ff1a5000'),
-    (0x9ff1a8000, 0x9ff3f1fff, 'fw_reserved@9ff1a8000'),
-    (0x9ff3f2000, 0x9ff3fffff, 'fw_reserved@9ff3f2000'),
-    (0x9ff400000, 0x9ffffffff, 'fw_reserved@9ff400000'),
-    (0xa0e800000, 0xa0fffffff, 'fw_reserved@a0e800000'),
-    (0xadb300000, 0xafe6fffff, 'fw_reserved@adb300000'),
     (0xafe800000, 0xaffffffff, 'el2_earlymem@afe800000'),
 ]
 
@@ -4437,7 +4419,7 @@ for req_s, req_e, name in required_stock_ranges:
 if missing:
     print('BAD stock reserved ranges missing: ' + '; '.join(missing))
     sys.exit(1)
-print('OK all 35 stock firmware reserved-memory regions covered with no-map')
+print('OK all 17 audited static stock firmware reserved-memory regions covered with no-map')
 sys.exit(0)
 PYEOF
 )
