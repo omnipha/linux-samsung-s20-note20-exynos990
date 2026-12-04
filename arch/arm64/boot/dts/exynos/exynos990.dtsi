@@ -491,9 +491,12 @@
 			reg-names = "hci", "vs_hci", "unipro", "ufsp";
 			interrupts = <GIC_SPI 321 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&ufs_core_clock>,
-				 <&ufs_core_clock>;
-			clock-names = "core_clk", "sclk_unipro_main";
-			freq-table-hz = <0 0>, <0 0>;
+				 <&ufs_core_clock>,
+				 <&cmu_top CLK_GOUT_CMU_HSI1_BUS>,
+				 <&cmu_top CLK_GOUT_CMU_HSI1_UFS_EMBD>;
+			clock-names = "core_clk", "sclk_unipro_main",
+				      "bus", "ufs_embd";
+			freq-table-hz = <0 0>, <0 0>, <0 0>, <0 0>;
 			pinctrl-0 = <&ufs_rst_n &ufs_refclk_out>;
 			pinctrl-names = "default";
 			phys = <&ufs_0_phy>;
@@ -540,8 +543,9 @@
 				  0x0 0x00ff0000>;
 			num-lanes = <1>;
 			max-link-speed = <1>;
-			clocks = <&cmu_top CLK_GOUT_CMU_HSI1_PCIE>;
-			clock-names = "pcie";
+			clocks = <&cmu_top CLK_GOUT_CMU_HSI1_BUS>,
+				 <&cmu_top CLK_GOUT_CMU_HSI1_PCIE>;
+			clock-names = "bus", "pcie";
 			samsung,sysreg = <&sysreg_hsi1>;
 			samsung,pmu = <&pmu_system_controller>;
 			status = "disabled";
@@ -628,7 +632,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&tsp_i2c_clk>, <&tsp_i2c_clk>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_9>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_9>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric0 0x1014>;
 			samsung,mode = <3>; /* USI_V2_I2C */
@@ -640,7 +645,8 @@
 				interrupts = <GIC_SPI 403 IRQ_TYPE_LEVEL_HIGH>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&tsp_i2c_clk>, <&tsp_i2c_clk>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_9>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_9>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				pinctrl-names = "default";
 				pinctrl-0 = <&hsi2c4_bus>;
@@ -675,7 +681,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&tsp_i2c_clk>, <&tsp_i2c_clk>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_PCLK_13>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_IPCLK_13>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric1 0x1024>;
 			samsung,mode = <3>; /* USI_V2_I2C */
@@ -687,7 +694,8 @@
 				interrupts = <GIC_SPI 420 IRQ_TYPE_LEVEL_HIGH>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&tsp_i2c_clk>, <&tsp_i2c_clk>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_IPCLK_13>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_PCLK_13>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				pinctrl-names = "default";
 				pinctrl-0 = <&hsi2c15_bus>;
@@ -716,7 +724,8 @@
 			ranges;
 			#address-cells = <1>;
 			#size-cells = <1>;
-			clocks = <&tsp_i2c_clk>, <&tsp_i2c_clk>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_12>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_12>;
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric0 0x1020>;
 			samsung,mode = <3>; /* USI_V2_I2C */
@@ -728,7 +737,8 @@
 				interrupts = <GIC_SPI 404 IRQ_TYPE_LEVEL_HIGH>;
 				#address-cells = <1>;
 				#size-cells = <0>;
-				clocks = <&tsp_i2c_clk>, <&tsp_i2c_clk>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_12>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_12>;
 				clock-names = "hsi2c", "hsi2c_pclk";
 				pinctrl-names = "default";
 				pinctrl-0 = <&hsi2c7_bus>;
@@ -750,8 +760,9 @@
 				     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH>;
 			interrupt-names = "job", "mmu", "gpu";
-			clocks = <&gpu_clk>;
-			clock-names = "core";
+			clocks = <&gpu_clk>,
+				 <&cmu_top CLK_GOUT_CMU_G3D_SWITCH>;
+			clock-names = "core", "bus";
 			power-domains = <&pd_g3d>;
 			status = "okay";
 		};

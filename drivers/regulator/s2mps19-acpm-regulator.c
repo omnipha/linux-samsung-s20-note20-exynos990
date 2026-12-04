@@ -105,7 +105,7 @@ static const struct regulator_ops s2mps19_acpm_ops = {
 	}
 
 static const struct regulator_desc s2mps19_acpm_regulators[] = {
-	/* BUCK4M = VDD_WIFI_0P95, the QCA6390 core supply. */
+	/* BUCK4M = VDD_WIFI_0P95 on S20 (QCA6390); absent on c2s (BCM4375). */
 	S2MPS19_ACPM_DESC("BUCK4M", "buck4m", S2MPS19_REG_B4M_CTRL, 950000),
 	/* LDO2 = vqmmc */
 	S2MPS19_ACPM_DESC("LDO2", "ldo2", S2MPS19_REG_LDO2CTRL, 1800000),
@@ -120,7 +120,7 @@ static int s2mps19_acpm_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct regulator_config config = { };
 	struct s2mps19_acpm *pmic;
-	struct device_node *acpm_np;
+	struct device_node *acpm_np, *regs_np;
 	u32 chan_id;
 	int i;
 
@@ -146,17 +146,31 @@ static int s2mps19_acpm_probe(struct platform_device *pdev)
 	config.dev = dev;
 	config.driver_data = pmic;
 
+	regs_np = of_get_child_by_name(dev->of_node, "regulators");
 	for (i = 0; i < ARRAY_SIZE(s2mps19_acpm_regulators); i++) {
+		const struct regulator_desc *desc = &s2mps19_acpm_regulators[i];
 		struct regulator_dev *rdev;
 
-		rdev = devm_regulator_register(dev,
-					       &s2mps19_acpm_regulators[i],
-					       &config);
-		if (IS_ERR(rdev))
+		if (regs_np && desc->of_match) {
+			struct device_node *child;
+			bool avail;
+
+			child = of_get_child_by_name(regs_np, desc->of_match);
+			avail = child && of_device_is_available(child);
+			of_node_put(child);
+			if (!avail)
+				continue;
+		}
+
+		rdev = devm_regulator_register(dev, desc, &config);
+		if (IS_ERR(rdev)) {
+			of_node_put(regs_np);
 			return dev_err_probe(dev, PTR_ERR(rdev),
 					     "failed to register %s\n",
-					     s2mps19_acpm_regulators[i].name);
+					     desc->name);
+		}
 	}
+	of_node_put(regs_np);
 
 	dev_info(dev, "S2MPS19 regulators over ACPM channel %u\n", pmic->chan_id);
 
