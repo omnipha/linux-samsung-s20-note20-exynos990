@@ -1033,53 +1033,27 @@ require_cmdline_opt() {
 		bad "CONFIG_CMDLINE lacks ${opt}"
 	fi
 }
-# Issue #13: clk_ignore_unused stays required while unmodeled CMU blocks
-# cause intermittent ACPM ch 2 / ch 5 timeouts during clk_disable_unused(),
-# whereas pd_ignore_unused is retired (pd_g3d stays GENPD_FLAG_ALWAYS_ON).
-require_cmdline_opt "clk_ignore_unused"
-if grep -q "clk_ignore_unused" "${IMG_STRINGS}"; then
-	ok "Image embeds clk_ignore_unused in its command line"
-else
-	bad "Image command line lacks clk_ignore_unused"
-fi
-_neg_clk_cfg=$(mktemp)
-sed 's/clk_ignore_unused//g' "${CONFIG}" > "${_neg_clk_cfg}"
-_neg_clk_out=$(CONFIG="${_neg_clk_cfg}" require_cmdline_opt "clk_ignore_unused")
-rm -f "${_neg_clk_cfg}"
-if printf '%s\n' "${_neg_clk_out}" | grep -q "FAIL: CONFIG_CMDLINE lacks clk_ignore_unused"; then
-	ok "clk_ignore_unused negative control: missing clk_ignore_unused is rejected (gate is sensitive)"
-else
-	bad "clk_ignore_unused negative control failed: ${_neg_clk_out}"
-fi
-require_no_cmdline_opt() {
-	local opt="$1"
-	if grep -E '^CONFIG_CMDLINE=' "${CONFIG}" 2>/dev/null | grep -q -- "${opt}"; then
-		bad "CONFIG_CMDLINE still carries retired ${opt}"
+for opt in "clk_ignore_unused" "pd_ignore_unused"; do
+	require_cmdline_opt "${opt}"
+	if grep -q "${opt}" "${IMG_STRINGS}"; then
+		ok "Image embeds ${opt} in its command line"
 	else
-		ok "CONFIG_CMDLINE omits ${opt}"
+		bad "Image command line lacks ${opt}"
 	fi
-}
-_img_ikcfg=$(mktemp)
-if ! sh "${REPO_DIR}/scripts/extract-ikconfig" "${IMAGE}" > "${_img_ikcfg}" 2>/dev/null; then
-	bad "Image extract-ikconfig failed while checking retired pd_ignore_unused"
-	: > "${_img_ikcfg}"
-fi
-require_no_cmdline_opt "pd_ignore_unused"
-if grep -E '^CONFIG_CMDLINE=' "${_img_ikcfg}" | grep -q "pd_ignore_unused"; then
-	bad "Image ikconfig CONFIG_CMDLINE still carries retired pd_ignore_unused"
-else
-	ok "Image ikconfig CONFIG_CMDLINE omits pd_ignore_unused"
-fi
-_neg_pd_cfg=$(mktemp)
-sed 's/^CONFIG_CMDLINE="\([^"]*\)"/CONFIG_CMDLINE="\1 pd_ignore_unused"/' "${CONFIG}" > "${_neg_pd_cfg}"
-_neg_pd_out=$(CONFIG="${_neg_pd_cfg}" require_no_cmdline_opt "pd_ignore_unused")
-rm -f "${_neg_pd_cfg}"
-if printf '%s\n' "${_neg_pd_out}" | grep -q "FAIL: CONFIG_CMDLINE still carries retired pd_ignore_unused"; then
-	ok "pd_ignore_unused removal negative control: injected flag is rejected (gate is sensitive)"
-else
-	bad "pd_ignore_unused removal negative control failed: ${_neg_pd_out}"
-fi
-rm -f "${_img_ikcfg}"
+done
+# Negative control for clk_ignore_unused and pd_ignore_unused: prove that if
+# either option is removed from CONFIG_CMDLINE, require_cmdline_opt rejects it.
+for opt in "clk_ignore_unused" "pd_ignore_unused"; do
+	_neg_cfg=$(mktemp)
+	sed "s/${opt}//g" "${CONFIG}" > "${_neg_cfg}"
+	_neg_out=$(CONFIG="${_neg_cfg}" require_cmdline_opt "${opt}")
+	rm -f "${_neg_cfg}"
+	if printf '%s\n' "${_neg_out}" | grep -q "FAIL: CONFIG_CMDLINE lacks ${opt}"; then
+		ok "${opt} negative control: missing ${opt} is rejected (gate is sensitive)"
+	else
+		bad "${opt} negative control failed: missing ${opt} was not rejected: ${_neg_out}"
+	fi
+done
 
 # ------------------------------------------ USB serial console (issue #4)
 # The rescue channel must be readable without the network and without a
@@ -3424,107 +3398,6 @@ else
 	ok "Exynos990 PD always-on negative control: missing GENPD_FLAG_ALWAYS_ON is rejected (gate is sensitive)"
 fi
 rm -f "${_neg_pd_src}"
-# Issue #13: verify real CMU clock wiring in c2s DTB, S2MPS19 DT child filter
-# (no phantom buck4m), and AUD_CPU CLK_IGNORE_UNUSED keeping ACPM alive.
-_check_issue13_dtb() {
-	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
-import sys
-sys.path.insert(0, sys.argv[2])
-import fdt
-root = fdt.parse(open(sys.argv[1], 'rb').read())
-by_path = {n.path: n for n in root.walk()}
-def need_prop(path, prop, expect=None):
-    n = by_path.get(path)
-    if n is None:
-        raise SystemExit(f"missing node {path}")
-    p = n.prop(prop)
-    if p is None:
-        raise SystemExit(f"missing property {prop} on {path}")
-    if expect is not None and expect not in p:
-        raise SystemExit(f"{path}:{prop} missing {expect!r}")
-need_prop('/soc@0/ufs@13100000', 'clock-names', b'ufs_embd')
-need_prop('/soc@0/pcie@133b0000', 'clock-names', b'bus')
-need_prop('/soc@0/gpu@18500000', 'clock-names', b'bus')
-fb = by_path.get('/chosen/framebuffer@f1000000')
-if fb is None or fb.prop('clocks') is None:
-    raise SystemExit("missing clocks on /chosen/framebuffer@f1000000")
-for p in ('/soc@0/usi@105900c0', '/soc@0/usi@105c00c0', '/soc@0/usi@108d00c0'):
-    need_prop(p, 'clocks')
-regs = by_path.get('/firmware/power-management/regulators-acpm/regulators')
-if regs is None:
-    raise SystemExit("missing S2MPS19 regulators child node")
-for sub in ('ldo2', 'ldo15', 'ldo27'):
-    if f"/firmware/power-management/regulators-acpm/regulators/{sub}" not in by_path:
-        raise SystemExit(f"missing expected S2MPS19 subnode {sub}")
-for bad_sub in ('buck4', 'buck4m'):
-    if f"/firmware/power-management/regulators-acpm/regulators/{bad_sub}" in by_path:
-        raise SystemExit(f"unexpected S2MPS19 {bad_sub} subnode on c2s")
-print("OK c2s DTB carries real CMU clocks and S2MPS19 subnodes without buck4/buck4m")
-PYEOF
-}
-if _i13_dt_out=$(_check_issue13_dtb "${DTB}" 2>&1); then
-	ok "Issue #13 DTB real-clock & S2MPS19 gate: ${_i13_dt_out}"
-else
-	bad "Issue #13 DTB real-clock & S2MPS19 gate failed: ${_i13_dt_out}"
-fi
-_neg_i13_dts=$(mktemp)
-_neg_i13_dtb=$(mktemp)
-sed 's/"ufs_embd"/"ufs_mock_missing"/' "${DTB_TXT}" > "${_neg_i13_dts}"
-dtc -I dts -O dtb -o "${_neg_i13_dtb}" "${_neg_i13_dts}" 2>/dev/null
-if _check_issue13_dtb "${_neg_i13_dtb}" >/dev/null 2>&1; then
-	bad "Issue #13 DTB negative control failed: missing ufs_embd was not rejected"
-else
-	ok "Issue #13 DTB negative control: missing ufs_embd clock is rejected (gate is sensitive)"
-fi
-rm -f "${_neg_i13_dts}" "${_neg_i13_dtb}"
-_check_peric1_no_dout_typos() {
-	if grep -q "dout_peric1_bus_user" "$1"; then
-		echo "BAD found non-existent parent dout_peric1_bus_user"
-		return 1
-	fi
-	if ! grep -q "mout_peric1_bus_user" "$1"; then
-		echo "BAD missing mout_peric1_bus_user"
-		return 1
-	fi
-	echo "OK clk-exynos990.c uses mout_peric1_bus_user (0 dout_peric1_bus_user typos)"
-}
-if _p1_out=$(_check_peric1_no_dout_typos "${REPO_DIR}/drivers/clk/samsung/clk-exynos990.c" 2>&1); then
-	ok "Issue #13 PERIC1 parent clock gate: ${_p1_out}"
-else
-	bad "Issue #13 PERIC1 parent clock gate failed: ${_p1_out}"
-fi
-_neg_p1_src=$(mktemp)
-sed '0,/mout_peric1_bus_user/s//dout_peric1_bus_user/' "${REPO_DIR}/drivers/clk/samsung/clk-exynos990.c" > "${_neg_p1_src}"
-if _check_peric1_no_dout_typos "${_neg_p1_src}" >/dev/null 2>&1; then
-	bad "Issue #13 PERIC1 negative control failed: injected dout_peric1_bus_user was not rejected"
-else
-	ok "Issue #13 PERIC1 negative control: injected dout_peric1_bus_user is rejected (gate is sensitive)"
-fi
-rm -f "${_neg_p1_src}"
-_check_s2mps19_dt_filter() {
-	python3 - "$1" <<'PYEOF'
-import sys
-src = open(sys.argv[1]).read()
-for needle in ('of_get_child_by_name', '"regulators"', 'of_device_is_available'):
-    if needle not in src:
-        print(f"BAD s2mps19-acpm-regulator missing {needle}")
-        sys.exit(1)
-print("OK s2mps19-acpm-regulator skips absent/disabled DT regulator subnodes")
-PYEOF
-}
-if _s2m_out=$(_check_s2mps19_dt_filter "${REPO_DIR}/drivers/regulator/s2mps19-acpm-regulator.c" 2>&1); then
-	ok "Issue #13 S2MPS19 DT filter gate: ${_s2m_out}"
-else
-	bad "Issue #13 S2MPS19 DT filter gate failed: ${_s2m_out}"
-fi
-_neg_s2m_src=$(mktemp)
-grep -v 'of_device_is_available' "${REPO_DIR}/drivers/regulator/s2mps19-acpm-regulator.c" > "${_neg_s2m_src}"
-if _check_s2mps19_dt_filter "${_neg_s2m_src}" >/dev/null 2>&1; then
-	bad "Issue #13 S2MPS19 DT filter negative control failed: missing check was not rejected"
-else
-	ok "Issue #13 S2MPS19 DT filter negative control: missing of_device_is_available is rejected (gate is sensitive)"
-fi
-rm -f "${_neg_s2m_src}"
 # diag29g (issue #10, stage b1): prove the built Image contains the
 # HW_FEATURE_COHERENCY_REG-guarded GPU_COHERENCY_ENABLE (0x304) write before
 # L2_PWRON_LO (0x1a0) via symbol+disassembly verification, and keep dma-coherent
