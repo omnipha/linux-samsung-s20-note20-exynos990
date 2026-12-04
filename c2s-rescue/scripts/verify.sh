@@ -73,7 +73,7 @@ for s in ARCH_EXYNOS USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_RNDIS
          PHY_SAMSUNG_UFS EFI_PARTITION PARTITION_ADVANCED POWER_RESET \
          REBOOT_MODE SYSCON_REBOOT_MODE \
          MAILBOX EXYNOS_MBOX EXYNOS_ACPM_PROTOCOL REGULATOR_S2MPS19_ACPM \
-         I2C I2C_CHARDEV I2C_EXYNOS5 EXYNOS_USI REGULATOR_S2DOS05 \
+         I2C I2C_CHARDEV I2C_EXYNOS5 EXYNOS_USI BATTERY_MAX17042 REGULATOR_S2DOS05 \
          INPUT_TOUCHSCREEN TOUCHSCREEN_S6SY761 \
          DRM DRM_SIMPLEDRM DRM_FBDEV_EMULATION DRM_PANFROST \
          EXT4_FS EXT4_FS_POSIX_ACL CGROUPS CGROUP_PIDS CGROUP_DEVICE \
@@ -155,6 +155,17 @@ if printf '%s\n' "${_neg_s2mps19_out}" | grep -q "FAIL: CONFIG_REGULATOR_S2MPS19
 	ok "CONFIG_REGULATOR_S2MPS19_ACPM negative control: unset symbol is rejected (gate is sensitive)"
 else
 	bad "CONFIG_REGULATOR_S2MPS19_ACPM negative control failed: ${_neg_s2mps19_out}"
+fi
+# Negative control for CONFIG_BATTERY_MAX17042 gate (issue #30 step C):
+_neg_fg_cfg=$(mktemp)
+grep -v "^CONFIG_BATTERY_MAX17042=" "${CONFIG}" > "${_neg_fg_cfg}"
+echo "# CONFIG_BATTERY_MAX17042 is not set" >> "${_neg_fg_cfg}"
+_neg_fg_out=$(CONFIG="${_neg_fg_cfg}" require_cfg BATTERY_MAX17042 y)
+rm -f "${_neg_fg_cfg}"
+if printf '%s\n' "${_neg_fg_out}" | grep -q "FAIL: CONFIG_BATTERY_MAX17042"; then
+	ok "CONFIG_BATTERY_MAX17042 negative control: unset symbol is rejected (gate is sensitive)"
+else
+	bad "CONFIG_BATTERY_MAX17042 negative control failed: ${_neg_fg_out}"
 fi
 # Negative control for CONFIG_REGULATOR_S2DOS05 gate:
 _neg_s2dos05_cfg=$(mktemp)
@@ -2957,6 +2968,102 @@ check "usi_dp usi@105900c0 present" \
 	grep -q "usi@105900c0" "${DTB_TXT}"
 check "usi_touch usi@108d00c0 present" \
 	grep -q "usi@108d00c0" "${DTB_TXT}"
+check "usi_pmic usi@105c00c0 present" \
+	grep -q "usi@105c00c0" "${DTB_TXT}"
+check "hsi2c_pmic i2c@105c0000 present" \
+	grep -q "i2c@105c0000" "${DTB_TXT}"
+check "hsi2c7-bus-pins present" \
+	grep -q "hsi2c7-bus-pins" "${DTB_TXT}"
+_check_hsi2c7() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+nodes = {n.path: n for n in root.walk()}
+usi = nodes.get('/soc@0/usi@105c00c0')
+i2c = nodes.get('/soc@0/usi@105c00c0/i2c@105c0000')
+anchor = nodes.get('/hsi2c@105C0000')
+if not usi or not i2c or not anchor:
+    print('missing node: usi=%s i2c=%s anchor=%s' % (bool(usi), bool(i2c), bool(anchor)))
+    sys.exit(1)
+if fdt.s(usi.prop('status')) != 'okay' or fdt.s(i2c.prop('status')) != 'okay':
+    print('usi/i2c status not okay')
+    sys.exit(1)
+if fdt.cells(usi.prop('samsung,mode')) != [3]:
+    print('usi mode != 3')
+    sys.exit(1)
+sysreg = fdt.cells(usi.prop('samsung,sysreg'))
+if len(sysreg) != 2 or sysreg[1] != 0x1020:
+    print('usi sysreg offset != 0x1020: %s' % (sysreg,))
+    sys.exit(1)
+if fdt.cells(i2c.prop('interrupts')) != [0, 404, 4]:
+    print('i2c interrupts != <0 404 4>: %s' % (fdt.cells(i2c.prop('interrupts')),))
+    sys.exit(1)
+if anchor.prop('compatible') is not None:
+    print('root anchor /hsi2c@105C0000 still has compatible')
+    sys.exit(1)
+print('OK usi_pmic+hsi2c_pmic (sysreg 0x1020, SPI 404, anchor compatible deleted)')
+PYEOF
+}
+_hsi2c7_out=$(_check_hsi2c7 "${DTB}" 2>&1) && \
+	ok "DT HSI2C7 bus gate (issue #30 step A): ${_hsi2c7_out}" || \
+	bad "DT HSI2C7 bus gate (issue #30 step A) failed: ${_hsi2c7_out}"
+_neg_hsi2c7_dts=$(mktemp)
+_neg_hsi2c7_dtb=$(mktemp)
+python3 - "${DTB_TXT}" "${_neg_hsi2c7_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return re.sub(r'status\s*=\s*"okay";', 'status = "disabled";', m.group(0), count=1)
+out, n = re.subn(r'usi@105c00c0\s*\{[^}]*status\s*=\s*"okay";', repl, txt, count=1)
+assert n == 1
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_hsi2c7_dtb}" "${_neg_hsi2c7_dts}" 2>/dev/null
+if _check_hsi2c7 "${_neg_hsi2c7_dtb}" >/dev/null 2>&1; then
+	bad "DT HSI2C7 negative control failed: disabled usi@105c00c0 was not rejected"
+else
+	ok "DT HSI2C7 negative control: disabled usi@105c00c0 is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_hsi2c7_dts}" "${_neg_hsi2c7_dtb}"
+_check_fuelgauge() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+nodes = {n.path: n for n in root.walk()}
+fg = nodes.get('/soc@0/usi@105c00c0/i2c@105c0000/fuelgauge@36')
+if not fg:
+    print('missing fuelgauge@36 under hsi2c_pmic')
+    sys.exit(1)
+if fdt.s(fg.prop('compatible')) != 'maxim,max17050':
+    print('compatible != maxim,max17050: %r' % (fdt.s(fg.prop('compatible')),))
+    sys.exit(1)
+if fdt.cells(fg.prop('reg')) != [0x36]:
+    print('reg != <0x36>: %s' % (fdt.cells(fg.prop('reg')),))
+    sys.exit(1)
+rsns = fg.prop('maxim,rsns-microohm')
+if rsns is None or fdt.cells(rsns) != [5000]:
+    print('maxim,rsns-microohm != <5000>')
+    sys.exit(1)
+print('OK fuelgauge@36 (maxim,max17050, reg=0x36, rsns=5000 uOhm)')
+PYEOF
+}
+_fg_out=$(_check_fuelgauge "${DTB}" 2>&1) && \
+	ok "DT fuelgauge@36 gate (issue #30 step C): ${_fg_out}" || \
+	bad "DT fuelgauge@36 gate (issue #30 step C) failed: ${_fg_out}"
+_neg_fg_dts=$(mktemp)
+_neg_fg_dtb=$(mktemp)
+grep -v "maxim,rsns-microohm" "${DTB_TXT}" > "${_neg_fg_dts}"
+dtc -I dts -O dtb -o "${_neg_fg_dtb}" "${_neg_fg_dts}" 2>/dev/null
+if _check_fuelgauge "${_neg_fg_dtb}" >/dev/null 2>&1; then
+	bad "DT fuelgauge@36 negative control failed: missing maxim,rsns-microohm was not rejected"
+else
+	ok "DT fuelgauge@36 negative control: missing maxim,rsns-microohm is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_fg_dts}" "${_neg_fg_dtb}"
 check "s2dos05 pmic present" \
 	grep -q "samsung,s2dos05" "${DTB_TXT}"
 check "touchscreen s6sy761 present" \
