@@ -177,7 +177,7 @@ static int max77705_get_charge_type(struct max77705_charger_data *chg, int *val)
 
 	regmap_field_read(chg->rfield[MAX77705_CHG_EN], &chg_en);
 	if (!chg_en) {
-		*val = POWER_SUPPLY_STATUS_NOT_CHARGING;
+		*val = POWER_SUPPLY_CHARGE_TYPE_NONE;
 		return 0;
 	}
 
@@ -205,7 +205,7 @@ static int max77705_get_status(struct max77705_charger_data *chg, int *val)
 
 	regmap_field_read(chg->rfield[MAX77705_CHG_EN], &chg_en);
 	if (!chg_en) {
-		*val = POWER_SUPPLY_STATUS_NOT_CHARGING;
+		*val = POWER_SUPPLY_CHARGE_TYPE_NONE;
 		return 0;
 	}
 
@@ -291,6 +291,7 @@ static int max77705_get_battery_health(struct max77705_charger_data *chg,
 	case MAX77705_BATTERY_PREQUALIFICATION:
 		dev_dbg(chg->dev, "%s: battery is okay but its voltage is low(~VPQLB)\n",
 			__func__);
+		*value = POWER_SUPPLY_HEALTH_GOOD;
 		break;
 	case MAX77705_BATTERY_DEAD:
 		dev_dbg(chg->dev, "%s: battery dead\n", __func__);
@@ -606,13 +607,21 @@ static void max77705_poll_work(struct work_struct *work)
 {
 	struct max77705_charger_data *chg =
 		container_of(work, struct max77705_charger_data, poll_work.work);
-	int online = 0;
+	int online = 0, status = 0;
+	bool changed = false;
 
 	if (!max77705_get_online(chg->regmap, &online) &&
 	    online != chg->last_online) {
 		chg->last_online = online;
-		power_supply_changed(chg->psy_chg);
+		changed = true;
 	}
+	if (!max77705_get_status(chg, &status) &&
+	    status != chg->last_status) {
+		chg->last_status = status;
+		changed = true;
+	}
+	if (changed)
+		power_supply_changed(chg->psy_chg);
 	schedule_delayed_work(&chg->poll_work,
 			      msecs_to_jiffies(MAX77705_POLL_INTERVAL_MS));
 }
@@ -703,6 +712,7 @@ static int max77705_charger_probe(struct i2c_client *i2c)
 
 	if (i2c->irq <= 0) {
 		chg->last_online = -1;
+		chg->last_status = -1;
 		ret = devm_delayed_work_autocancel(dev, &chg->poll_work,
 						   max77705_poll_work);
 		if (ret)

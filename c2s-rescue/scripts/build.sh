@@ -382,6 +382,23 @@ if [ "${C2S_REQUIRE_WLAN_FW:-0}" = "1" ] && [ "${WLAN_FW_MISSING}" -ne 0 ]; then
 	exit 1
 fi
 
+# Optional Bluetooth patchram firmware (issue #31).
+# Extracted locally from stock c2s vendor.img; never committed to git.
+BT_FW_FILES=(
+	"BCM4362A2.hcd"
+	"BCM4375B1.hcd"
+)
+BT_FW_STAGED=()
+for fw_name in "${BT_FW_FILES[@]}"; do
+	fw_src="${WLAN_FW_DIR}/${fw_name}"
+	if [ -s "${fw_src}" ]; then
+		cp "${fw_src}" "${ROOT}/lib/firmware/brcm/${fw_name}"
+		chmod 0644 "${ROOT}/lib/firmware/brcm/${fw_name}"
+		BT_FW_STAGED+=("${fw_name}")
+		echo "bt firmware staged: /lib/firmware/brcm/${fw_name} src=${fw_src} size=$(stat -c %s "${fw_src}") sha256=$(sha256_of "${ROOT}/lib/firmware/brcm/${fw_name}")" | tee -a "${LOG}"
+	fi
+done
+
 # The unprivileged SSH login account.  dropbear opens
 # ~/.ssh/authorized_keys with seteuid() to the authenticating user, so the
 # rescue account needs its OWN key file - a root-owned 0600 file would be
@@ -425,6 +442,9 @@ LIST="${WORK}/cpio.list"
 	echo "dir /lib/firmware 0755 0 0"
 	echo "dir /lib/firmware/brcm 0755 0 0"
 	for fw_name in "${WLAN_FW_STAGED[@]+"${WLAN_FW_STAGED[@]}"}"; do
+		echo "file /lib/firmware/brcm/${fw_name} ${ROOT}/lib/firmware/brcm/${fw_name} 0644 0 0"
+	done
+	for fw_name in "${BT_FW_STAGED[@]+"${BT_FW_STAGED[@]}"}"; do
 		echo "file /lib/firmware/brcm/${fw_name} ${ROOT}/lib/firmware/brcm/${fw_name} 0644 0 0"
 	done
 	echo "dir /etc 0755 0 0"
