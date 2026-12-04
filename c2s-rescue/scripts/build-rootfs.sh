@@ -90,7 +90,7 @@ else
         # Mesa & GPU & Input
         libgl1-mesa-dri libegl-mesa0 libgles2 mesa-utils mesa-utils-bin libinput-bin libinput-tools grim
         # Networking & Wi-Fi & Bluetooth & Time
-        network-manager wpasupplicant iw firmware-brcm80211 bluez rfkill systemd-timesyncd
+        network-manager wpasupplicant iw wireless-regdb firmware-brcm80211 bluez rfkill systemd-timesyncd
         # Fonts
         fonts-dejavu-core fonts-lato
     )
@@ -551,6 +551,28 @@ for fw_name in BCM4362A2.hcd BCM4375B1.hcd; do
         sudo -n chown 0:0 "${MNT}/lib/firmware/brcm/${fw_name}"
     fi
 done
+
+# Upstream Linux kernel embeds sforshee/wens certs, not Debian's regdb key;
+# select the upstream regulatory.db alternative and reload after rootfs mount.
+if [ -e "${MNT}/lib/firmware/regulatory.db-upstream" ]; then
+    sudo -n chroot "${MNT}" update-alternatives --set regulatory.db /lib/firmware/regulatory.db-upstream >> "${LOG}" 2>&1 || true
+fi
+sudo -n tee "${MNT}/etc/systemd/system/c2s-regdb.service" > /dev/null <<'EOF'
+[Unit]
+Description=c2s: reload cfg80211 regulatory.db from rootfs
+After=local-fs.target
+Before=NetworkManager.service wpa_supplicant.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/iw reg reload
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo -n mkdir -p "${MNT}/etc/systemd/system/multi-user.target.wants"
+sudo -n ln -sf /etc/systemd/system/c2s-regdb.service "${MNT}/etc/systemd/system/multi-user.target.wants/c2s-regdb.service"
 
 # NetworkManager autoconnect WLAN profile (provisioned strictly at runtime; never committed)
 NM_CONN_DST="${MNT}/etc/NetworkManager/system-connections/mindstorms.nmconnection"
