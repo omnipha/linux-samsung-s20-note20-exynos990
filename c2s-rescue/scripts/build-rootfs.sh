@@ -187,6 +187,19 @@ command = "env -u WLR_RENDER_DRM_DEVICE WLR_RENDERER=pixman LIBGL_ALWAYS_SOFTWAR
 user = "rescue"
 EOF
 
+# Ensure /run/user/1000 exists before greetd starts phoc (prevents phoc segfault)
+sudo -n mkdir -p "${MNT}/var/lib/systemd/linger"
+sudo -n touch "${MNT}/var/lib/systemd/linger/rescue"
+sudo -n chmod 0644 "${MNT}/var/lib/systemd/linger/rescue"
+sudo -n chown 0:0 "${MNT}/var/lib/systemd/linger/rescue"
+
+sudo -n mkdir -p "${MNT}/etc/systemd/system/greetd.service.d"
+sudo -n tee "${MNT}/etc/systemd/system/greetd.service.d/after-runtime.conf" > /dev/null <<'EOF'
+[Unit]
+After=user-runtime-dir@1000.service
+Wants=user-runtime-dir@1000.service
+EOF
+
 # 10. Disable lock screen, idle sleep, and PIN in GNOME/Phosh
 sudo -n mkdir -p "${MNT}/etc/dconf/profile" "${MNT}/etc/dconf/db/local.d"
 sudo -n tee "${MNT}/etc/dconf/profile/user" > /dev/null <<'EOF'
@@ -248,6 +261,40 @@ WantedBy=sysinit.target
 EOF
 sudo -n mkdir -p "${MNT}/etc/systemd/system/sysinit.target.wants"
 sudo -n ln -sf /etc/systemd/system/c2s-decon-unmask.service "${MNT}/etc/systemd/system/sysinit.target.wants/c2s-decon-unmask.service"
+
+# Keep fb0 unblanked (blank=0) after greetd/phoc acquires DRM/KMS on tty1
+sudo -n tee "${MNT}/usr/local/sbin/c2s-fb-unblank" > /dev/null <<'EOF'
+#!/bin/sh
+FB_BLANK="/sys/class/graphics/fb0/blank"
+[ -w "${FB_BLANK}" ] || exit 0
+echo 0 > "${FB_BLANK}" 2>/dev/null || true
+i=0
+while [ "${i}" -lt 15 ]; do
+    if pgrep -x phoc >/dev/null 2>&1; then
+        sleep 1
+        echo 0 > "${FB_BLANK}" 2>/dev/null || true
+        exit 0
+    fi
+    sleep 1
+    i=$((i + 1))
+done
+echo 0 > "${FB_BLANK}" 2>/dev/null || true
+EOF
+sudo -n chmod 0755 "${MNT}/usr/local/sbin/c2s-fb-unblank"
+sudo -n tee "${MNT}/etc/systemd/system/c2s-fb-unblank.service" > /dev/null <<'EOF'
+[Unit]
+Description=Keep fb0 unblanked after greetd/phoc startup
+After=greetd.service
+Wants=greetd.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/c2s-fb-unblank
+RemainAfterExit=yes
+[Install]
+WantedBy=graphical.target
+EOF
+sudo -n mkdir -p "${MNT}/etc/systemd/system/graphical.target.wants"
+sudo -n ln -sf /etc/systemd/system/c2s-fb-unblank.service "${MNT}/etc/systemd/system/graphical.target.wants/c2s-fb-unblank.service"
 
 # 1440x3088 panel: scale 3 (confirmed readable by owner)
 sudo -n mkdir -p "${MNT}/etc/phosh"

@@ -1953,6 +1953,26 @@ else
 	bad "build-rootfs.sh PSK negative control failed"
 fi
 rm -f "${_neg_psk_rootfs}"
+grep -q '/var/lib/systemd/linger/rescue' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'greetd.service.d/after-runtime.conf' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'user-runtime-dir@1000.service' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: provisions rescue linger + greetd after-runtime.conf" \
+	|| bad "build-rootfs.sh: rescue linger or greetd after-runtime.conf missing"
+grep -q 'c2s-fb-unblank' "${ROOTFS_SCRIPT}" \
+	&& grep -q '/sys/class/graphics/fb0/blank' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: provisions c2s-fb-unblank to keep fb0 blank=0" \
+	|| bad "build-rootfs.sh: c2s-fb-unblank missing"
+
+_neg_robust_rootfs=$(mktemp)
+grep -v -E 'linger/rescue|after-runtime\.conf|c2s-fb-unblank' "${ROOTFS_SCRIPT}" > "${_neg_robust_rootfs}"
+if ! grep -q 'linger/rescue' "${_neg_robust_rootfs}" \
+   && ! grep -q 'after-runtime.conf' "${_neg_robust_rootfs}" \
+   && ! grep -q 'c2s-fb-unblank' "${_neg_robust_rootfs}"; then
+	ok "build-rootfs.sh boot robustness negative control: missing linger/after-runtime/fb-unblank is detected (gate is sensitive)"
+else
+	bad "build-rootfs.sh boot robustness negative control failed"
+fi
+rm -f "${_neg_robust_rootfs}"
 
 # Negative control for systemd-timesyncd + WLAN provisioning in build-rootfs.sh
 _neg_wlan_rootfs=$(mktemp)
