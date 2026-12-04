@@ -202,9 +202,17 @@ static int exynos_usi_configure(struct exynos_usi *usi)
 {
 	int ret;
 
-	ret = exynos_usi_set_sw_conf(usi, usi->mode);
-	if (ret)
-		return ret;
+	/*
+	 * The SW_CONF mode is only written when a sysreg is provided. On the
+	 * CS35L41 amp bus the bootloader already leaves the channel in I2C mode
+	 * and its sysreg offset is omitted, so the wrapper only performs the
+	 * USI_CON reset via exynos_usi_enable().
+	 */
+	if (usi->sysreg) {
+		ret = exynos_usi_set_sw_conf(usi, usi->mode);
+		if (ret)
+			return ret;
+	}
 
 	if (usi->data->ver == USI_VER1)
 		ret = clk_bulk_prepare_enable(usi->data->num_clks,
@@ -258,8 +266,13 @@ static int exynos_usi_parse_dt(struct device_node *np, struct exynos_usi *usi)
 
 	usi->sysreg = syscon_regmap_lookup_by_phandle_args(np, "samsung,sysreg",
 							   1, &usi->sw_conf);
-	if (IS_ERR(usi->sysreg))
-		return PTR_ERR(usi->sysreg);
+	if (IS_ERR(usi->sysreg)) {
+		if (PTR_ERR(usi->sysreg) == -ENOENT ||
+		    PTR_ERR(usi->sysreg) == -ENODEV)
+			usi->sysreg = NULL;
+		else
+			return PTR_ERR(usi->sysreg);
+	}
 
 	usi->clkreq_on = of_property_read_bool(np, "samsung,clkreq-on");
 

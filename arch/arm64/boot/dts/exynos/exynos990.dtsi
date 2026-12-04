@@ -218,6 +218,22 @@
 		clock-output-names = "gpu_clk";
 	};
 
+	amp_va: regulator-amp-va {
+		compatible = "regulator-fixed";
+		regulator-name = "cs35l41-va";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+	};
+
+	amp_vp: regulator-amp-vp {
+		compatible = "regulator-fixed";
+		regulator-name = "cs35l41-vp";
+		regulator-min-microvolt = <3800000>;
+		regulator-max-microvolt = <3800000>;
+		regulator-always-on;
+	};
+
 	firmware {
 		acpm_ipc: power-management {
 			compatible = "samsung,exynos990-acpm-ipc";
@@ -759,6 +775,39 @@
 				pinctrl-names = "default";
 				pinctrl-0 = <&hsi2c7_bus>;
 				status = "okay";
+			};
+		};
+
+		/*
+		 * Speaker-amp I2C bus (hsi2c@10680000, PERIC0 TOP1 index 8 on gpp4-2/3)
+		 * behind USI_I2C (usi@106800c0). Bootloader leaves SW_CONF in I2C mode;
+		 * omitting samsung,sysreg lets exynos-usi clear USI_CON reset only.
+		 */
+		amp_usi: usi@106800c0 {
+			compatible = "samsung,exynos850-usi";
+			reg = <0x106800c0 0x20>;
+			ranges;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_PCLK_8>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_IPCLK_8>;
+			clock-names = "pclk", "ipclk";
+			samsung,mode = <3>; /* USI_V2_I2C */
+			samsung,clkreq-on;
+			status = "disabled";
+
+			amp_i2c: i2c@10680000 {
+				compatible = "samsung,exynosautov9-hsi2c";
+				reg = <0x10680000 0xc0>;
+				interrupts = <GIC_SPI 414 IRQ_TYPE_LEVEL_HIGH>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_IPCLK_8>,
+					 <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_PCLK_8>;
+				clock-names = "hsi2c", "hsi2c_pclk";
+				pinctrl-names = "default";
+				pinctrl-0 = <&hsi2c31_bus>;
+				status = "disabled";
 			};
 		};
 
