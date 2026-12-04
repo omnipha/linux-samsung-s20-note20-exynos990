@@ -581,6 +581,18 @@
 };
 
 /*
+ * c2s battery characteristics from stock DTBO entry_7 (hw_rev 23):
+ * chg_float_voltage = 0x1144 (4420 mV), battery_full_capacity = 0x1194 (4500 mAh).
+ */
+/ {
+	c2s_battery: battery-cell {
+		compatible = "simple-battery";
+		voltage-max-design-microvolt = <4420000>;
+		charge-full-design-microamp-hours = <4500000>;
+	};
+};
+
+/*
  * MAX77705 ModelGauge m5 fuel gauge on HSI2C7 (0x36), issue #30 step C.
  * Hardware-evidenced shunt: maxim,rsns-microohm = <5000> (DesignCap=0x0fdc ->
  * 4060 mAh, ICHGTerm=0x0830 -> 655 mA matching stock full_check_current_1st,
@@ -592,6 +604,13 @@
 		compatible = "maxim,max17050";
 		reg = <0x36>;
 		maxim,rsns-microohm = <5000>;
+		power-supplies = <&c2s_charger>;
+	};
+
+	c2s_charger: charger@69 {
+		compatible = "maxim,max77705-charger";
+		reg = <0x69>;
+		monitored-battery = <&c2s_battery>;
 	};
 };
 

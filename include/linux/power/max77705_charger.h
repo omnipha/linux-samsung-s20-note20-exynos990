@@ -187,7 +187,9 @@ struct max77705_charger_data {
 	struct power_supply_battery_info *bat_info;
 	struct workqueue_struct *wqueue;
 	struct work_struct	chgin_work;
+	struct delayed_work	poll_work;
 	struct power_supply	*psy_chg;
+	int			last_online;
 };
 
 #endif /* __MAX77705_CHARGER_H */
