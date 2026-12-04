@@ -89,8 +89,8 @@ else
         phosh phoc squeekboard phosh-mobile-tweaks gnome-session-bin gnome-settings-daemon greetd
         # Mesa & GPU & Input
         libgl1-mesa-dri libegl-mesa0 libgles2 mesa-utils mesa-utils-bin libinput-bin libinput-tools grim
-        # Networking & Wi-Fi
-        network-manager wpasupplicant iw firmware-brcm80211
+        # Networking & Wi-Fi & Time
+        network-manager wpasupplicant iw firmware-brcm80211 systemd-timesyncd
         # Fonts
         fonts-dejavu-core fonts-lato
     )
@@ -338,6 +338,58 @@ sudo -n tee "${MNT}/etc/NetworkManager/conf.d/10-unmanaged-usb.conf" > /dev/null
 unmanaged-devices=interface-name:ncm*;interface-name:rndis*;interface-name:usb*;interface-name:enx*
 EOF
 
+# BCM4375 WLAN firmware & NVRAM (gitignored local inputs, never committed)
+WLAN_FW_DIR="${C2S_WLAN_FW_DIR:-${RESCUE_DIR}/firmware/c2s}"
+WLAN_FW_MISSING=0
+sudo -n mkdir -p "${MNT}/lib/firmware/brcm"
+for fw_name in brcmfmac4375b1-pcie.bin brcmfmac4375b1-pcie.clm_blob brcmfmac4375b1-pcie.txt; do
+    fw_src="${WLAN_FW_DIR}/${fw_name}"
+    if [ -s "${fw_src}" ]; then
+        sudo -n cp "${fw_src}" "${MNT}/lib/firmware/brcm/${fw_name}"
+        sudo -n chmod 0644 "${MNT}/lib/firmware/brcm/${fw_name}"
+        sudo -n chown 0:0 "${MNT}/lib/firmware/brcm/${fw_name}"
+    else
+        WLAN_FW_MISSING=1
+        echo "NOTE: rootfs WLAN firmware input missing at ${fw_src}" >> "${LOG}"
+    fi
+done
+if [ "${C2S_REQUIRE_WLAN_FW:-0}" = "1" ] && [ "${WLAN_FW_MISSING}" -ne 0 ]; then
+    echo "ERROR: C2S_REQUIRE_WLAN_FW=1 and required WLAN firmware input(s) missing in ${WLAN_FW_DIR}" >&2
+    exit 1
+fi
+
+# NetworkManager autoconnect WLAN profile (provisioned strictly at runtime; never committed)
+NM_CONN_DST="${MNT}/etc/NetworkManager/system-connections/mindstorms.nmconnection"
+NM_HOST_PROFILE="${C2S_NM_HOST_PROFILE:-netplan-wlan0-MINDSTORMS}"
+sudo -n mkdir -p "${MNT}/etc/NetworkManager/system-connections"
+sudo -n chmod 0755 "${MNT}/etc/NetworkManager/system-connections"
+NM_PROVISIONED=0
+if [ -n "${C2S_NM_CONNECTION_FILE:-}" ] && [ -r "${C2S_NM_CONNECTION_FILE}" ]; then
+    sudo -n cp "${C2S_NM_CONNECTION_FILE}" "${NM_CONN_DST}"
+    sudo -n chmod 0600 "${NM_CONN_DST}"
+    sudo -n chown 0:0 "${NM_CONN_DST}"
+    NM_PROVISIONED=1
+elif command -v nmcli >/dev/null 2>&1 && nmcli -t -f NAME connection show 2>/dev/null | grep -Fxq "${NM_HOST_PROFILE}"; then
+    _nm_ssid=$(nmcli -s -g 802-11-wireless.ssid connection show "${NM_HOST_PROFILE}" 2>/dev/null || true)
+    _nm_psk=$(sudo -n nmcli -s -g 802-11-wireless-security.psk connection show "${NM_HOST_PROFILE}" 2>/dev/null || true)
+    if [ -n "${_nm_ssid}" ] && [ -n "${_nm_psk}" ]; then
+        printf '[connection]\nid=mindstorms\ntype=wifi\ninterface-name=wlp1s0\nautoconnect=true\n\n[wifi]\nmode=infrastructure\nssid=%s\n\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n[ipv4]\nmethod=auto\ndhcp-hostname=mb008\n\n[ipv6]\nmethod=auto\n' \
+            "${_nm_ssid}" "${_nm_psk}" | sudo -n tee "${NM_CONN_DST}" > /dev/null
+        sudo -n chmod 0600 "${NM_CONN_DST}"
+        sudo -n chown 0:0 "${NM_CONN_DST}"
+        NM_PROVISIONED=1
+    fi
+    unset _nm_ssid _nm_psk
+fi
+if [ "${NM_PROVISIONED}" -eq 1 ]; then
+    echo "NM WLAN autoconnect profile installed (mode 0600, interface-name=wlp1s0)" >> "${LOG}"
+elif [ "${C2S_REQUIRE_NM_PROFILE:-0}" = "1" ]; then
+    echo "ERROR: C2S_REQUIRE_NM_PROFILE=1 and no runtime NM profile available" >&2
+    exit 1
+else
+    echo "NOTE: no runtime NM WLAN profile provided; skipping mindstorms.nmconnection" >> "${LOG}"
+fi
+
 # Ensure /run/sshd is created with proper permissions before sshd starts
 sudo -n mkdir -p "${MNT}/etc/systemd/system/ssh.service.d"
 sudo -n tee "${MNT}/etc/systemd/system/ssh.service.d/10-runtime-dir.conf" > /dev/null <<'EOF'
@@ -377,8 +429,9 @@ EOF
 fi
 
 # Enable services in chroot
-sudo -n chroot "${MNT}" systemctl enable ssh.service ssh.socket greetd.service c2s-gadget.service >> "${LOG}" 2>&1 || true
+sudo -n chroot "${MNT}" systemctl enable ssh.service ssh.socket greetd.service c2s-gadget.service systemd-timesyncd.service >> "${LOG}" 2>&1 || true
 sudo -n mkdir -p "${MNT}/etc/systemd/system/graphical.target.wants" "${MNT}/etc/systemd/system/getty.target.wants" "${MNT}/etc/systemd/system/multi-user.target.wants" "${MNT}/etc/systemd/system/sysinit.target.wants"
+sudo -n ln -sf /usr/lib/systemd/system/systemd-timesyncd.service "${MNT}/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service"
 sudo -n ln -sf /usr/lib/systemd/system/greetd.service "${MNT}/etc/systemd/system/display-manager.service"
 sudo -n ln -sf /usr/lib/systemd/system/greetd.service "${MNT}/etc/systemd/system/graphical.target.wants/display-manager.service"
 sudo -n ln -sf /usr/lib/systemd/system/greetd.service "${MNT}/etc/systemd/system/graphical.target.wants/greetd.service"

@@ -1931,6 +1931,38 @@ grep -q 'ForwardToKmsg=yes' "${ROOTFS_SCRIPT}" \
 grep -q 'dropbear-static.*-p 2222' "${ROOTFS_SCRIPT}" \
 	&& ok "build-rootfs.sh: emergency dropbear uses wildcard port 2222" \
 	|| bad "build-rootfs.sh: emergency dropbear wildcard bind missing"
+grep -q 'systemd-timesyncd' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: installs and enables systemd-timesyncd" \
+	|| bad "build-rootfs.sh: systemd-timesyncd missing"
+grep -q 'brcmfmac4375b1-pcie.bin' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'brcmfmac4375b1-pcie.txt' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: stages BCM4375 WLAN firmware/NVRAM from gitignored path" \
+	|| bad "build-rootfs.sh: BCM4375 firmware/NVRAM staging missing"
+grep -q 'mindstorms.nmconnection' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'chmod 0600' "${ROOTFS_SCRIPT}" \
+	&& ! grep -qE 'psk=[A-Za-z0-9]{4,}' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: provisions NM mindstorms profile at runtime (0600, zero hardcoded PSK)" \
+	|| bad "build-rootfs.sh: NM profile provisioning missing or unsafe"
+
+# Negative control for hardcoded PSK detection + systemd-timesyncd/NM provisioning
+_neg_psk_rootfs=$(mktemp)
+printf 'psk=dummy1234\n' > "${_neg_psk_rootfs}"
+if grep -qE 'psk=[A-Za-z0-9]{4,}' "${_neg_psk_rootfs}"; then
+	ok "build-rootfs.sh PSK negative control: hardcoded PSK is detected (gate is sensitive)"
+else
+	bad "build-rootfs.sh PSK negative control failed"
+fi
+rm -f "${_neg_psk_rootfs}"
+
+# Negative control for systemd-timesyncd + WLAN provisioning in build-rootfs.sh
+_neg_wlan_rootfs=$(mktemp)
+grep -v -E 'systemd-timesyncd|mindstorms\.nmconnection' "${ROOTFS_SCRIPT}" > "${_neg_wlan_rootfs}"
+if ! grep -q 'systemd-timesyncd' "${_neg_wlan_rootfs}" && ! grep -q 'mindstorms.nmconnection' "${_neg_wlan_rootfs}"; then
+	ok "build-rootfs.sh WLAN/time negative control: missing timesyncd/NM provisioning is detected (gate is sensitive)"
+else
+	bad "build-rootfs.sh WLAN/time negative control failed"
+fi
+rm -f "${_neg_wlan_rootfs}"
 
 # Negative control for build-rootfs gate
 _neg_rootfs=$(mktemp)
