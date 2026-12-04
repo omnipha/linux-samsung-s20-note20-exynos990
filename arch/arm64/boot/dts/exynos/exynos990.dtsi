@@ -686,6 +686,36 @@
 			};
 		};
 
+		/* MAX77705 PMIC / Fuel-Gauge bus: HSI2C7 @0x105C0000 behind USI7 (PERIC0).
+		 * Derived from stock c2s DTB/DTBO: sysreg_peric0 + 0x1020 (usi7),
+		 * GIC_SPI 404 (0x194), pins gpp1-6/7 (hsi2c7_bus, func 3).
+		 */
+		usi_pmic: usi@105c00c0 {
+			compatible = "samsung,exynos850-usi";
+			reg = <0x105c00c0 0x20>;
+			ranges;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			clocks = <&tsp_i2c_clk>, <&tsp_i2c_clk>;
+			clock-names = "pclk", "ipclk";
+			samsung,sysreg = <&sysreg_peric0 0x1020>;
+			samsung,mode = <3>; /* USI_V2_I2C */
+			status = "okay";
+
+			hsi2c_pmic: i2c@105c0000 {
+				compatible = "samsung,exynosautov9-hsi2c";
+				reg = <0x105c0000 0xc0>;
+				interrupts = <GIC_SPI 404 IRQ_TYPE_LEVEL_HIGH>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				clocks = <&tsp_i2c_clk>, <&tsp_i2c_clk>;
+				clock-names = "hsi2c", "hsi2c_pclk";
+				pinctrl-names = "default";
+				pinctrl-0 = <&hsi2c7_bus>;
+				status = "okay";
+			};
+		};
+
 		pd_g3d: power-domain@15862200 {
 			compatible = "samsung,exynos990-pd";
 			reg = <0x15862200 0x20>;

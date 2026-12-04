@@ -2957,6 +2957,65 @@ check "usi_dp usi@105900c0 present" \
 	grep -q "usi@105900c0" "${DTB_TXT}"
 check "usi_touch usi@108d00c0 present" \
 	grep -q "usi@108d00c0" "${DTB_TXT}"
+check "usi_pmic usi@105c00c0 present" \
+	grep -q "usi@105c00c0" "${DTB_TXT}"
+check "hsi2c_pmic i2c@105c0000 present" \
+	grep -q "i2c@105c0000" "${DTB_TXT}"
+check "hsi2c7-bus-pins present" \
+	grep -q "hsi2c7-bus-pins" "${DTB_TXT}"
+_check_hsi2c7() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+nodes = {n.path: n for n in root.walk()}
+usi = nodes.get('/soc@0/usi@105c00c0')
+i2c = nodes.get('/soc@0/usi@105c00c0/i2c@105c0000')
+anchor = nodes.get('/hsi2c@105C0000')
+if not usi or not i2c or not anchor:
+    print('missing node: usi=%s i2c=%s anchor=%s' % (bool(usi), bool(i2c), bool(anchor)))
+    sys.exit(1)
+if fdt.s(usi.prop('status')) != 'okay' or fdt.s(i2c.prop('status')) != 'okay':
+    print('usi/i2c status not okay')
+    sys.exit(1)
+if fdt.cells(usi.prop('samsung,mode')) != [3]:
+    print('usi mode != 3')
+    sys.exit(1)
+sysreg = fdt.cells(usi.prop('samsung,sysreg'))
+if len(sysreg) != 2 or sysreg[1] != 0x1020:
+    print('usi sysreg offset != 0x1020: %s' % (sysreg,))
+    sys.exit(1)
+if fdt.cells(i2c.prop('interrupts')) != [0, 404, 4]:
+    print('i2c interrupts != <0 404 4>: %s' % (fdt.cells(i2c.prop('interrupts')),))
+    sys.exit(1)
+if anchor.prop('compatible') is not None:
+    print('root anchor /hsi2c@105C0000 still has compatible')
+    sys.exit(1)
+print('OK usi_pmic+hsi2c_pmic (sysreg 0x1020, SPI 404, anchor compatible deleted)')
+PYEOF
+}
+_hsi2c7_out=$(_check_hsi2c7 "${DTB}" 2>&1) && \
+	ok "DT HSI2C7 bus gate (issue #30 step A): ${_hsi2c7_out}" || \
+	bad "DT HSI2C7 bus gate (issue #30 step A) failed: ${_hsi2c7_out}"
+_neg_hsi2c7_dts=$(mktemp)
+_neg_hsi2c7_dtb=$(mktemp)
+python3 - "${DTB_TXT}" "${_neg_hsi2c7_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return re.sub(r'status\s*=\s*"okay";', 'status = "disabled";', m.group(0), count=1)
+out, n = re.subn(r'usi@105c00c0\s*\{[^}]*status\s*=\s*"okay";', repl, txt, count=1)
+assert n == 1
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_hsi2c7_dtb}" "${_neg_hsi2c7_dts}" 2>/dev/null
+if _check_hsi2c7 "${_neg_hsi2c7_dtb}" >/dev/null 2>&1; then
+	bad "DT HSI2C7 negative control failed: disabled usi@105c00c0 was not rejected"
+else
+	ok "DT HSI2C7 negative control: disabled usi@105c00c0 is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_hsi2c7_dts}" "${_neg_hsi2c7_dtb}"
 check "s2dos05 pmic present" \
 	grep -q "samsung,s2dos05" "${DTB_TXT}"
 check "touchscreen s6sy761 present" \
