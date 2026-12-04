@@ -177,7 +177,7 @@ static int max77705_get_charge_type(struct max77705_charger_data *chg, int *val)
 
 	regmap_field_read(chg->rfield[MAX77705_CHG_EN], &chg_en);
 	if (!chg_en) {
-		*val = POWER_SUPPLY_CHARGE_TYPE_NONE;
+		*val = POWER_SUPPLY_STATUS_NOT_CHARGING;
 		return 0;
 	}
 
@@ -205,7 +205,7 @@ static int max77705_get_status(struct max77705_charger_data *chg, int *val)
 
 	regmap_field_read(chg->rfield[MAX77705_CHG_EN], &chg_en);
 	if (!chg_en) {
-		*val = POWER_SUPPLY_CHARGE_TYPE_NONE;
+		*val = POWER_SUPPLY_STATUS_NOT_CHARGING;
 		return 0;
 	}
 
@@ -596,13 +596,34 @@ err:
 
 }
 
+#define MAX77705_POLL_INTERVAL_MS 5000
+
+/*
+ * Run without a PMIC IRQ when standalone on HSI2C7 (no MFD to demux the
+ * shared MAX77705 interrupt): poll CHGIN_OK and notify on transitions.
+ */
+static void max77705_poll_work(struct work_struct *work)
+{
+	struct max77705_charger_data *chg =
+		container_of(work, struct max77705_charger_data, poll_work.work);
+	int online = 0;
+
+	if (!max77705_get_online(chg->regmap, &online) &&
+	    online != chg->last_online) {
+		chg->last_online = online;
+		power_supply_changed(chg->psy_chg);
+	}
+	schedule_delayed_work(&chg->poll_work,
+			      msecs_to_jiffies(MAX77705_POLL_INTERVAL_MS));
+}
+
 static int max77705_charger_probe(struct i2c_client *i2c)
 {
 	struct power_supply_config pscfg = {};
 	struct max77705_charger_data *chg;
 	struct regmap_irq_chip *chip_desc;
 	struct device *dev;
-	struct regmap_irq_chip_data *irq_data;
+	struct regmap_irq_chip_data *irq_data = NULL;
 	int ret;
 
 	dev = &i2c->dev;
@@ -640,41 +661,55 @@ static int max77705_charger_probe(struct i2c_client *i2c)
 	if (IS_ERR(chg->psy_chg))
 		return PTR_ERR(chg->psy_chg);
 
-	ret = devm_regmap_add_irq_chip(chg->dev, chg->regmap, i2c->irq,
-					IRQF_ONESHOT, 0,
-					chip_desc, &irq_data);
-	if (ret)
-		return dev_err_probe(dev, ret, "failed to add irq chip\n");
+	if (i2c->irq > 0) {
+		ret = devm_regmap_add_irq_chip(chg->dev, chg->regmap, i2c->irq,
+						IRQF_ONESHOT, 0,
+						chip_desc, &irq_data);
+		if (ret)
+			return dev_err_probe(dev, ret, "failed to add irq chip\n");
 
-	chg->wqueue = devm_alloc_ordered_workqueue(dev, "%s", 0, dev_name(dev));
-	if (!chg->wqueue)
-		return -ENOMEM;
+		chg->wqueue = devm_alloc_ordered_workqueue(dev, "%s", 0, dev_name(dev));
+		if (!chg->wqueue)
+			return -ENOMEM;
 
-	ret = devm_work_autocancel(dev, &chg->chgin_work, max77705_chgin_isr_work);
-	if (ret)
-		return dev_err_probe(dev, ret, "failed to initialize interrupt work\n");
+		ret = devm_work_autocancel(dev, &chg->chgin_work, max77705_chgin_isr_work);
+		if (ret)
+			return dev_err_probe(dev, ret, "failed to initialize interrupt work\n");
+	}
 
 	ret = max77705_charger_initialize(chg);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to initialize charger IC\n");
 
-	ret = devm_request_threaded_irq(dev, regmap_irq_get_virq(irq_data, MAX77705_CHGIN_I),
-					NULL, max77705_chgin_irq,
-					IRQF_TRIGGER_NONE,
-					"chgin-irq", chg);
-	if (ret)
-		return ret;
+	if (i2c->irq > 0) {
+		ret = devm_request_threaded_irq(dev, regmap_irq_get_virq(irq_data, MAX77705_CHGIN_I),
+						NULL, max77705_chgin_irq,
+						IRQF_TRIGGER_NONE,
+						"chgin-irq", chg);
+		if (ret)
+			return ret;
 
-	ret = devm_request_threaded_irq(dev, regmap_irq_get_virq(irq_data, MAX77705_AICL_I),
-					NULL, max77705_aicl_irq,
-					IRQF_TRIGGER_NONE,
-					"aicl-irq", chg);
-	if (ret)
-		return ret;
+		ret = devm_request_threaded_irq(dev, regmap_irq_get_virq(irq_data, MAX77705_AICL_I),
+						NULL, max77705_aicl_irq,
+						IRQF_TRIGGER_NONE,
+						"aicl-irq", chg);
+		if (ret)
+			return ret;
+	}
 
 	ret = max77705_charger_enable(chg);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to enable charge\n");
+
+	if (i2c->irq <= 0) {
+		chg->last_online = -1;
+		ret = devm_delayed_work_autocancel(dev, &chg->poll_work,
+						   max77705_poll_work);
+		if (ret)
+			return ret;
+		schedule_delayed_work(&chg->poll_work,
+				      msecs_to_jiffies(MAX77705_POLL_INTERVAL_MS));
+	}
 
 	return devm_add_action_or_reset(dev, max77705_charger_disable, chg);
 }

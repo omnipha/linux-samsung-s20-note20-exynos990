@@ -73,7 +73,7 @@ for s in ARCH_EXYNOS USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_RNDIS
          PHY_SAMSUNG_UFS EFI_PARTITION PARTITION_ADVANCED POWER_RESET \
          REBOOT_MODE SYSCON_REBOOT_MODE \
          MAILBOX EXYNOS_MBOX EXYNOS_ACPM_PROTOCOL REGULATOR_S2MPS19_ACPM \
-         I2C I2C_CHARDEV I2C_EXYNOS5 EXYNOS_USI BATTERY_MAX17042 REGULATOR_S2DOS05 \
+         I2C I2C_CHARDEV I2C_EXYNOS5 EXYNOS_USI BATTERY_MAX17042 CHARGER_MAX77705 REGULATOR_S2DOS05 \
          INPUT_TOUCHSCREEN TOUCHSCREEN_S6SY761 \
          DRM DRM_SIMPLEDRM DRM_FBDEV_EMULATION DRM_PANFROST \
          EXT4_FS EXT4_FS_POSIX_ACL CGROUPS CGROUP_PIDS CGROUP_DEVICE \
@@ -166,6 +166,17 @@ if printf '%s\n' "${_neg_fg_out}" | grep -q "FAIL: CONFIG_BATTERY_MAX17042"; the
 	ok "CONFIG_BATTERY_MAX17042 negative control: unset symbol is rejected (gate is sensitive)"
 else
 	bad "CONFIG_BATTERY_MAX17042 negative control failed: ${_neg_fg_out}"
+fi
+# Negative control for CONFIG_CHARGER_MAX77705 gate (issue #14):
+_neg_chg_cfg=$(mktemp)
+grep -v "^CONFIG_CHARGER_MAX77705=" "${CONFIG}" > "${_neg_chg_cfg}"
+echo "# CONFIG_CHARGER_MAX77705 is not set" >> "${_neg_chg_cfg}"
+_neg_chg_out=$(CONFIG="${_neg_chg_cfg}" require_cfg CHARGER_MAX77705 y)
+rm -f "${_neg_chg_cfg}"
+if printf '%s\n' "${_neg_chg_out}" | grep -q "FAIL: CONFIG_CHARGER_MAX77705"; then
+	ok "CONFIG_CHARGER_MAX77705 negative control: unset symbol is rejected (gate is sensitive)"
+else
+	bad "CONFIG_CHARGER_MAX77705 negative control failed: ${_neg_chg_out}"
 fi
 # Negative control for CONFIG_REGULATOR_S2DOS05 gate:
 _neg_s2dos05_cfg=$(mktemp)
@@ -3064,6 +3075,53 @@ else
 	ok "DT fuelgauge@36 negative control: missing maxim,rsns-microohm is rejected (gate is sensitive)"
 fi
 rm -f "${_neg_fg_dts}" "${_neg_fg_dtb}"
+_check_charger() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+nodes = {n.path: n for n in root.walk()}
+chg = nodes.get('/soc@0/usi@105c00c0/i2c@105c0000/charger@69')
+bat = nodes.get('/battery-cell')
+fg = nodes.get('/soc@0/usi@105c00c0/i2c@105c0000/fuelgauge@36')
+if not chg or not bat or not fg:
+    print('missing node: chg=%s bat=%s fg=%s' % (bool(chg), bool(bat), bool(fg)))
+    sys.exit(1)
+if fdt.s(chg.prop('compatible')) != 'maxim,max77705-charger':
+    print('charger compatible != maxim,max77705-charger')
+    sys.exit(1)
+if fdt.cells(chg.prop('reg')) != [0x69]:
+    print('charger reg != <0x69>')
+    sys.exit(1)
+if chg.prop('monitored-battery') is None:
+    print('charger missing monitored-battery')
+    sys.exit(1)
+if fg.prop('power-supplies') is None:
+    print('fuelgauge missing power-supplies')
+    sys.exit(1)
+if fdt.s(bat.prop('compatible')) != 'simple-battery':
+    print('battery-cell compatible != simple-battery')
+    sys.exit(1)
+if fdt.cells(bat.prop('voltage-max-design-microvolt')) != [4420000]:
+    print('voltage-max-design-microvolt != <4420000>')
+    sys.exit(1)
+print('OK charger@69 + battery-cell (4420 mV, monitored-battery, power-supplies)')
+PYEOF
+}
+_chg_out=$(_check_charger "${DTB}" 2>&1) && \
+	ok "DT charger@69 gate (issue #14): ${_chg_out}" || \
+	bad "DT charger@69 gate (issue #14) failed: ${_chg_out}"
+_neg_chg_dts=$(mktemp)
+_neg_chg_dtb=$(mktemp)
+grep -v "voltage-max-design-microvolt" "${DTB_TXT}" > "${_neg_chg_dts}"
+dtc -I dts -O dtb -o "${_neg_chg_dtb}" "${_neg_chg_dts}" 2>/dev/null
+if _check_charger "${_neg_chg_dtb}" >/dev/null 2>&1; then
+	bad "DT charger@69 negative control failed: missing voltage-max-design-microvolt was not rejected"
+else
+	ok "DT charger@69 negative control: missing voltage-max-design-microvolt is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_chg_dts}" "${_neg_chg_dtb}"
 check "s2dos05 pmic present" \
 	grep -q "samsung,s2dos05" "${DTB_TXT}"
 check "touchscreen s6sy761 present" \
