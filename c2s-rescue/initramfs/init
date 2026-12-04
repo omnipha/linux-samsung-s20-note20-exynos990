@@ -96,6 +96,14 @@ CONSOLE_PID=""
 
 start_dropbear() {
     log "dropbear start"
+    mkdir -p /etc/dropbear
+    if [ ! -f /etc/dropbear/dropbear_ed25519_host_key ] && [ -x /usr/bin/dropbearkey ]; then
+        dropbearkey -t ed25519 -f /etc/dropbear/dropbear_ed25519_host_key >/dev/null 2>&1 || true
+    fi
+    if [ -f /etc/dropbear/dropbear_ed25519_host_key ] && [ -x /usr/bin/dropbearkey ]; then
+        _hk_pub=$(dropbearkey -y -f /etc/dropbear/dropbear_ed25519_host_key 2>/dev/null | grep '^ssh-ed25519 ' || true)
+        [ -n "${_hk_pub}" ] && log "dropbear hostkey: ${_hk_pub}"
+    fi
     # -R: generate host keys on first start (none are shipped in the image)
     # -p: bound to the USB addresses only, never 0.0.0.0
     # -F: stay in the foreground so PID 1 can supervise the process
@@ -230,6 +238,22 @@ scan_storage() {
 }
 scan_storage
 
+# ------------------------------------------------------------- PCIe / WLAN
+# Post-USB-SSH bounded activation of Exynos990 PCIe0 stages 1..7 (issue #11).
+# USB gadget (ttyGS0, NCM/RNDIS) and dropbear SSH are already started above,
+# so any PCIe failure stops visibly without compromising the rescue channel.
+if [ "${RESCUE_PCIE_AUTO:-1}" = "1" ] && [ -x /usr/sbin/c2s-pcie-init ]; then
+    log "pcie: starting post-USB-SSH PCIe0 activation (target=7, timeout=${RESCUE_PCIE_TIMEOUT:-15}s)"
+    if timeout "${RESCUE_PCIE_TIMEOUT:-15}" /usr/sbin/c2s-pcie-init; then
+        log "pcie: post-USB-SSH PCIe0 activation succeeded"
+    else
+        _pcie_rc=$?
+        log "pcie: post-USB-SSH PCIe0 activation failed (rc=${_pcie_rc}); rescue USB/SSH unaffected"
+    fi
+else
+    log "pcie: automatic post-USB-SSH activation skipped (RESCUE_PCIE_AUTO=${RESCUE_PCIE_AUTO:-0})"
+fi
+
 # ------------------------------------------------------------- switch_root
 try_switch_root() {
     local target="/dev/block/by-name/userdata"
@@ -342,19 +366,19 @@ boot_menu() {
         try_switch_root
         return 0
     fi
-    mode=$(rescue-menu 2>>/dev/kmsg)
+    mode=$(RESCUE_MENU_TIMEOUT="${RESCUE_MENU_TIMEOUT:-5}" rescue-menu 2>>/dev/kmsg)
     case "$mode" in
         telnet)
             : > /etc/enable-telnet
             RESCUE_ENABLE_TELNET=1
             log "boot menu: telnet mode selected (USB-only, until rescue-telnet disarm)"
             ;;
-        rootfs)
-            log "boot menu: rootfs mode selected (explicit trigger); attempting switch_root"
-            try_switch_root
+        rescue)
+            log "boot menu: rescue mode selected (explicit; staying in initramfs)"
             ;;
         *)
-            log "boot menu: rescue mode selected (default; staying in initramfs)"
+            log "boot menu: rootfs mode selected (default); attempting switch_root"
+            try_switch_root
             ;;
     esac
 }

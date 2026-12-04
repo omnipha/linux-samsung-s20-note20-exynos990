@@ -2553,3 +2553,224 @@ AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FD
 * Negative controls verified for all gates.
 * `prove-authorized-keys.sh`: PASS (matches operator key fingerprint).
 * Unproven on device: awaiting coordinator hardware test (Debian 13 SSH >5 min + panfrost active without soft-reset timeout).
+
+---
+
+## Candidate diag29c (Issue #11, Stage a3): Post-SSH Staged Exynos990 PCIe0 Bring-Up
+
+### Objective
+Build on `origin/main` (`5a469345eb68`, preserving `build-rootfs.sh` software rendering default, `pd_g3d` always-on, `ramoops@eb308000`, USB SSH, sudo, and partition policy) plus the Exynos990 PCIe0 foundation from PR #26 (`diag29b`), while addressing the boot-safety and driver ordering gaps identified in host review:
+1. **Stage 0 (boot default, inert before USB gadget / SSH)**:
+   - `exynos_pcie_probe()` maps `elbi`, `phy`, `pcs`, `cmu`, `dbi` (`pci->dbi_phys_addr` set) and looks up `sysreg_hsi1` / `pmu` syscons with zero MMIO reads/writes.
+   - Acquires `clks` via `devm_clk_bulk_get_all()` without enabling `CLK_GOUT_CMU_HSI1_PCIE`.
+   - Acquires `vpcie-supply` (`wlan_power`) via `devm_regulator_get_optional(dev, "vpcie")` without enabling it (`wlan-enable` remains LOW at boot; no `regulator-boot-on`/`regulator-always-on`).
+   - Uses `pinctrl-names = "active";` (omitting `"default"`) in `exynos990-c2s.dts` so `pinctrl_bind_pins()` does not drive `gpf0-1` (`PERST`) as `OUTPUT` before SSH; `probe` looks up `"active"` without selecting it and gets `reset-gpios` with `GPIOD_ASIS`.
+   - Exposes root-only (`0600`/`0400` + `CAP_SYS_ADMIN`) `/sys/bus/platform/devices/133b0000.pcie/stage` and `status`, logging `"Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)"`.
+2. **Sequential, non-automatic post-SSH stages (`1..4`, one step per write)**:
+   - **Stage 1 (`0 -> 1`)**: Enables `vpcie-supply` (`WL_REG_ON` / `gpb0-4` HIGH). Reversible back to `0` (`1 -> 0` disables `vpcie`).
+   - **Stage 2 (`1 -> 2`)**: Selects `"active"` pinctrl (`pcie0_clkreq`, `pcie0_perst`), asserts `PERST#` (`gpiod_direction_output(ep->perst, 1)` = physical LOW), enables `CLK_GOUT_CMU_HSI1_PCIE` + HSI1 local CMU mux/gates, and logs CMU/ELBI readbacks.
+   - **Stage 3 (`2 -> 3`)**: Runs `exynos990_pcie_phy_init()` (checking regmap returns + logging before/after `pmu+0x718`, `sysreg+0x0`, `sysreg+0xc`), soft core reset (`elbi+0x1d0`), `QCH_SEL` (`elbi+0x2c8`), and S2 DBI liveness check (`PCI_VENDOR_ID` and `PCIE_ATU_VIEWPORT != 0xffffffff`) before allowing Stage 4.
+   - **Stage 4 (`3 -> 4`, one-shot per boot)**: Masks/clears ELBI IRQs before `request_irq()` (S1), handler distinguishes `IRQ_NONE` vs `IRQ_HANDLED` (S7), runs `dw_pcie_host_init()` with `.deinit` (S8) and S2 check in `exynos_pcie_host_init()`, deasserts `PERST#`, starts LTSSM, waits for link, and probes PCI bus.
+   - **Rollback**: Stage `1 -> 0` is software-reversible via `regulator_disable()`. Stages `>= 2` reject software reset to `0` (`-EBUSY`) rather than claiming untested PHY/CMU teardown; reboot returns to Stage 0 inert rescue SSH.
+3. **Read-only diagnostic helper**: `/usr/sbin/c2s-pcie-probe` (`0755`, root-owned) staged in initramfs.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29c-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29c, signed) | 61,865,984 B | `def08cd0d1946cd8c9cd2e4f621faa00983795aca39bb901a530a0bdb9710a55` |
+| `Image` (diag29c) | 15,301,120 B | `f897c074fdd4177d8c83054e27c3a8c7781d98d46f4e73c941e36b66d77debdf` |
+| `DTB` | 155,556 B | `d996260009fa0a05be32edb191978461c343850de73f461cdd0d86ee2fb3dbeb` |
+| `initramfs` | 3,376,830 B | `07417b4957612c7532bcdd14604ba8573594a2915d351b28923c166af45a8f7a` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,556 B == kbuild DTB.
+
+### Verification
+* `verify.sh`: **499 passed, 0 failed** (including config, DT `pinctrl-names="active"` / unpowered `regulator-wlan` / stripped `pcie@133B0000`, brace-balanced driver S1/S2/S5/S6/S7/S8/root-only sysfs gates, `/usr/sbin/c2s-pcie-probe` archive gate, Image marker string gate, and sensitive negative controls for all new checks).
+* `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
+* Hardware test result on coordinator cable (c2s rescue serial + NCM/RNDIS, 2026-12-02):
+  - Stages `0 -> 1 -> 2 -> 3` succeeded (`DBI live (id=0xa598144d iatu_vp=0x00000000)`).
+  - Stage 4 reached `iATU: unroll F, 3 ob, 5 ib, align 4K, limit 4G`, `PCIe Gen.1 x1 link up`, `pci 0000:00:00.0 [144d:a598]`, `pci 0000:01:00.0 [14e4:4475]` (`BAR 0` 64K, `BAR 2` 4M), and stopped at `[708.806485] pci 0000:01:00.0: ASPM: default states L1` before resource assignment (`BAR ...: assigned`) or Stage 4 completion. SSH TCP accepted without banner, USB ACM stayed quiet, NCM/RNDIS ping remained alive. Root cause not yet proven on hardware; userspace execution after PCI scan remains unverified.
+
+---
+
+## diag29d (Stage P-wifi4 / Issue #11 Stage a4: ASPM L0s/L1 Mask + Deferred Enumeration Stages 4/5/6)
+
+**Branch:** `feature/issue-11-wifi-pcie-stage-a4` (branched from `diag29c` `dd95e2d4d2fa`, whose base is `origin/main` `5a469345eb68`)
+
+### Root-Cause Hypothesis (Source Analysis, Hardware-Unproven)
+In Linux 7.1, `pcie_aspm_override_default_link_state()` (`drivers/pci/pcie/aspm.c`, added post-6.12) prints `ASPM: default states L1` on DT platforms and immediately enables `PCI_EXP_LNKCTL_ASPM_L1` on both Root Port `00:00.0` and Endpoint `01:00.0`. By contrast, the `z3s` 6.12 reference ran with `CONFIG_PCIEASPM_DEFAULT=y` and ASPM inactive (`0`). The very next downstream config access (`pci_update_aspm_saved_state()` / `pcie_set_clkpm()` or BAR assignment) executes under `raw_spin_lock_irqsave(&pci_lock)` in `drivers/pci/access.c`. With Root Port L0s/L1 masked out beforehand, ASPM cannot arm L1 during scan, and splitting enumeration into Stages 4/5/6 isolates link training, bus scan, resource assignment, and `portdrv`/endpoint addition into single-variable transitions.
+
+### Changes
+1. **DWC host probe split (`drivers/pci/controller/dwc/pcie-designware.h`, `drivers/pci/controller/dwc/pcie-designware-host.c`)**:
+   - Added `bool defer_probe:1;` to `struct dw_pcie_rp`. When set, `dw_pcie_host_init()` stops cleanly after `dw_pcie_wait_for_link()`, leaving bridge setup and link training completed without scanning PCI devices.
+   - Guarded `dw_pcie_host_deinit()` with `if (pp->bridge && pp->bridge->bus)` before calling `pci_stop_root_bus()`.
+   - Exported `dw_pcie_host_scan_bus()` (wraps `pci_scan_root_bus_bridge()` with `PCIe stage5 marker:` logs) and `dw_pcie_host_finish_probe()` (wraps `pci_bus_claim_resources()`, `pci_assign_unassigned_root_bus_resources()`, `pcie_bus_configure_settings()`, `pci_bus_add_devices()`, bridge `pm_runtime_*`, `post_init`, and `dwc_pcie_debugfs_init()` with `PCIe stage6a..6e marker:` progress logs).
+2. **Exynos990 PCIe driver (`drivers/pci/controller/dwc/pci-exynos.c`)**:
+   - Added `exynos990_pcie_disable_aspm()` called inside `exynos_pcie_host_init()`: locates `PCI_CAP_ID_EXP` on Root Port DBI, enables DBI RO write (`dw_pcie_dbi_ro_wr_en`), clears `PCI_EXP_LNKCAP_ASPM_L0S | PCI_EXP_LNKCAP_ASPM_L1`, disables DBI RO write (`dw_pcie_dbi_ro_wr_dis`), and logs `LNKCAP` before -> after.
+   - Set `pp->defer_probe = true;` in `exynos_add_pcie_port()` for Exynos990.
+   - Split post-SSH transitions into single-variable steps `4`, `5`, and `6` (`target > 6` rejected cleanly, `status` adds `bus_scanned=%d`):
+     - **Stage 4 (`3 -> 4`)**: `exynos_add_pcie_port()` (RC setup, ASPM L0s/L1 mask, PERST# deassert, Gen1 x1 link up; PCI scan deferred).
+     - **Stage 5 (`4 -> 5`)**: `dw_pcie_host_scan_bus(&pci->pp)` (`pci_scan_root_bus_bridge()` only; resource assignment and `portdrv` deferred).
+     - **Stage 6 (`5 -> 6`)**: `dw_pcie_host_finish_probe(&pci->pp)` (resource assignment, MPS, `pci_bus_add_devices()`, bridge runtime PM, completion).
+3. **Host verification (`c2s-rescue/scripts/verify.sh`)**:
+   - Updated `_check_pci_exynos_src` and added `_check_dwc_host_src` plus sensitive negative controls covering `PCI_EXP_LNKCAP_ASPM_L1`, `pp->defer_probe = true;`, `dw_pcie_host_scan_bus`, `if (pp->defer_probe)`, and `PCIe stage6c marker:`.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29d-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29d, signed) | 61,865,984 B | `a07b6cc219d237684f91ef06677c88f4a70be439328c84a49d487ea7a6021aee` |
+| `Image` (diag29d) | 15,301,120 B | `b85e34f279e159158dfc0736b1e3899212915badd3a544401607c67bb9ffa9e9` |
+| `DTB` | 155,556 B | `d996260009fa0a05be32edb191978461c343850de73f461cdd0d86ee2fb3dbeb` |
+| `initramfs` | 3,376,830 B | `07417b4957612c7532bcdd14604ba8573594a2915d351b28923c166af45a8f7a` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,556 B == kbuild DTB.
+
+### Verification
+* `verify.sh`: **505 passed, 0 failed** (including DWC host split gates, ASPM L0s/L1 mask gate, Stages 0..6 marker gates, and sensitive negative controls).
+* `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
+* Hardware test result on coordinator device: stages `0..6` driven from SSH with SSH alive throughout; endpoint `0000:01:00.0 [14e4:4475]` appeared at Stage 5, BAR resources assigned at Stage 6, driver unbound (`CONFIG_MODULES` and `CONFIG_CFG80211` unset).
+
+---
+
+## diag29e (Stage P-wifi5 / Issue #11 Stage a5: Built-in `brcmfmac` + Stage 6 Probe Gate + Stage 7 Bind Trigger)
+
+**Branch:** `feature/issue-11-wifi-brcmfmac-stage-a5` (stacked on `diag29d` `e114a1af2e8a`, PR #32)
+
+### Changes
+1. **Kernel Config (`arch/arm64/configs/c2s_rescue_defconfig`)**:
+   - Enabled `CONFIG_CFG80211=y`, `CONFIG_NETDEVICES=y`, `CONFIG_WLAN=y`, `CONFIG_WLAN_VENDOR_BROADCOM=y`, `CONFIG_BRCMUTIL=y`, `CONFIG_BRCMFMAC=y`, `CONFIG_BRCMFMAC_PCIE=y` (built-in, keeping `CONFIG_MODULES` unset).
+   - No DTS changes needed (`brcmfmac/of.c` falls back to `/` `compatible` cleanly; `exynos990-c2s.dts` untouched).
+2. **`brcmfmac` BCM4375 (`14e4:4475`) Support (`drivers/net/wireless/broadcom/brcm80211/`)**:
+   - Added `BRCM_CC_4375_CHIP_ID` (`0x4375`) and `BRCM_PCIE_4375_DEVICE_ID` (`0x4475`) in `include/brcm_hw_ids.h` and `0x170000` RAM base in `brcmfmac/chip.c`.
+   - Added `BRCMF_FW_CLM_DEF(4375B1, "brcmfmac4375b1-pcie")`, `BRCMF_PCIE_DEVICE(BRCM_PCIE_4375_DEVICE_ID, WCC_SEED)`, legacy INTx selection (`pci_enable_msi()` skipped for `0x4475`), and shared RAM `host_cap` write (`sharedram_addr + 84`) in `brcmfmac/pcie.c`.
+   - Added Exynos990 HSI1 S2MPU 64 KiB DMA grant/revoke wrappers (`brcmfmac/s2mpu.c`, `brcmfmac/s2mpu.h`, wired in `Makefile` + `bus.h` under `CONFIG_BRCMFMAC_PCIE`), scoped strictly to `14e4:4475`.
+3. **Stage 6 Per-Endpoint Probe Gate & Stage 7 Bind (`pcie-designware.h`, `pcie-designware-host.c`, `pci-exynos.c`)**:
+   - Added `pp->defer_ep_bind` (`true` on Exynos990): before `pci_bus_add_devices(bus)` in Stage 6, `dw_pcie_defer_ep_bind_cb()` sets `device_set_driver_override(&pdev->dev, "_c2s_defer_")` on non-bridge endpoints (`!pci_is_bridge(pdev)`), so `pci_bus_match()` -> `device_match_driver_override()` returns `0` during `device_initial_probe()`. Root Port `00:00.0` (`pcieport`) and endpoint BAR assignment / sysfs registration in Stages `0..6` behave identically to `diag29d`.
+   - Exported `dw_pcie_host_bind_endpoints()` and added `echo 7 > /sys/bus/platform/devices/133b0000.pcie/stage` (`target > 7` bound in `stage_store`): clears `driver_override` (`device_set_driver_override(&pdev->dev, "")`) and calls `device_attach(&pdev->dev)` with explicit `PCIe stage7 marker:` and `Exynos990 PCIe0 stage 7: endpoint driver bind triggered` logs.
+4. **Optional Gitignored Firmware Staging (`c2s-rescue/firmware/.gitignore`, `build.sh`, `verify.sh`, `evidence.md`)**:
+   - Created `c2s-rescue/firmware/.gitignore` ignoring all binary/NVRAM runtime inputs under `c2s-rescue/firmware/c2s/`.
+   - Wired optional staging of `/lib/firmware/brcm/{brcmfmac4375b1-pcie.bin,brcmfmac4375b1-pcie.clm_blob,brcmfmac4375b1-pcie.txt}` in `build.sh` when present locally, succeeding cleanly without failing when absent (`nvram: missing`, `fw/...: missing`).
+   - Updated `verify.sh` with positive gates + sensitive negative controls for all 4 Kconfig symbols, Stage 6 probe gate + Stage 7 bind + dmesg markers, built-in `brcmfmac` `14e4:4475` / S2MPU support, and firmware/NVRAM reporting & SHA-256 verification logic.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29e-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29e, signed) | 61,865,984 B | `9819258f590a1f28ac447a6c392294fc2a490b42538023ef545aa2cd219aeafb` |
+| `Image` (diag29e) | 16,116,224 B | `6e62d396103dd40d9500bcd65e8ad77d3f4067c2cbb0e790bc1eef339fa82158` |
+| `DTB` | 155,556 B | `d996260009fa0a05be32edb191978461c343850de73f461cdd0d86ee2fb3dbeb` |
+| `initramfs` | 3,376,817 B | `2b9ae5edef9c34c2ae83cd3bad67fa29941aadf10a0fd0e43a0cf883a1ec1401` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,556 B == kbuild DTB.
+Runtime firmware status in archive: `fw/brcmfmac4375b1-pcie.bin: missing`, `fw/brcmfmac4375b1-pcie.clm_blob: missing`, `nvram: missing`.
+
+### Verification
+* `verify.sh`: **533 passed, 0 failed** (after final doc edits).
+* `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
+* Unproven on device: Stage 7 `brcmfmac` bind, runtime firmware loading, and WLAN operation await coordinator hardware test and stock `c2s` firmware/NVRAM supply.
+
+---
+
+## diag29f (Stage P-wifi6 / Issue #11 Stage a6: Reproducible Gitignored Stock Firmware Packaging & Rescue `iw`)
+
+**Branch:** `feature/issue-11-wifi-fw-iw-stage-a6` (stacked on `diag29e` `ffa3f8222071d59c687075f5d7498f98a17f75c9`, PR #33)
+
+### Changes
+1. **Gitignored Stock `c2s` Firmware Staging (`c2s-rescue/firmware/c2s/`, `build.sh`)**:
+   - Populated local gitignored `c2s-rescue/firmware/c2s/` from `mb008` stock `vendor.img` (`~/phone-second-life-data/mb008/diagnostics/2026-12-02-super-lp/extracted/fw/`):
+     - `bcmdhd_sta.bin_b1` (`1297036` B, SHA-256 `1676f46ce56b96f58dc70de08beaab4ab3362ee6dd751465a8d6a0023c3c54ad`) -> `/lib/firmware/brcm/brcmfmac4375b1-pcie.bin`
+     - `bcmdhd_clm.blob` (`29004` B, SHA-256 `05b0fe5004b4dd78814b4a06fab10bbe59103839de677690feeab2af78676455`) -> `/lib/firmware/brcm/brcmfmac4375b1-pcie.clm_blob`
+     - `nvram.txt_1rh_es43_b1` (`14200` B, SHA-256 `a2a5a405ba809910932334139891561c86a69c2802071d8ea32b2a40ea8399ab`) -> `/lib/firmware/brcm/brcmfmac4375b1-pcie.txt` (Murata candidate used in the `diag29e` firmware init + passive scan run; untested alternative `nvram.txt_CS01_semco_b1` `13435` B SHA-256 `4bdfb769bd526d8bb0a227f37be2d19b37ac9a5e561341a313b474d7728ba064` not staged).
+   - Updated `c2s-rescue/scripts/build.sh` to record input path, byte size, and SHA-256 without printing firmware bytes or NVRAM contents, and support `C2S_REQUIRE_WLAN_FW=1`.
+2. **Rescue `iw` Tool (`c2s-rescue/scripts/build.sh`)**:
+   - Added SHA-256-pinned extraction of `iw-6.17-r0.apk` (`28b12964ec10553bb853cc93fea0b6add20b29fb11573ee4e44e1392837241ce`) and `libnl3-3.12.0-r0.apk` (`462da328a92f1f5bd9089b8055e542afba3d91015a820191e36ad3a1fb2011a9`) to stage `/usr/sbin/iw` (`277920` B, SHA-256 `461d21832bb594987947a05da1fce21f75044b80daeb2ff41598de7eeeacc340`) and `libnl-3.so.200` / `libnl-genl-3.so.200` under `/usr/lib`.
+   - Zero kernel, DTB, PCIe stage, roam-trigger, or txcap code changes (`exynos990-c2s.dtb` byte-identical to `diag29e`).
+3. **Verification Gates & Negative Controls (`c2s-rescue/scripts/verify.sh`)**:
+   - Enforced strict presence, non-empty size, mode `0644` `0:0`, and byte-for-byte / SHA-256 match for all three `/lib/firmware/brcm/brcmfmac4375b1-pcie.*` entries in the unpacked initramfs and directly inside `boot.img`'s ramdisk slot when local inputs or `C2S_REQUIRE_WLAN_FW=1` are present.
+   - Added sensitive negative controls for missing `.bin`, missing `.clm_blob`, missing `.txt` (NVRAM), zero-byte NVRAM, SHA-256 mismatch, and missing `libnl-genl-3.so.200` preventing `iw --version` execution under `qemu-aarch64`.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29f-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29f, signed) | 61,865,984 B | `17333dd49f07d30208fb3608abd0641eec267b6ef4798e3cde2ecd5834fe349f` |
+| `Image` (diag29f) | 17,099,264 B | `a7d9f69022d2c302c5973af0105ac5a7c2439c7a4d2995e4ac06c293cf2a67d1` |
+| `DTB` | 155,556 B | `d996260009fa0a05be32edb191978461c343850de73f461cdd0d86ee2fb3dbeb` |
+| `initramfs` | 4,392,710 B | `c88521943fd910acd169f6065d71a7209a0ad7b794ddef6f4ce898399911b59d` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,556 B == kbuild DTB.
+Packaged `/lib/firmware/brcm/` status: `.bin` (`1297036` B, `1676f46ce56b96f58dc70de08beaab4ab3362ee6dd751465a8d6a0023c3c54ad`), `.clm_blob` (`29004` B, `05b0fe5004b4dd78814b4a06fab10bbe59103839de677690feeab2af78676455`), `.txt` (`14200` B, `a2a5a405ba809910932334139891561c86a69c2802071d8ea32b2a40ea8399ab`), all verified byte-for-byte against `c2s-rescue/firmware/c2s/` and directly inside `boot.img`'s ramdisk slot.
+
+### Verification
+* `verify.sh`: **565 passed, 0 failed** (including strict firmware + NVRAM SHA-256 gates on both unpacked initramfs and `boot.img` ramdisk, negative controls for missing `.bin`/`.clm_blob`/`.txt`/zero-byte/mismatch, `iw` + `libnl3` archive/ELF/`qemu-aarch64` checks, and `libnl-genl-3` negative control).
+* `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
+* Unproven on device: Stage 7 firmware auto-load from `/lib/firmware/brcm/`, `iw dev wlan0 scan passive` / `iw reg get` / `iw phy` execution from rescue shell, device-specific module/CID and RF calibration (firmware init + scan do not prove it correct), association, DHCP, and WLAN SSH await coordinator hardware test.
+
+---
+
+## diag29h (Stage P-wifi7 / Issue #11 Stage a7: Built-In `CONFIG_PACKET=y` for `wpa_supplicant` `PF_PACKET`)
+
+**Branch:** `feature/issue-11-wifi-packet-stage-a7` (stacked on `diag29f` `c0e335eeafc93b5d6debecbf70d7e321bab90887`, PR #34)
+
+### Changes
+1. **Kernel Config (`arch/arm64/configs/c2s_rescue_defconfig`)**:
+   - Enabled strictly one kernel config change: `CONFIG_PACKET=y` built-in (after `CONFIG_NET=y`).
+   - `CONFIG_RFKILL` kept off (non-fatal in `wpa_supplicant`, one variable at a time); `.config` diff against `diag29f` is solely `# CONFIG_PACKET is not set` -> `CONFIG_PACKET=y` (plus `# CONFIG_PACKET_DIAG is not set`).
+   - Zero DTB, driver, PCIe stage, NVRAM, initramfs, or rescue tool changes (`exynos990-c2s.dtb` and `initramfs.cpio.gz` byte-identical to `diag29f`).
+2. **Verification Gates & Negative Controls (`c2s-rescue/scripts/verify.sh`)**:
+   - Added `PACKET` to `require_cfg` and its unset-symbol negative control.
+   - Added `scripts/extract-ikconfig` positive gates on both built `Image` and the packaged `Image` sliced out of `boot.img` proving `CONFIG_PACKET=y` is embedded while `CONFIG_RFKILL` remains off, each paired with a negative control wrapping a stripped `IKCFG_ST`+gzip blob (`# CONFIG_PACKET is not set`) and confirming the gate rejects it.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29h-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29h, signed) | 61,865,984 B | `a6fb4a4659700cea40c2dc78b07685e7b17f05afee78b7b38f0984b173560f18` |
+| `Image` (diag29h) | 17,164,800 B | `696d5f27d7c8be4b4f3df5021bc5861afc3a6174caf73eb47d83f4a216448c92` |
+| `DTB` | 155,556 B | `d996260009fa0a05be32edb191978461c343850de73f461cdd0d86ee2fb3dbeb` |
+| `initramfs` | 4,392,710 B | `c88521943fd910acd169f6065d71a7209a0ad7b794ddef6f4ce898399911b59d` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 155,556 B == kbuild DTB.
+Packaged `/lib/firmware/brcm/` status: `.bin` (`1297036` B, `1676f46ce56b96f58dc70de08beaab4ab3362ee6dd751465a8d6a0023c3c54ad`), `.clm_blob` (`29004` B, `05b0fe5004b4dd78814b4a06fab10bbe59103839de677690feeab2af78676455`), `.txt` (`14200` B, `a2a5a405ba809910932334139891561c86a69c2802071d8ea32b2a40ea8399ab`), all verified byte-for-byte against `c2s-rescue/firmware/c2s/` and directly inside `boot.img`'s ramdisk slot.
+
+### Verification
+* `verify.sh`: **571 passed, 0 failed** (including `CONFIG_PACKET=y` `.config` gate + negative control and `scripts/extract-ikconfig` positive/negative gates on both `Image` and `boot.img`'s packaged kernel `Image`).
+* `prove-authorized-keys.sh`: PASS (`SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode `100600`).
+* Unproven on device: association, `/proc/net/packet`, DHCP, and WLAN SSH remain unproven until the coordinator runs `wpa_supplicant` on hardware.
+
+
+---
+
+## Candidate diag29g (Issue #10, Stage b1): Program `GPU_COHERENCY_ENABLE` After Reset
+
+### Objective & Source Verification
+On `origin/main` (`5a469345eb68`), `drivers/gpu/drm/panfrost/panfrost_regs.h` defines `GPU_COHERENCY_ENABLE` (`0x304`, reset value `0` = `COHERENCY_ACE_LITE`) and `panfrost_gpu_init_features()` computes `pfdev->features.selected_coherency` (`COHERENCY_NONE` = `31` when `!pfdev->coherent`), yet nothing in the c2s tree writes `GPU_COHERENCY_ENABLE`. Meanwhile `panfrost_mmu.c` configures non-coherent `SH_MIDGARD_INNER` memory attributes and non-coherent page-table walks (`coherent_walk = false`) when `!pfdev->coherent`. Verified against `drivers/gpu/drm/panfrost/` (`panfrost_features.h` sets `HW_FEATURE_COHERENCY_REG` on `hw_features_g77`), `drivers/gpu/drm/panthor/panthor_gpu.c` (`panthor_gpu_coherency_set()` writes `0x304` before L2 power-on), `~/github_repos/s10-linux/patches/panfrost-coherency-enable.patch`, and `~/github_repos/ref/galaxy-s20fe-mainline-linux/docs/findings/gpu-io-coherency.md` (without `dma-coherent`, `selected_coherency` resolves directly to `COHERENCY_NONE` without depending on `GPU_COHERENCY_FEATURES`).
+
+### Changes (One Kernel Variable)
+1. **Kernel (`drivers/gpu/drm/panfrost/panfrost_gpu.c`, `panfrost_gpu_init_quirks()`)**:
+   - After `GPU_JM_CONFIG` setup (and before `vendor_quirk` and `L2_PWRON_LO` in `panfrost_gpu_power_on()`, called after every soft reset in `panfrost_gpu_init()` and `panfrost_device_reset()`), write `GPU_COHERENCY_ENABLE` (`0x304`) with `pfdev->features.selected_coherency` when `panfrost_has_hw_feature(pfdev, HW_FEATURE_COHERENCY_REG)` is set.
+   - `dma-coherent` stays omitted from `gpu@18500000` (single variable isolation vs `diag30` / PR #27); runtime PM, `pd_g3d` always-on, pstore/ramoops, USB SSH, authorized keys, sudo, and partition policy stay unchanged.
+2. **Host verification gates + sensitive negative controls (`c2s-rescue/scripts/verify.sh`, `c2s-rescue/scripts/check-panfrost-coherency-enable.py`)**:
+   - Symbol + disassembly gate verifying the built `Image` at `panfrost_gpu_power_on` (`vmlinux` offset `0x439728`) matches `vmlinux` opcodes and disassembles to a `HW_FEATURE_COHERENCY_REG` (bit 6, `tbz w0, #6`) guarded `GPU_COHERENCY_ENABLE` (`#0x304`) store of a `pfdev`-loaded value before `L2_PWRON_LO` (`#0x1a0`).
+   - Sensitive negative controls: pre-patch `panfrost_gpu_power_on` fixture (`c2s-rescue/tests/fixtures/panfrost_gpu_power_on.pre-coherency-enable.txt`), synthetic unguarded `0x304` write (stripped `tbz #6`), and tampered `Image` (`nop` over `add #0x304`) are all rejected.
+   - One-variable DT gate confirming `/soc@0/gpu@18500000` omits `dma-coherent` + negative control rejecting injected `dma-coherent;`.
+
+### Artifacts (build host, `/tmp/opencode/c2s-diag29g-out`)
+
+| Artifact | Size | sha256 |
+|---|---|---|
+| `boot.img` (diag29g, signed) | 61,865,984 B | `128efce1a1c1cc746ab2ed4734cc770c82afae061b4e854f3eac59670558be72` |
+| `Image` (diag29g) | 14,963,200 B | `5a26fbd630b77b6a4e4fc114b36760fdb4fe2b20b560fafeaa1b8d56381ee57d` |
+| `DTB` (identical to diag28b) | 154,629 B | `1f988278f7e4968cd1765e4f372bda0319d0459d82e4348f1bdc3e82e8997d09` |
+| `initramfs` (identical to diag28b) | 3,376,395 B | `9441c1938ea01b84e1a1cdb70f9b7c1d754beaa21f24ea63f6d1917ef6cb30ce` |
+
+AVB: `SHA256_RSA4096`, rollback index **13**, Samsung DT table `d7b7ab1e` ok, FDT 154,629 B == kbuild DTB.
+
+### Verification
+* `verify.sh`: **481 passed, 0 failed**.
+* Disassembly gate: `Image@panfrost_gpu_power_on+0x439728` writes `GPU_COHERENCY_ENABLE (0x304)` at `0x439838` (`w1` loaded from `pfdev`), guarded by `HW_FEATURE_COHERENCY_REG` bit 6 at `0x439824` (`tbz w0, #6, 0x43983c`), before `L2_PWRON_LO` at `0x439880`.
+* Negative controls: pre-patch listing, unguarded `0x304` write, tampered `Image`, and injected `dma-coherent` all rejected.
+* `prove-authorized-keys.sh`: PASS (matches `SHA256:kX1/T8o7ReIa9OJgX0ADSD03lf/XvAFw5lqbAAUonAE`, mode 0600).
+* **Hardware effect unproven**: awaiting coordinator flash and on-device test on Debian + GLES2 with the existing Mesa G77 model entry.

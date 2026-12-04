@@ -18,6 +18,7 @@
 #include <linux/of_pci.h>
 #include <linux/pci_regs.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 
 #include "../../pci.h"
 #include "pcie-designware.h"
@@ -664,6 +665,9 @@ int dw_pcie_host_init(struct dw_pcie_rp *pp)
 	if (ret == -ETIMEDOUT)
 		goto err_stop_link;
 
+	if (pp->defer_probe)
+		return 0;
+
 	ret = pci_host_probe(bridge);
 	if (ret)
 		goto err_stop_link;
@@ -697,14 +701,183 @@ err_free_ecam:
 }
 EXPORT_SYMBOL_GPL(dw_pcie_host_init);
 
+int dw_pcie_host_scan_bus(struct dw_pcie_rp *pp)
+{
+	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+	struct pci_host_bridge *bridge = pp->bridge;
+	int ret;
+
+	if (!bridge)
+		return -ENODEV;
+
+	dev_info(pci->dev, "PCIe stage5 marker: starting pci_scan_root_bus_bridge\n");
+	pci_lock_rescan_remove();
+	ret = pci_scan_root_bus_bridge(bridge);
+	pci_unlock_rescan_remove();
+	if (ret < 0) {
+		dev_err(pci->dev, "Scanning root bridge failed: %d\n", ret);
+		return ret;
+	}
+
+	dev_info(pci->dev, "PCIe stage5 marker: pci_scan_root_bus_bridge complete\n");
+	return 0;
+}
+EXPORT_SYMBOL_GPL(dw_pcie_host_scan_bus);
+
+static int dw_pcie_defer_ep_bind_cb(struct pci_dev *pdev, void *data)
+{
+	int *err = data;
+	int ret;
+
+	if (pci_is_bridge(pdev))
+		return 0;
+
+	/*
+	 * Gate driver matching before device_add/device_initial_probe so
+	 * built-in endpoint drivers (e.g. brcmfmac) cannot auto-probe during
+	 * stage 6; device_match_driver_override() returns 0 until stage 7
+	 * clears driver_override and calls device_attach().
+	 */
+	ret = device_set_driver_override(&pdev->dev, "_c2s_defer_");
+	if (ret) {
+		*err = ret;
+		return ret;
+	}
+
+	dev_info(&pdev->dev,
+		 "PCIe stage6c marker: endpoint %04x:%04x probe gated (driver_override=_c2s_defer_)\n",
+		 pdev->vendor, pdev->device);
+	return 0;
+}
+
+struct dw_pcie_bind_ep_ctx {
+	int bound;
+	int err;
+};
+
+static int dw_pcie_bind_ep_cb(struct pci_dev *pdev, void *data)
+{
+	struct dw_pcie_bind_ep_ctx *ctx = data;
+	int ret;
+
+	if (pci_is_bridge(pdev))
+		return 0;
+
+	if (pdev->dev.driver) {
+		dev_info(&pdev->dev,
+			 "PCIe stage7 marker: endpoint %04x:%04x already bound to %s\n",
+			 pdev->vendor, pdev->device, pdev->dev.driver->name);
+		ctx->bound++;
+		return 0;
+	}
+
+	ret = device_set_driver_override(&pdev->dev, "");
+	if (ret) {
+		dev_err(&pdev->dev,
+			"PCIe stage7 marker: failed to clear driver_override on %04x:%04x: %d\n",
+			pdev->vendor, pdev->device, ret);
+		ctx->err = ret;
+		return ret;
+	}
+
+	dev_info(&pdev->dev,
+		 "PCIe stage7 marker: attaching driver to PCI endpoint %04x:%04x\n",
+		 pdev->vendor, pdev->device);
+	ret = device_attach(&pdev->dev);
+	dev_info(&pdev->dev,
+		 "PCIe stage7 marker: endpoint %04x:%04x attach result=%d driver=%s\n",
+		 pdev->vendor, pdev->device, ret,
+		 pdev->dev.driver ? pdev->dev.driver->name : "none");
+	if (ret > 0)
+		ctx->bound++;
+	else if (ret < 0 && !ctx->err)
+		ctx->err = ret;
+
+	return 0;
+}
+
+int dw_pcie_host_finish_probe(struct dw_pcie_rp *pp)
+{
+	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+	struct pci_host_bridge *bridge = pp->bridge;
+	struct pci_bus *bus;
+	struct pci_bus *child;
+	int ret = 0;
+
+	if (!bridge || !bridge->bus)
+		return -ENODEV;
+
+	bus = bridge->bus;
+
+	if (bridge->preserve_config) {
+		dev_info(pci->dev, "PCIe stage6a marker: claiming bridge resources\n");
+		pci_bus_claim_resources(bus);
+	}
+
+	dev_info(pci->dev, "PCIe stage6a marker: assigning unassigned root bus resources\n");
+	pci_assign_unassigned_root_bus_resources(bus);
+
+	dev_info(pci->dev, "PCIe stage6b marker: configuring PCIe MPS settings\n");
+	list_for_each_entry(child, &bus->children, node)
+		pcie_bus_configure_settings(child);
+
+	dev_info(pci->dev, "PCIe stage6c marker: adding PCI devices (portdrv/endpoint)\n");
+	pci_lock_rescan_remove();
+	if (pp->defer_ep_bind) {
+		pci_walk_bus(bus, dw_pcie_defer_ep_bind_cb, &ret);
+		if (ret) {
+			pci_unlock_rescan_remove();
+			return ret;
+		}
+	}
+	pci_bus_add_devices(bus);
+	pci_unlock_rescan_remove();
+
+	dev_info(pci->dev, "PCIe stage6d marker: enabling bridge runtime PM\n");
+	pm_runtime_set_active(&bridge->dev);
+	pm_runtime_no_callbacks(&bridge->dev);
+	devm_pm_runtime_enable(&bridge->dev);
+
+	if (pp->ops->post_init)
+		pp->ops->post_init(pp);
+
+	dwc_pcie_debugfs_init(pci, DW_PCIE_RC_TYPE);
+	dev_info(pci->dev, "PCIe stage6e marker: host probe complete\n");
+	return 0;
+}
+EXPORT_SYMBOL_GPL(dw_pcie_host_finish_probe);
+
+int dw_pcie_host_bind_endpoints(struct dw_pcie_rp *pp)
+{
+	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
+	struct pci_host_bridge *bridge = pp->bridge;
+	struct dw_pcie_bind_ep_ctx ctx = {};
+
+	if (!bridge || !bridge->bus)
+		return -ENODEV;
+
+	dev_info(pci->dev, "PCIe stage7 marker: triggering endpoint driver bind\n");
+	pci_lock_rescan_remove();
+	pci_walk_bus(bridge->bus, dw_pcie_bind_ep_cb, &ctx);
+	pci_unlock_rescan_remove();
+
+	if (ctx.err)
+		return ctx.err;
+
+	return ctx.bound;
+}
+EXPORT_SYMBOL_GPL(dw_pcie_host_bind_endpoints);
+
 void dw_pcie_host_deinit(struct dw_pcie_rp *pp)
 {
 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
 
 	dwc_pcie_debugfs_deinit(pci);
 
-	pci_stop_root_bus(pp->bridge->bus);
-	pci_remove_root_bus(pp->bridge->bus);
+	if (pp->bridge && pp->bridge->bus) {
+		pci_stop_root_bus(pp->bridge->bus);
+		pci_remove_root_bus(pp->bridge->bus);
+	}
 
 	dw_pcie_stop_link(pci);
 

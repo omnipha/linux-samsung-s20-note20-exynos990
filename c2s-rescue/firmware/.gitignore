@@ -1,0 +1,5 @@
+# Proprietary / board-specific WLAN firmware and NVRAM must never be committed.
+# Place verified local test inputs under c2s-rescue/firmware/c2s/ for packaging only.
+*
+!.gitignore
+!README.md

@@ -598,3 +598,73 @@ The load-bearing implementation facts, all from the source:
   - Samsung PMIC register architecture across all Samsung S2M family PMIC drivers (e.g. `s2mps11`, `s2mps13`, `s2mps14`, `s2mps15`, `s2mps18`, `s2mps19`) places the PMIC ID / revision register at offset `0x00`.
 * **Conclusion**:
   Offset `0x00` is exact, verified on hardware, and confirmed across both Samsung PMIC register maps and z3s devlog/session records. No change to the offset value is required; documented with full attribution.
+
+---
+
+### BCM4375 (`14e4:4475`) WLAN Firmware & Board NVRAM Runtime Inputs (Issue #11, Stage a5 / `diag29e`)
+
+* **Checked Upstream Sources (Host-Side Verification):**
+  - Upstream `linux-firmware.git` (`https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git` `WHENCE`, `brcm/`, `cypress/`), Arch `linux-firmware-broadcom`, Debian `trixie` `firmware-brcm80211` filelist, and local `/lib/firmware/{brcm,cypress}/`: contain **no** `brcmfmac4375b1-pcie.bin` or `brcmfmac4375b1-pcie.clm_blob` (Purism `firmware-brcm43752` targets `0x449d` `43752`, not Samsung `14e4:4475` `4375` B1).
+  - Reference `z3s-mainline-linux/firmware/README.md` confirms Samsung BCM4375 B1 firmware (`bcmdhd_sta.bin_b1` -> `brcmfmac4375b1-pcie.bin`, `bcmdhd_clm.blob` -> `brcmfmac4375b1-pcie.clm_blob`) and board NVRAM (`nvram.txt_*_b1` -> `brcmfmac4375b1-pcie.txt`) are proprietary per-device runtime inputs, not redistributable in git or `linux-firmware`.
+* **Policy & Build Behavior (`c2s-rescue/firmware/c2s/`):**
+  - `c2s-rescue/firmware/.gitignore` ignores all `.bin`, `.clm_blob`, `.txt`, and `c2s/` inputs so stock Samsung `c2s` blobs are never committed or redistributed in git.
+  - `c2s-rescue/scripts/build.sh` stages `brcmfmac4375b1-pcie.bin`, `brcmfmac4375b1-pcie.clm_blob`, and `brcmfmac4375b1-pcie.txt` into `/lib/firmware/brcm/` when supplied locally in `c2s-rescue/firmware/c2s/`, and succeeds without failing when absent.
+  - **Current `diag29e` status:** `brcmfmac4375b1-pcie.bin`: **missing** (unavailable in `linux-firmware`, awaiting verified `c2s` stock blob); `brcmfmac4375b1-pcie.clm_blob`: **missing** (same); `nvram` (`brcmfmac4375b1-pcie.txt`): **missing** (optional runtime input, never copied from `z3s` or another device). Firmware SHA-256 and runtime `wlp*` association remain unproven on `c2s` hardware.
+
+---
+
+### Stock `c2s` BCM4375 Firmware Packaging & Rescue `iw` Tool (Issue #11, Stage a6 / `diag29f`)
+
+* **Measured on `diag29e` Hardware Run (`boot_id=93e51c07-38f1-44d1-b0f6-ce781c047e41`):**
+  - Stage 7 bound `brcmfmac`: first firmware request missed `brcm/brcmfmac4375b1-pcie.bin` (`-2`) and released `phy0`; after staging firmware into RAM, a second bind succeeded (`host_cap=0x00821407`, Exynos990 HSI1 S2MPU grants enabled, legacy INTx, firmware `BCM4375/5 wl0: Jul 19 2022 10:52:21 version 18.41.117 (B1 Network/rsdb) FWID 01-1b4772fd`), bringing up `wlan0` with MAC `28:c2:1f:09:40:0f`.
+  - `ip link set wlan0 up` returned `0` (logging benign `WLC_SET_ROAM_TRIGGER error (-52)` and `no txcap_blob available (err=-2)`), and passive scan returned 30 BSS entries across 2.4 GHz and 5 GHz (`global` country `00`, `phy#1` country `99`). `iw` was absent from the `diag29e` rescue image.
+* **Local Stock `c2s` (`mb008`) Firmware Provenance (Never Committed to Git):**
+  - Source: `mb008` stock `vendor.img` (`samsung/c2sxxx/c2s:11/RP1A.200720.012/N986BXXSDHXH1:user/release-keys`, extracted under `~/phone-second-life-data/mb008/diagnostics/2026-12-02-super-lp/extracted/fw/`):
+    - `bcmdhd_sta.bin_b1` -> `/lib/firmware/brcm/brcmfmac4375b1-pcie.bin`: `1297036` bytes, SHA-256 `1676f46ce56b96f58dc70de08beaab4ab3362ee6dd751465a8d6a0023c3c54ad`.
+    - `bcmdhd_clm.blob` -> `/lib/firmware/brcm/brcmfmac4375b1-pcie.clm_blob`: `29004` bytes, SHA-256 `05b0fe5004b4dd78814b4a06fab10bbe59103839de677690feeab2af78676455`.
+    - `nvram.txt_1rh_es43_b1` -> `/lib/firmware/brcm/brcmfmac4375b1-pcie.txt`: `14200` bytes, SHA-256 `a2a5a405ba809910932334139891561c86a69c2802071d8ea32b2a40ea8399ab` (Murata `1rh_es43` candidate used in the `diag29e` firmware init + passive scan run).
+    - Untested alternative stock `c2s` variant in the same extracted directory: `nvram.txt_CS01_semco_b1` (`13435` bytes, SHA-256 `4bdfb769bd526d8bb0a227f37be2d19b37ac9a5e561341a313b474d7728ba064`).
+  - `git ls-files c2s-rescue/firmware/` tracks zero `.bin`, `.clm_blob`, or `.txt` files; `c2s-rescue/firmware/c2s/` remains gitignored.
+* **Rescue `iw` Tool (`iw-6.17-r0.apk` + `libnl3-3.12.0-r0.apk`):**
+  - Staged `/usr/sbin/iw` (`277920` bytes, SHA-256 `461d21832bb594987947a05da1fce21f75044b80daeb2ff41598de7eeeacc340`) with `/usr/lib/libnl-3.so.200` (`libnl-3.so.200.26.0`) and `/usr/lib/libnl-genl-3.so.200` (`libnl-genl-3.so.200.26.0`), tested under `qemu-aarch64` (`iw version 6.17`, `scan`, `reg get`, `phy` present; negative control removes `libnl-genl-3.so.200` and confirms failure).
+* **Unproven:**
+  - On-device boot of `diag29f`, automatic `/lib/firmware/brcm/` loading at Stage 7 without manual RAM staging, `iw dev wlan0 scan passive` / `iw reg get` / `iw phy` output from the rescue shell, device-specific module/CID and RF calibration (`diag29e` firmware init + passive scan do **not** prove NVRAM/RF correctness), association, DHCP, and WLAN SSH remain unproven.
+
+---
+
+### Built-In `CONFIG_PACKET=y` for `wpa_supplicant` `nl80211` `PF_PACKET` (Issue #11, Stage a7 / `diag29h`)
+
+* **Measured on `diag29f` Hardware Run (Coordinator):**
+  - Stage 7 firmware autoload from `/lib/firmware/brcm/`, `wlan0` bring-up, and `iw` scan (`24 BSS`) succeeded on `diag29f`.
+  - Running `wpa_supplicant` 2.10 (musl bundle in `/run/wpa`) with `-Dnl80211` ended with `"wlan0: Failed to initialize driver interface"` immediately after `"nl80211: RFKILL status not available"`.
+  - Running kernel config on `diag29f` (`/tmp/opencode/c2s-diag29f-out/kbuild/.config` and `scripts/extract-ikconfig` on the `diag29f` `Image`): `# CONFIG_PACKET is not set`, `# CONFIG_RFKILL is not set`, `CONFIG_CFG80211=y`, `CONFIG_BRCMFMAC=y`, `# CONFIG_MODULES is not set`; `/proc/net/packet` absent.
+* **Kernel Source Confirmation:**
+  - `net/packet/Kconfig` + `net/packet/Makefile`: `obj-$(CONFIG_PACKET) += af_packet.o`.
+  - `net/packet/af_packet.c`: `packet_init()` registers `PF_PACKET` (`sock_register(&packet_family_ops)`), and `packet_net_init()` creates `/proc/net/packet` (`proc_create_net("packet", 0, net->proc_net, &packet_seq_ops, ...)`). With `CONFIG_PACKET` unset and `CONFIG_MODULES` off, `PF_PACKET` is unregistered (`socket(PF_PACKET, ...)` fails) and `/proc/net/packet` is absent, blocking `wpa_supplicant` `-Dnl80211` (`l2_packet_init` / `eapol_tx_sock` in `src/drivers/driver_nl80211.c`, `src/l2_packet/l2_packet_linux.c`).
+* **Stage a7 (`diag29h`) Change & Unproven Scope:**
+  - Enabled `CONFIG_PACKET=y` in `arch/arm64/configs/c2s_rescue_defconfig` (keeping `CONFIG_RFKILL` off, one variable; no DTB, driver, PCIe stage, NVRAM, initramfs, or tool changes).
+  - Unproven: association, `/proc/net/packet` on device, DHCP, and WLAN SSH remain unproven until the coordinator runs `wpa_supplicant` on `diag29h` hardware.
+
+---
+
+### Reproducible Post-USB-SSH PCIe0 Stage 1..7 Activation (Issue #11, Stage a8)
+
+* **Design (`c2s-pcie.sh`, `c2s-pcie-init`, `/init`, `/etc/rescue.conf`):**
+  - Preserves stage-0 inert kernel probe in `drivers/pci/controller/dwc/pci-exynos.c` and runs `/usr/sbin/c2s-pcie-init` from `/init` strictly after USB gadget (`ttyGS0`, NCM/RNDIS) + `start_dropbear` + `scan_storage` and before `boot_menu`, bounded by `timeout "${RESCUE_PCIE_TIMEOUT:-15}"` and gated on `RESCUE_PCIE_AUTO="1"`.
+  - Reads `/sys/bus/platform/devices/133b0000.pcie/stage`, stays idempotent when already at target (`7`), advances sequentially one stage at a time (`cur + 1`..`7`, max 7 steps, zero arbitrary sleeps, zero invented registers, zero WLAN credentials), verifies each transition via sysfs readback, stops visibly on the first failure, records state in `/run/c2s-pcie.status`, and logs failure non-fatally so rescue USB/SSH and `boot_menu` are never compromised.
+* **Host Test Evidence (`c2s-rescue/scripts/test-pcie-init.sh`):**
+  - **14 passed, 0 failed** against fake sysfs trees + stateful kernel-contract mock (`0 -> 7` direct write, strict `1 2 3 4 5 6 7` trace, partial `3 -> 7` resume + `wlan0` log, `7 -> 7` idempotence with 0 writes, missing device, missing/0444 stage, stage 4 write failure stopping at stage 3, stage 4 readback mismatch stopping at stage 3, invalid current stage `9`, invalid target `8`, `timeout(1)` bound, `/init` post-USB-SSH ordering, and `dash -n` POSIX syntax).
+* **Host Limitations & Unproven Scope:**
+  - Host fake-sysfs tests cannot observe real Exynos990 clocks/PHY/PERST/DBI/ASPM hardware transitions, BCM4375 link training, `brcmfmac` probe / firmware autoload, `wlan0`, `wpa_supplicant` association, or an uninterruptible `D`-state kernel hang. No simultaneous kernel build was run during coordinator hardware testing; hardware verification awaits coordinator boot of a future combined image.
+
+---
+
+### Non-Destructive Mesa EGL/GLES2 Acceptance & Failure Capture (Issue #10, Stage b2)
+
+* **Scope & Preserved Fallbacks:**
+  - Branched off `feature/diag30-wifi-gpu-combined` (`4e870b483d34`), which carries `GPU_COHERENCY_ENABLE` (`0x304`) + `CONFIG_PACKET=y` + `brcmfmac` + `pstore`/`ramoops`.
+  - Helper `c2s-rescue/scripts/c2s-gpu-accept.sh` and procedure `c2s-rescue/docs/gpu-gles2-acceptance.md` keep Phosh/greetd on Pixman (`WLR_RENDERER=pixman`, `LIBGL_ALWAYS_SOFTWARE=1`, `GSK_RENDERER=cairo`), never restart `greetd`, never poke magic registers, and never assume idle `/dev/dri/renderD128` probe proves accelerated rendering.
+* **Host Test Evidence (`c2s-rescue/scripts/test-gpu-accept.sh`):**
+  - **14 passed, 0 failed** across fake sysfs/proc/dmesg/pstore/greetd harnesses: positive Panfrost two-burst FBO + `glReadPixels()` + 0 fault delta + GPU power + USB-SSH health, plus negative controls for `llvmpipe` fallback, idle/no-readback, `GPU_SHAREABILITY_FAULT` + `AS_ACTIVE bit stuck` delta, `shader power transition timeout` delta, `timeout(1)` render hang, missing `/dev/dri/renderD128`, broken Pixman fallback, mid-run `greetd` PID change, USB-SSH degradation, `/sys/fs/pstore` crash detection / `--ignore-prior-pstore`, `bash -n` / `shellcheck`, and `py_compile` of the embedded GBM/EGL/GLES2 probe.
+* **Host Limitations & Unproven Scope:**
+  - Host tests cannot run real Mesa Panfrost on Mali-G77 (`0x9080`), prove `GPU_COHERENCY_ENABLE` resolves `GPU_SHAREABILITY_FAULT` or runtime-PM power-transition timeouts on `mb008`, or observe live USB-SSH survival under GPU load. Hardware acceptance awaits coordinator execution on `mb008`.

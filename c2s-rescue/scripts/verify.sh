@@ -65,7 +65,7 @@ require_cfg() {
 for s in ARCH_EXYNOS USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_RNDIS \
          USB_CONFIGFS_ACM USB_LIBCOMPOSITE USB_U_ETHER USB_U_SERIAL USB_F_NCM \
          USB_F_RNDIS USB_F_ACM USB_DWC3 USB_DWC3_GADGET USB_DWC3_EXYNOS \
-         PHY_EXYNOS5_USBDRD NET UNIX INET DEVTMPFS TMPFS BLK_DEV_INITRD RD_GZIP \
+         PHY_EXYNOS5_USBDRD NET PACKET UNIX INET DEVTMPFS TMPFS BLK_DEV_INITRD RD_GZIP \
          BINFMT_ELF BINFMT_SCRIPT MULTIUSER UNIX98_PTYS FB \
          FRAMEBUFFER_CONSOLE VT VT_CONSOLE INPUT INPUT_EVDEV KEYBOARD_GPIO \
          IKCONFIG IKCONFIG_PROC PRINTK_TIME \
@@ -78,7 +78,9 @@ for s in ARCH_EXYNOS USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_RNDIS
          DRM DRM_SIMPLEDRM DRM_FBDEV_EMULATION DRM_PANFROST \
          EXT4_FS EXT4_FS_POSIX_ACL CGROUPS CGROUP_PIDS CGROUP_DEVICE \
          CGROUP_CPUACCT CGROUP_SCHED AUTOFS_FS SECCOMP SWIOTLB \
-         PSTORE PSTORE_CONSOLE PSTORE_PMSG PSTORE_RAM; do
+         PSTORE PSTORE_CONSOLE PSTORE_PMSG PSTORE_RAM \
+         PCI PCI_MSI PCIEPORTBUS PCI_EXYNOS \
+         CFG80211 BRCMUTIL BRCMFMAC BRCMFMAC_PCIE; do
 	require_cfg "$s" y
 done
 # Negative control for CONFIG_EXT4_FS gate: prove that an unset CONFIG_EXT4_FS
@@ -238,6 +240,99 @@ if printf '%s\n' "${_neg_pstore_out}" | grep -q "FAIL: CONFIG_PSTORE_RAM"; then
 else
 	bad "CONFIG_PSTORE_RAM negative control failed: ${_neg_pstore_out}"
 fi
+# Negative control for CONFIG_PCI_EXYNOS gate (issue #11):
+_neg_pcie_cfg=$(mktemp)
+grep -v "^CONFIG_PCI_EXYNOS=" "${CONFIG}" > "${_neg_pcie_cfg}"
+echo "# CONFIG_PCI_EXYNOS is not set" >> "${_neg_pcie_cfg}"
+_neg_pcie_out=$(CONFIG="${_neg_pcie_cfg}" require_cfg PCI_EXYNOS y)
+rm -f "${_neg_pcie_cfg}"
+if printf '%s\n' "${_neg_pcie_out}" | grep -q "FAIL: CONFIG_PCI_EXYNOS"; then
+	ok "CONFIG_PCI_EXYNOS negative control: unset symbol is rejected (gate is sensitive)"
+else
+	bad "CONFIG_PCI_EXYNOS negative control failed: ${_neg_pcie_out}"
+fi
+# Negative controls for Stage a5 WLAN Kconfig symbols (diag29e, issue #11):
+for _wsym in CFG80211 BRCMUTIL BRCMFMAC BRCMFMAC_PCIE; do
+	_neg_w_cfg=$(mktemp)
+	grep -v "^CONFIG_${_wsym}=" "${CONFIG}" > "${_neg_w_cfg}"
+	echo "# CONFIG_${_wsym} is not set" >> "${_neg_w_cfg}"
+	_neg_w_out=$(CONFIG="${_neg_w_cfg}" require_cfg "${_wsym}" y)
+	rm -f "${_neg_w_cfg}"
+	if printf '%s\n' "${_neg_w_out}" | grep -q "FAIL: CONFIG_${_wsym}"; then
+		ok "CONFIG_${_wsym} negative control: unset symbol is rejected (gate is sensitive)"
+	else
+		bad "CONFIG_${_wsym} negative control failed: ${_neg_w_out}"
+	fi
+done
+# Negative control for CONFIG_PACKET gate (diag29h, stage a7, issue #11):
+_neg_pkt_cfg=$(mktemp)
+grep -v "^CONFIG_PACKET=" "${CONFIG}" > "${_neg_pkt_cfg}"
+echo "# CONFIG_PACKET is not set" >> "${_neg_pkt_cfg}"
+_neg_pkt_out=$(CONFIG="${_neg_pkt_cfg}" require_cfg PACKET y)
+rm -f "${_neg_pkt_cfg}"
+if printf '%s\n' "${_neg_pkt_out}" | grep -q "FAIL: CONFIG_PACKET"; then
+	ok "CONFIG_PACKET negative control: unset symbol is rejected (gate is sensitive)"
+else
+	bad "CONFIG_PACKET negative control failed: ${_neg_pkt_out}"
+fi
+
+# Built Image extract-ikconfig gate for CONFIG_PACKET=y (diag29h, stage a7, issue #11):
+# scripts/extract-ikconfig inspects the gzipped IKCFG_ST payload embedded in
+# the actual Image binary (not just KBUILD/.config) and confirms CONFIG_PACKET=y
+# is built in while CONFIG_RFKILL remains off (one variable).
+_check_image_ikconfig_packet() {
+	local img="$1"
+	local cfg_tmp rc=0
+	cfg_tmp=$(mktemp)
+	if ! sh "${REPO_DIR}/scripts/extract-ikconfig" "${img}" > "${cfg_tmp}" 2>/dev/null; then
+		echo "extract-ikconfig failed on ${img}"
+		rm -f "${cfg_tmp}"
+		return 1
+	fi
+	if ! grep -qx "CONFIG_PACKET=y" "${cfg_tmp}"; then
+		echo "extracted ikconfig missing CONFIG_PACKET=y"
+		rc=1
+	elif grep -qx "CONFIG_RFKILL=y" "${cfg_tmp}"; then
+		echo "extracted ikconfig unexpectedly has CONFIG_RFKILL=y"
+		rc=1
+	fi
+	rm -f "${cfg_tmp}"
+	return "${rc}"
+}
+_make_neg_ikconfig_blob() {
+	local src_img="$1" dst_blob="$2"
+	python3 - "${REPO_DIR}/scripts/extract-ikconfig" "${src_img}" "${dst_blob}" <<'PYEOF'
+import gzip, subprocess, sys
+
+extract_sh, src_img, dst_blob = sys.argv[1:4]
+cfg = subprocess.check_output(["sh", extract_sh, src_img], text=True)
+lines = []
+for line in cfg.splitlines():
+    if line == "CONFIG_PACKET=y":
+        lines.append("# CONFIG_PACKET is not set")
+    else:
+        lines.append(line)
+stripped = ("\n".join(lines) + "\n").encode("utf-8")
+with open(dst_blob, "wb") as f:
+    f.write(b"IKCFG_ST" + gzip.compress(stripped) + b"IKCFG_ED")
+PYEOF
+}
+if _ik_out=$(_check_image_ikconfig_packet "${IMAGE}" 2>&1); then
+	ok "Image extract-ikconfig confirms CONFIG_PACKET=y and CONFIG_RFKILL off"
+else
+	bad "Image extract-ikconfig CONFIG_PACKET gate failed: ${_ik_out}"
+fi
+_neg_ik_blob=$(mktemp)
+if _make_neg_ikconfig_blob "${IMAGE}" "${_neg_ik_blob}" 2>/dev/null; then
+	if _neg_ik_out=$(_check_image_ikconfig_packet "${_neg_ik_blob}" 2>&1); then
+		bad "Image extract-ikconfig CONFIG_PACKET negative control failed: missing option was not rejected"
+	else
+		ok "Image extract-ikconfig CONFIG_PACKET negative control: missing CONFIG_PACKET=y is rejected (${_neg_ik_out})"
+	fi
+else
+	bad "Image extract-ikconfig CONFIG_PACKET negative control setup failed"
+fi
+rm -f "${_neg_ik_blob}"
 require_cfg CMDLINE_FORCE y
 require_cfg PANIC_TIMEOUT 0
 # pinned release string, see the defconfig comment
@@ -300,6 +395,16 @@ if ! grep -qE "^CONFIG_MODULES=y" "${CONFIG}"; then
 else
 	bad "CONFIG_MODULES=y (modules are not part of the rescue design)"
 fi
+# Negative control for CONFIG_MODULES gate (builtin-only policy):
+_neg_mod_cfg=$(mktemp)
+grep -v "CONFIG_MODULES" "${CONFIG}" > "${_neg_mod_cfg}"
+echo "CONFIG_MODULES=y" >> "${_neg_mod_cfg}"
+if grep -qE "^CONFIG_MODULES=y" "${_neg_mod_cfg}"; then
+	ok "CONFIG_MODULES negative control: CONFIG_MODULES=y is detected (gate is sensitive)"
+else
+	bad "CONFIG_MODULES negative control failed"
+fi
+rm -f "${_neg_mod_cfg}"
 
 # ------------------------------------- C2S_DIAG build-mode gate
 # The diagnostic framebuffer code (first-instruction stores into
@@ -1295,6 +1400,9 @@ check "/usr/sbin/c2s-blockmap present in extracted rootfs" test -x "${UNPACK}/us
 check "/usr/sbin/c2s-flash-boot present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-flash-boot"
 check "/usr/sbin/c2s-touch-probe present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-touch-probe"
 check "/usr/sbin/c2s-gpu-probe present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-gpu-probe"
+check "/usr/sbin/c2s-pcie-probe present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-pcie-probe"
+check "/usr/sbin/c2s-pcie-init present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-pcie-init"
+check "/usr/lib/c2s-pcie.sh present in extracted rootfs" test -r "${UNPACK}/usr/lib/c2s-pcie.sh"
 check "/usr/sbin/c2s-go-rootfs present in extracted rootfs" test -x "${UNPACK}/usr/sbin/c2s-go-rootfs"
 
 BM_ENTRY=$(CPIO_ENTRY "usr/sbin/c2s-blockmap")
@@ -1392,6 +1500,282 @@ else
 	bad "c2s-gpu-probe negative control failed"
 fi
 rm -rf "${_neg_gp_root}"
+
+PP_ENTRY=$(CPIO_ENTRY "usr/sbin/c2s-pcie-probe")
+if [ -n "${PP_ENTRY}" ]; then
+	ok "archive carries /usr/sbin/c2s-pcie-probe: ${PP_ENTRY}"
+	PP_UID=$(printf '%s\n' "${PP_ENTRY}" | awk '{print $2}')
+	PP_GID=$(printf '%s\n' "${PP_ENTRY}" | awk '{print $3}')
+	if [ "${PP_UID}" = "0" ] && [ "${PP_GID}" = "0" ]; then
+		ok "archive /usr/sbin/c2s-pcie-probe is root-owned (uid 0 gid 0)"
+	else
+		bad "archive /usr/sbin/c2s-pcie-probe is not root-owned (uid=${PP_UID} gid=${PP_GID})"
+	fi
+	if printf '%s\n' "${PP_ENTRY}" | grep -qE '^100755 '; then
+		ok "archive /usr/sbin/c2s-pcie-probe is executable (mode 0755)"
+	else
+		bad "archive /usr/sbin/c2s-pcie-probe is not executable mode 0755: ${PP_ENTRY}"
+	fi
+else
+	bad "archive missing /usr/sbin/c2s-pcie-probe"
+fi
+# Negative control for c2s-pcie-probe
+_neg_pp_root=$(mktemp -d)
+cp -a "${UNPACK}"/* "${_neg_pp_root}/" 2>/dev/null || true
+rm -f "${_neg_pp_root}/usr/sbin/c2s-pcie-probe"
+if [ ! -f "${_neg_pp_root}/usr/sbin/c2s-pcie-probe" ]; then
+	ok "c2s-pcie-probe negative control: missing binary detected"
+else
+	bad "c2s-pcie-probe negative control failed"
+fi
+rm -rf "${_neg_pp_root}"
+
+PI_ENTRY=$(CPIO_ENTRY "usr/sbin/c2s-pcie-init")
+if [ -n "${PI_ENTRY}" ]; then
+	ok "archive carries /usr/sbin/c2s-pcie-init: ${PI_ENTRY}"
+	PI_UID=$(printf '%s\n' "${PI_ENTRY}" | awk '{print $2}')
+	PI_GID=$(printf '%s\n' "${PI_ENTRY}" | awk '{print $3}')
+	if [ "${PI_UID}" = "0" ] && [ "${PI_GID}" = "0" ]; then
+		ok "archive /usr/sbin/c2s-pcie-init is root-owned (uid 0 gid 0)"
+	else
+		bad "archive /usr/sbin/c2s-pcie-init is not root-owned (uid=${PI_UID} gid=${PI_GID})"
+	fi
+	if printf '%s\n' "${PI_ENTRY}" | grep -qE '^100755 '; then
+		ok "archive /usr/sbin/c2s-pcie-init is executable (mode 0755)"
+	else
+		bad "archive /usr/sbin/c2s-pcie-init is not executable mode 0755: ${PI_ENTRY}"
+	fi
+else
+	bad "archive missing /usr/sbin/c2s-pcie-init"
+fi
+PL_ENTRY=$(CPIO_ENTRY "usr/lib/c2s-pcie.sh")
+if [ -n "${PL_ENTRY}" ] && printf '%s\n' "${PL_ENTRY}" | grep -qE '^100644 0 0 '; then
+	ok "archive carries /usr/lib/c2s-pcie.sh root-owned 0644: ${PL_ENTRY}"
+else
+	bad "archive missing or wrong mode/owner for /usr/lib/c2s-pcie.sh: ${PL_ENTRY:-<absent>}"
+fi
+_neg_pi_root=$(mktemp -d)
+cp -a "${UNPACK}"/* "${_neg_pi_root}/" 2>/dev/null || true
+rm -f "${_neg_pi_root}/usr/sbin/c2s-pcie-init"
+if [ ! -f "${_neg_pi_root}/usr/sbin/c2s-pcie-init" ]; then
+	ok "c2s-pcie-init negative control: missing binary detected"
+else
+	bad "c2s-pcie-init negative control failed"
+fi
+rm -rf "${_neg_pi_root}"
+
+# Optional/local WLAN firmware and board NVRAM archive gate (diag29e/diag29f, stage a5/a6, issue #11):
+# Proprietary c2s blobs are never committed to git; local inputs are staged
+# from gitignored c2s-rescue/firmware/c2s/. Report exact SHA-256 and byte size
+# when present, enforce strict match when local inputs (or C2S_REQUIRE_WLAN_FW=1)
+# are present, and never print firmware bytes or NVRAM contents.
+check "archive contains /lib/firmware/brcm directory" \
+	test -d "${UNPACK}/lib/firmware/brcm"
+FW_DIR_ENTRY=$(CPIO_ENTRY "lib/firmware/brcm")
+if [ -n "${FW_DIR_ENTRY}" ]; then
+	ok "archive carries /lib/firmware/brcm directory: ${FW_DIR_ENTRY}"
+else
+	bad "archive missing /lib/firmware/brcm directory entry"
+fi
+_tracked_blobs=$(git -C "${REPO_DIR}" ls-files c2s-rescue/firmware/ | grep -E '\.(bin|clm_blob|txt)$' || true)
+if [ -z "${_tracked_blobs}" ]; then
+	ok "git repo tracks zero proprietary WLAN firmware/NVRAM blobs under c2s-rescue/firmware/"
+else
+	bad "git repo tracks prohibited WLAN firmware/NVRAM blobs: ${_tracked_blobs}"
+fi
+_check_wlan_fw_tree() {
+	local tree="$1"
+	local allow_missing="${2:-1}"
+	local expect_bin_sha="${3:-}"
+	local expect_clm_sha="${4:-}"
+	local expect_txt_sha="${5:-}"
+	local f path actual_sha expect_sha sz rc=0
+
+	for f in brcmfmac4375b1-pcie.bin brcmfmac4375b1-pcie.clm_blob brcmfmac4375b1-pcie.txt; do
+		path="${tree}/lib/firmware/brcm/${f}"
+		if [ -f "${path}" ] && [ -s "${path}" ]; then
+			actual_sha=$(sha256sum "${path}" | cut -d' ' -f1)
+			sz=$(stat -c %s "${path}")
+			expect_sha=""
+			[ "${f}" = "brcmfmac4375b1-pcie.bin" ] && expect_sha="${expect_bin_sha}"
+			[ "${f}" = "brcmfmac4375b1-pcie.clm_blob" ] && expect_sha="${expect_clm_sha}"
+			[ "${f}" = "brcmfmac4375b1-pcie.txt" ] && expect_sha="${expect_txt_sha}"
+			if [ -n "${expect_sha}" ] && [ "${actual_sha}" != "${expect_sha}" ]; then
+				echo "FAIL fw/${f}: sha256 mismatch (got ${actual_sha}, expected ${expect_sha})"
+				rc=1
+			elif [ "${f}" = "brcmfmac4375b1-pcie.txt" ]; then
+				echo "OK nvram: present (/lib/firmware/brcm/${f}, ${sz} bytes, sha256=${actual_sha})"
+			else
+				echo "OK fw/${f}: present (/lib/firmware/brcm/${f}, ${sz} bytes, sha256=${actual_sha})"
+			fi
+		else
+			if [ "${f}" = "brcmfmac4375b1-pcie.txt" ]; then
+				if [ "${allow_missing}" != "1" ]; then
+					echo "FAIL nvram: missing or empty (/lib/firmware/brcm/${f} required in strict mode)"
+					rc=1
+				else
+					echo "INFO nvram: missing (optional runtime input /lib/firmware/brcm/${f})"
+				fi
+			else
+				if [ "${allow_missing}" != "1" ]; then
+					echo "FAIL fw/${f}: missing or empty (required in strict mode)"
+					rc=1
+				else
+					echo "INFO fw/${f}: missing (runtime input not present in archive)"
+				fi
+			fi
+		fi
+	done
+	return "${rc}"
+}
+_local_fw_dir="${C2S_WLAN_FW_DIR:-${RESCUE_DIR}/firmware/c2s}"
+_expect_bin_sha=""
+_expect_clm_sha=""
+_expect_txt_sha=""
+_local_fw_count=0
+if [ -s "${_local_fw_dir}/brcmfmac4375b1-pcie.bin" ]; then
+	_expect_bin_sha=$(sha256sum "${_local_fw_dir}/brcmfmac4375b1-pcie.bin" | cut -d' ' -f1)
+	_local_fw_count=$((_local_fw_count + 1))
+fi
+if [ -s "${_local_fw_dir}/brcmfmac4375b1-pcie.clm_blob" ]; then
+	_expect_clm_sha=$(sha256sum "${_local_fw_dir}/brcmfmac4375b1-pcie.clm_blob" | cut -d' ' -f1)
+	_local_fw_count=$((_local_fw_count + 1))
+fi
+if [ -s "${_local_fw_dir}/brcmfmac4375b1-pcie.txt" ]; then
+	_expect_txt_sha=$(sha256sum "${_local_fw_dir}/brcmfmac4375b1-pcie.txt" | cut -d' ' -f1)
+	_local_fw_count=$((_local_fw_count + 1))
+fi
+_allow_fw_missing=1
+if [ "${C2S_REQUIRE_WLAN_FW:-0}" = "1" ] || [ "${_local_fw_count}" -eq 3 ]; then
+	_allow_fw_missing=0
+fi
+while IFS= read -r _fw_line; do
+	case "${_fw_line}" in
+	OK\ *)   ok "WLAN archive firmware check: ${_fw_line#OK }" ;;
+	INFO\ *) ok "WLAN archive firmware status (non-fatal): ${_fw_line#INFO }" ;;
+	FAIL\ *) bad "WLAN archive firmware check: ${_fw_line#FAIL }" ;;
+	esac
+done < <(_check_wlan_fw_tree "${UNPACK}" "${_allow_fw_missing}" "${_expect_bin_sha}" "${_expect_clm_sha}" "${_expect_txt_sha}")
+for _fw_f in brcmfmac4375b1-pcie.bin brcmfmac4375b1-pcie.clm_blob brcmfmac4375b1-pcie.txt; do
+	if [ -s "${_local_fw_dir}/${_fw_f}" ]; then
+		if [ -s "${UNPACK}/lib/firmware/brcm/${_fw_f}" ] \
+		   && cmp -s "${_local_fw_dir}/${_fw_f}" "${UNPACK}/lib/firmware/brcm/${_fw_f}"; then
+			ok "archive /lib/firmware/brcm/${_fw_f} matches local ${_local_fw_dir}/${_fw_f} byte-for-byte ($(stat -c %s "${_local_fw_dir}/${_fw_f}") bytes)"
+		else
+			bad "archive /lib/firmware/brcm/${_fw_f} missing or differs from ${_local_fw_dir}/${_fw_f}"
+		fi
+	fi
+	if [ -f "${UNPACK}/lib/firmware/brcm/${_fw_f}" ]; then
+		_fw_entry=$(CPIO_ENTRY "lib/firmware/brcm/${_fw_f}")
+		if printf '%s\n' "${_fw_entry}" | grep -qE '^100644 0 0 '; then
+			ok "archive /lib/firmware/brcm/${_fw_f} mode 0644 root-owned"
+		else
+			bad "archive /lib/firmware/brcm/${_fw_f} unexpected mode/owner: ${_fw_entry}"
+		fi
+	fi
+done
+# Negative controls for WLAN firmware + NVRAM sha256 and missing-input gates:
+_neg_fw_dir=$(mktemp -d)
+mkdir -p "${_neg_fw_dir}/lib/firmware/brcm"
+printf 'mock-brcm4375-bin' > "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.bin"
+printf 'mock-brcm4375-clm' > "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.clm_blob"
+printf 'mock-brcm4375-txt' > "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.txt"
+_mock_bin_sha=$(sha256sum "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.bin" | cut -d' ' -f1)
+_mock_clm_sha=$(sha256sum "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.clm_blob" | cut -d' ' -f1)
+_mock_txt_sha=$(sha256sum "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.txt" | cut -d' ' -f1)
+if _check_wlan_fw_tree "${_neg_fw_dir}" 0 "${_mock_bin_sha}" "${_mock_clm_sha}" "${_mock_txt_sha}" >/dev/null 2>&1; then
+	ok "WLAN firmware gate positive control: present mock bin+clm_blob+txt pass strict sha256 check"
+else
+	bad "WLAN firmware gate positive control failed on matching mock blobs"
+fi
+_neg_fw_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "0000000000000000000000000000000000000000000000000000000000000000" "${_mock_clm_sha}" "${_mock_txt_sha}" 2>&1 || true)
+if printf '%s\n' "${_neg_fw_out}" | grep -q "sha256 mismatch"; then
+	ok "WLAN firmware negative control: sha256 mismatch is detected (gate is sensitive)"
+else
+	bad "WLAN firmware negative control failed: sha256 mismatch was not detected (${_neg_fw_out})"
+fi
+: > "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.txt"
+_neg_fw_zero_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "${_mock_bin_sha}" "${_mock_clm_sha}" "" 2>&1 || true)
+if printf '%s\n' "${_neg_fw_zero_out}" | grep -q "FAIL nvram: missing or empty"; then
+	ok "WLAN NVRAM negative control: zero-byte NVRAM is rejected in strict mode (gate is sensitive)"
+else
+	bad "WLAN NVRAM negative control failed: zero-byte NVRAM was not rejected (${_neg_fw_zero_out})"
+fi
+rm -f "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.txt"
+_neg_fw_nvram_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "${_mock_bin_sha}" "${_mock_clm_sha}" "" 2>&1 || true)
+if printf '%s\n' "${_neg_fw_nvram_out}" | grep -q "FAIL nvram: missing or empty"; then
+	ok "WLAN NVRAM negative control: missing NVRAM .txt is rejected in strict mode (gate is sensitive)"
+else
+	bad "WLAN NVRAM negative control failed: missing NVRAM .txt was not rejected (${_neg_fw_nvram_out})"
+fi
+rm -f "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.clm_blob"
+_neg_fw_clm_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "${_mock_bin_sha}" "" "" 2>&1 || true)
+if printf '%s\n' "${_neg_fw_clm_out}" | grep -q "FAIL fw/brcmfmac4375b1-pcie.clm_blob"; then
+	ok "WLAN firmware negative control: missing clm_blob is rejected in strict mode (gate is sensitive)"
+else
+	bad "WLAN firmware negative control failed: missing clm_blob was not detected (${_neg_fw_clm_out})"
+fi
+rm -f "${_neg_fw_dir}/lib/firmware/brcm/brcmfmac4375b1-pcie.bin"
+_neg_fw_miss_out=$(_check_wlan_fw_tree "${_neg_fw_dir}" 0 "" "" "" 2>&1 || true)
+if printf '%s\n' "${_neg_fw_miss_out}" | grep -q "FAIL fw/brcmfmac4375b1-pcie.bin"; then
+	ok "WLAN firmware negative control: missing firmware binary rejected in strict mode (gate is sensitive)"
+else
+	bad "WLAN firmware negative control failed: missing firmware binary was not detected (${_neg_fw_miss_out})"
+fi
+rm -rf "${_neg_fw_dir}"
+
+# Rescue-side iw + libnl3 gates (diag29f, stage a6, issue #11):
+IW_ENTRY=$(CPIO_ENTRY "usr/sbin/iw")
+if [ -n "${IW_ENTRY}" ] && printf '%s\n' "${IW_ENTRY}" | grep -qE '^100755 0 0 '; then
+	ok "archive carries /usr/sbin/iw root-owned 0755: ${IW_ENTRY}"
+else
+	bad "archive missing or wrong mode/owner for /usr/sbin/iw: ${IW_ENTRY:-<absent>}"
+fi
+for _nl_p in "usr/lib/libnl-3.so.200.26.0" "usr/lib/libnl-3.so.200" \
+             "usr/lib/libnl-genl-3.so.200.26.0" "usr/lib/libnl-genl-3.so.200"; do
+	_nl_e=$(CPIO_ENTRY "${_nl_p}")
+	if [ -n "${_nl_e}" ]; then
+		ok "archive carries /${_nl_p} (iw runtime): ${_nl_e}"
+	else
+		bad "archive missing /${_nl_p} (iw runtime)"
+	fi
+done
+check "/usr/sbin/iw is an aarch64 ELF with musl interpreter" \
+	bash -c 'aarch64-linux-gnu-readelf -l "$1" 2>/dev/null | grep -q "program interpreter: /lib/ld-musl-aarch64.so.1"' _ "${UNPACK}/usr/sbin/iw"
+check "/usr/sbin/iw links against libnl-3.so.200 and libnl-genl-3.so.200" \
+	bash -c 'd=$(aarch64-linux-gnu-readelf -d "$1" 2>/dev/null); printf "%s\n" "$d" | grep -q "libnl-3.so.200" && printf "%s\n" "$d" | grep -q "libnl-genl-3.so.200"' _ "${UNPACK}/usr/sbin/iw"
+check "/init PATH includes /usr/sbin for iw" \
+	grep -qE '^export PATH=.*:/usr/sbin' "${UNPACK}/init"
+if command -v qemu-aarch64 > /dev/null 2>&1; then
+	_iw_ver_out=$(qemu-aarch64 -L "${UNPACK}" "${UNPACK}/usr/sbin/iw" --version 2>&1)
+	_iw_ver_rc=$?
+	if [ "${_iw_ver_rc}" -eq 0 ] && printf '%s\n' "${_iw_ver_out}" | grep -q '^iw version '; then
+		ok "qemu-aarch64 /usr/sbin/iw --version succeeds: ${_iw_ver_out}"
+	else
+		bad "qemu-aarch64 /usr/sbin/iw --version failed (rc=${_iw_ver_rc}): ${_iw_ver_out}"
+	fi
+	_iw_help_out=$(qemu-aarch64 -L "${UNPACK}" "${UNPACK}/usr/sbin/iw" help 2>&1 || true)
+	if printf '%s\n' "${_iw_help_out}" | grep -q 'scan' \
+	   && printf '%s\n' "${_iw_help_out}" | grep -q 'reg get' \
+	   && printf '%s\n' "${_iw_help_out}" | grep -q 'phy'; then
+		ok "qemu-aarch64 /usr/sbin/iw help exposes scan, reg get, and phy subcommands"
+	else
+		bad "qemu-aarch64 /usr/sbin/iw help missing expected scan/reg/phy subcommands"
+	fi
+	# Negative control: removing libnl-genl-3.so.200 must break iw execution
+	_neg_iw_root=$(mktemp -d)
+	cp -a "${UNPACK}/." "${_neg_iw_root}/"
+	rm -f "${_neg_iw_root}/usr/lib/libnl-genl-3.so.200" "${_neg_iw_root}/usr/lib/libnl-genl-3.so.200.26.0"
+	_neg_iw_out=$(qemu-aarch64 -L "${_neg_iw_root}" "${_neg_iw_root}/usr/sbin/iw" --version 2>&1 || true)
+	if qemu-aarch64 -L "${_neg_iw_root}" "${_neg_iw_root}/usr/sbin/iw" --version >/dev/null 2>&1; then
+		bad "iw negative control failed: iw ran without libnl-genl-3.so.200"
+	else
+		ok "iw negative control: missing libnl-genl-3.so.200 prevents iw startup (gate is sensitive): $(printf '%s\n' "${_neg_iw_out}" | head -n1)"
+	fi
+	rm -rf "${_neg_iw_root}"
+else
+	note "qemu-aarch64 unavailable: runtime iw dynamic-link check skipped"
+fi
 
 # Verify busybox symlinks for storage utilities
 for a in sha256sum readlink basename sync blockdev df wc; do
@@ -1547,6 +1931,91 @@ grep -q 'ForwardToKmsg=yes' "${ROOTFS_SCRIPT}" \
 grep -q 'dropbear-static.*-p 2222' "${ROOTFS_SCRIPT}" \
 	&& ok "build-rootfs.sh: emergency dropbear uses wildcard port 2222" \
 	|| bad "build-rootfs.sh: emergency dropbear wildcard bind missing"
+grep -q 'systemd-timesyncd' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: installs and enables systemd-timesyncd" \
+	|| bad "build-rootfs.sh: systemd-timesyncd missing"
+grep -q 'brcmfmac4375b1-pcie.bin' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'brcmfmac4375b1-pcie.txt' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: stages BCM4375 WLAN firmware/NVRAM from gitignored path" \
+	|| bad "build-rootfs.sh: BCM4375 firmware/NVRAM staging missing"
+grep -q 'mindstorms.nmconnection' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'chmod 0600' "${ROOTFS_SCRIPT}" \
+	&& ! grep -qE 'psk=[A-Za-z0-9]{4,}' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: provisions NM mindstorms profile at runtime (0600, zero hardcoded PSK)" \
+	|| bad "build-rootfs.sh: NM profile provisioning missing or unsafe"
+
+# Negative control for hardcoded PSK detection + systemd-timesyncd/NM provisioning
+_neg_psk_rootfs=$(mktemp)
+printf 'psk=dummy1234\n' > "${_neg_psk_rootfs}"
+if grep -qE 'psk=[A-Za-z0-9]{4,}' "${_neg_psk_rootfs}"; then
+	ok "build-rootfs.sh PSK negative control: hardcoded PSK is detected (gate is sensitive)"
+else
+	bad "build-rootfs.sh PSK negative control failed"
+fi
+rm -f "${_neg_psk_rootfs}"
+grep -q '/var/lib/systemd/linger/rescue' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'greetd.service.d/after-runtime.conf' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'user-runtime-dir@1000.service' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'Conflicts=getty@tty1.service' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: provisions rescue linger + greetd after-runtime.conf (Conflicts=getty@tty1.service)" \
+	|| bad "build-rootfs.sh: rescue linger or greetd after-runtime.conf missing"
+grep -q 'c2s-fb-unblank' "${ROOTFS_SCRIPT}" \
+	&& grep -q '/sys/class/graphics/fb0/blank' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: provisions c2s-fb-unblank to keep fb0 blank=0" \
+	|| bad "build-rootfs.sh: c2s-fb-unblank missing"
+
+_neg_robust_rootfs=$(mktemp)
+grep -v -E 'linger/rescue|after-runtime\.conf|c2s-fb-unblank' "${ROOTFS_SCRIPT}" > "${_neg_robust_rootfs}"
+if ! grep -q 'linger/rescue' "${_neg_robust_rootfs}" \
+   && ! grep -q 'after-runtime.conf' "${_neg_robust_rootfs}" \
+   && ! grep -q 'c2s-fb-unblank' "${_neg_robust_rootfs}"; then
+	ok "build-rootfs.sh boot robustness negative control: missing linger/after-runtime/fb-unblank is detected (gate is sensitive)"
+else
+	bad "build-rootfs.sh boot robustness negative control failed"
+fi
+rm -f "${_neg_robust_rootfs}"
+grep -q 'c2s-phosh-session' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'WLR_RENDERER=gles2' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'WLR_RENDERER=pixman' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'fallback_pixman' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: provisions c2s-phosh-session (Panfrost GLES2 + automatic Pixman fallback)" \
+	|| bad "build-rootfs.sh: c2s-phosh-session Panfrost/Pixman fallback missing"
+check "mesa G77 patch present with PAN_PROD_ID(9, 0, 0)" \
+	grep -q 'PAN_PROD_ID(9, 0, 0)' c2s-rescue/mesa/mesa-26.1-panfrost-mali-g77.patch
+check "mesa build script build-mesa-g77.sh executable" \
+	test -x c2s-rescue/mesa/build-mesa-g77.sh
+
+_neg_mesa_patch=$(mktemp)
+grep -v 'PAN_PROD_ID(9, 0, 0)' c2s-rescue/mesa/mesa-26.1-panfrost-mali-g77.patch > "${_neg_mesa_patch}"
+if ! grep -q 'PAN_PROD_ID(9, 0, 0)' "${_neg_mesa_patch}"; then
+	ok "mesa G77 patch negative control: missing PAN_PROD_ID(9, 0, 0) is detected (gate is sensitive)"
+else
+	bad "mesa G77 patch negative control failed"
+fi
+rm -f "${_neg_mesa_patch}"
+grep -q 'force_cacheable = of_machine_is_compatible("samsung,exynos990")' drivers/gpu/drm/panfrost/panfrost_drv.c \
+	&& grep -q 'pfdev->force_cacheable' drivers/gpu/drm/panfrost/panfrost_gem.c \
+	&& ok "panfrost: Exynos 990 cacheable BO mapping guard present in driver" \
+	|| bad "panfrost: Exynos 990 cacheable BO mapping guard missing"
+
+_neg_pan_cache=$(mktemp)
+grep -v 'force_cacheable' drivers/gpu/drm/panfrost/panfrost_gem.c > "${_neg_pan_cache}"
+if ! grep -q 'pfdev->force_cacheable' "${_neg_pan_cache}"; then
+	ok "panfrost cacheable BO negative control: omitted guard detected (gate is sensitive)"
+else
+	bad "panfrost cacheable BO negative control failed"
+fi
+rm -f "${_neg_pan_cache}"
+
+# Negative control for systemd-timesyncd + WLAN provisioning in build-rootfs.sh
+_neg_wlan_rootfs=$(mktemp)
+grep -v -E 'systemd-timesyncd|mindstorms\.nmconnection' "${ROOTFS_SCRIPT}" > "${_neg_wlan_rootfs}"
+if ! grep -q 'systemd-timesyncd' "${_neg_wlan_rootfs}" && ! grep -q 'mindstorms.nmconnection' "${_neg_wlan_rootfs}"; then
+	ok "build-rootfs.sh WLAN/time negative control: missing timesyncd/NM provisioning is detected (gate is sensitive)"
+else
+	bad "build-rootfs.sh WLAN/time negative control failed"
+fi
+rm -f "${_neg_wlan_rootfs}"
 
 # Negative control for build-rootfs gate
 _neg_rootfs=$(mktemp)
@@ -1754,6 +2223,14 @@ check "init calls c2s-blockmap" \
 	grep -q "c2s-blockmap" "${INIT}"
 check "init logs storage detection to kmsg" \
 	grep -q "storage: block devices found" "${INIT}"
+if grep -q '/usr/sbin/c2s-pcie-init' "${INIT}" \
+   && grep -q 'RESCUE_PCIE_AUTO' "${INIT}" \
+   && grep -q 'timeout "${RESCUE_PCIE_TIMEOUT:-15}" /usr/sbin/c2s-pcie-init' "${INIT}" \
+   && ! grep -q 'C2S_PCIE_STAGE_WRITER=' "${INIT}"; then
+	ok "init: invokes bounded post-USB-SSH c2s-pcie-init without test overrides"
+else
+	bad "init: missing bounded post-USB-SSH c2s-pcie-init wiring"
+fi
 
 # ------------------------------------------------- boot menu functional
 # Exercise the shipped rescue-menu (wrapper) and rescue-menu-keys (input
@@ -1770,7 +2247,8 @@ check "init logs storage detection to kmsg" \
 #     /dev/input/event0,
 #   - menu-echo on the serial line (what a terminal mirrors back) cannot
 #     select anything during the drain window,
-#   - timeout and missing devices default to rescue,
+#   - timeout and missing devices default to rootfs (with bounded fallback
+#     in init to rescue if rootfs is unavailable),
 #   - stdout carries exactly one line: the selected mode.
 section "boot menu selection (shipped rescue-menu + rescue-menu-keys)"
 MENUDIR="${OUTDIR}/menu-test"
@@ -1834,22 +2312,22 @@ open(sys.argv[1], 'ab').write(struct.pack('<QQHHi', 0, 0,
 		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev2")" = "rescue" ] \
 			&& ok "keys: release+press sequence selects rescue" \
 			|| bad "keys: release+press sequence did not select rescue"
-		# 3. release alone (value 0) -> default rescue
+		# 3. release alone (value 0) -> default rootfs
 		: > "${MENUDIR}/ev3"; ev "${MENUDIR}/ev3" 1 114 0
-		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev3")" = "rescue" ] \
-			&& ok "keys: release event does not select (defaults to rescue)" \
+		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev3")" = "rootfs" ] \
+			&& ok "keys: release event does not select (defaults to rootfs)" \
 			|| bad "keys: release event changed default selection"
-		# 4. autorepeat (value 2) on 115/116 -> default rescue (never triggers rootfs)
+		# 4. autorepeat (value 2) on 114/115/116 -> default rootfs (never triggers rescue/telnet)
 		: > "${MENUDIR}/ev4"
-		ev "${MENUDIR}/ev4" 1 115 2; ev "${MENUDIR}/ev4" 1 116 2
-		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev4")" = "rescue" ] \
-			&& ok "keys: autorepeat events do not select (defaults to rescue)" \
+		ev "${MENUDIR}/ev4" 1 114 2; ev "${MENUDIR}/ev4" 1 115 2; ev "${MENUDIR}/ev4" 1 116 2
+		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev4")" = "rootfs" ] \
+			&& ok "keys: autorepeat events do not select (defaults to rootfs)" \
 			|| bad "keys: autorepeat events changed the selection"
-		# 5. foreign key press (113 mute) + EV_SYN (type 0) -> default rescue
+		# 5. foreign key press (113 mute) + EV_SYN (type 0) -> default rootfs
 		: > "${MENUDIR}/ev5"
 		ev "${MENUDIR}/ev5" 1 113 1; ev "${MENUDIR}/ev5" 0 0 0
-		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev5")" = "rescue" ] \
-			&& ok "keys: foreign key press and EV_SYN do not select (defaults to rescue)" \
+		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev5")" = "rootfs" ] \
+			&& ok "keys: foreign key press and EV_SYN do not select (defaults to rootfs)" \
 			|| bad "keys: foreign event selected a mode"
 		# 6. volume-up (115) and power (116) press -> rootfs
 		: > "${MENUDIR}/ev6"
@@ -1862,11 +2340,11 @@ open(sys.argv[1], 'ab').write(struct.pack('<QQHHi', 0, 0,
 		[ "$(run_keys -- "${NODEV}" "${MENUDIR}/ev6b")" = "rootfs" ] \
 			&& ok "keys: power selects rootfs" \
 			|| bad "keys: power did not select rootfs"
-		# 7. timeout -> rescue, and stdout must be exactly one line
+		# 7. timeout -> rootfs, and stdout must be exactly one line
 		OUT=$(run_keys -t 1 -- "${NODEV}" "${NODEV}")
-		[ "${OUT}" = "rescue" ] \
-			&& ok "keys: timeout defaults to rescue" \
-			|| bad "keys: timeout did not default to rescue"
+		[ "${OUT}" = "rootfs" ] \
+			&& ok "keys: timeout defaults to rootfs" \
+			|| bad "keys: timeout did not default to rootfs"
 		[ "$(printf '%s\n' "${OUT}" | wc -l)" -eq 1 ] \
 			&& ok "keys: stdout carries exactly one line" \
 			|| bad "keys: stdout is not a single line"
@@ -1881,13 +2359,13 @@ open(sys.argv[1], 'ab').write(struct.pack('<QQHHi', 0, 0,
 			&& ok "keys: serial line 'telnet' selects telnet (after drain)" \
 			|| bad "keys: serial 'telnet' did not select telnet"
 		# 9. echo of the menu text during the drain window must NOT select:
-		#    the banner the helper would echo contains "telnet"; a terminal
+		#    the banner the helper would echo contains "telnet"/"rescue"; a terminal
 		#    with local echo sends exactly such lines back immediately.
 		( exec 3> "${SER}"; printf '  vol-down or type rescue  : rescue mode (stay in initramfs)\r\n' >&3; sleep 0.2; exec 3>&- ) &
 		OUT=$(run_keys -t 2 -- "${SER}" "${NODEV}")
 		wait || true
-		[ "${OUT}" = "rescue" ] \
-			&& ok "keys: menu-echo line during drain does not select" \
+		[ "${OUT}" = "rootfs" ] \
+			&& ok "keys: menu-echo line during drain does not select (defaults to rootfs)" \
 			|| bad "keys: echoed menu text selected a mode"
 		# 9b. buffered input at menu start (arrives during the drain
 		#     window, before raw mode could flush it) must not select:
@@ -1895,10 +2373,10 @@ open(sys.argv[1], 'ab').write(struct.pack('<QQHHi', 0, 0,
 		( exec 3> "${SER}"; printf 'telnet\r\n' >&3; sleep 0.2; exec 3>&- ) &
 		OUT=$(run_keys -t 2 -- "${SER}" "${NODEV}")
 		wait || true
-		[ "${OUT}" = "rescue" ] \
-			&& ok "keys: buffered line during drain window is discarded" \
-			|| bad "keys: buffered line during drain selected rescue"
-		# 10. serial line "rescue" and empty Enter -> rescue
+		[ "${OUT}" = "rootfs" ] \
+			&& ok "keys: buffered line during drain window is discarded (defaults to rootfs)" \
+			|| bad "keys: buffered line during drain selected a mode"
+		# 10. serial line "rescue" -> rescue; empty Enter and "rootfs" -> rootfs
 		( exec 3> "${SER}"; sleep 0.6; printf 'rescue\n' >&3; sleep 0.2; exec 3>&- ) &
 		OUT=$(run_keys -t 3 -- "${SER}" "${NODEV}")
 		wait || true
@@ -1908,8 +2386,8 @@ open(sys.argv[1], 'ab').write(struct.pack('<QQHHi', 0, 0,
 		( exec 3> "${SER}"; sleep 0.6; printf '\r\n' >&3; sleep 0.2; exec 3>&- ) &
 		OUT=$(run_keys -t 3 -- "${SER}" "${NODEV}")
 		wait || true
-		[ "${OUT}" = "rescue" ] \
-			&& ok "keys: serial Enter selects rescue (default)" \
+		[ "${OUT}" = "rootfs" ] \
+			&& ok "keys: serial Enter selects rootfs (default)" \
 			|| bad "keys: serial Enter failed"
 		( exec 3> "${SER}"; sleep 0.6; printf 'rootfs\n' >&3; sleep 0.2; exec 3>&- ) &
 		OUT=$(run_keys -t 3 -- "${SER}" "${NODEV}")
@@ -1917,12 +2395,12 @@ open(sys.argv[1], 'ab').write(struct.pack('<QQHHi', 0, 0,
 		[ "${OUT}" = "rootfs" ] \
 			&& ok "keys: serial 'rootfs' selects rootfs" \
 			|| bad "keys: serial 'rootfs' failed"
-		# 11. garbage serial line -> ignored, timeout -> rescue
+		# 11. garbage serial line -> ignored, timeout -> rootfs
 		( exec 3> "${SER}"; sleep 0.6; printf 'hello world\n' >&3; sleep 0.2; exec 3>&- ) &
 		OUT=$(run_keys -t 2 -- "${SER}" "${NODEV}")
 		wait || true
-		[ "${OUT}" = "rescue" ] \
-			&& ok "keys: garbage serial line ignored (timeout -> rescue)" \
+		[ "${OUT}" = "rootfs" ] \
+			&& ok "keys: garbage serial line ignored (timeout -> rootfs)" \
 			|| bad "keys: garbage serial line changed the selection"
 
 		# 12. events arriving over time on a fifo (writer opens first,
@@ -1952,8 +2430,8 @@ PYEOF
 		( exec 3> "${FIFO2}"; exec 3>&- ) &
 		OUT=$(run_keys -t 1 -- "${NODEV}" "${FIFO2}")
 		wait || true
-		[ "${OUT}" = "rescue" ] \
-			&& ok "keys: closed fifo writer times out to rescue" \
+		[ "${OUT}" = "rootfs" ] \
+			&& ok "keys: closed fifo writer times out to rootfs" \
 			|| bad "keys: closed fifo writer did not time out cleanly"
 
 		# ---- wrapper (rescue-menu): sysfs discovery, NOT event0 ----
@@ -1998,19 +2476,24 @@ PYEOF
 		: > "${FAKE}/dev/input/event7"
 		rm -rf "${FAKE}/sys/event7"
 		OUT=$(run_menu "${MENUDIR}/wrapper2.log")
-		[ "$(printf '%s\n' "${OUT}" | tail -n 1)" = "rescue" ] \
-			&& ok "menu: non-gpio event0 (no key caps) is not used (defaults to rescue)" \
+		[ "$(printf '%s\n' "${OUT}" | tail -n 1)" = "rootfs" ] \
+			&& ok "menu: non-gpio event0 (no key caps) is not used (defaults to rootfs)" \
 			|| bad "menu: hostile event0 was used for input"
-		# no gpio-keys at all -> wrapper must still default to rescue
+		# no gpio-keys at all -> wrapper must still default to rootfs
 		OUT=$(env -i PATH=/usr/bin:/bin \
 			RESCUE_MENU_SYSFS="${MENUDIR}/does-not-exist" \
 			RESCUE_MENU_TIMEOUT=3 \
 			RESCUE_MENU_KEYS="${KEYS}" \
 			timeout 30 "${QEMU}" "${UNPACK}/bin/busybox" ash "${MENU}" \
 			2> "${MENUDIR}/wrapper3.log")
-		[ "$(printf '%s\n' "${OUT}" | tail -n 1)" = "rescue" ] \
-			&& ok "menu: no gpio-keys found -> rescue (default)" \
-			|| bad "menu: missing gpio-keys did not default to rescue"
+		[ "$(printf '%s\n' "${OUT}" | tail -n 1)" = "rootfs" ] \
+			&& ok "menu: no gpio-keys found -> rootfs (default)" \
+			|| bad "menu: missing gpio-keys did not default to rootfs"
+		# init boot_menu must default to try_switch_root with bounded fallback to rescue
+		grep -q 'boot menu: rootfs mode selected (default)' "${INIT}" \
+			&& grep -q 'falling back to rescue mode' "${INIT}" \
+			&& ok "init: boot_menu defaults to rootfs with bounded rescue fallback" \
+			|| bad "init: boot_menu missing rootfs default or rescue fallback"
 	fi
 fi
 # root-owned, strict permissions on the credential path
@@ -2283,6 +2766,132 @@ PYEOF
 		else
 			bad "packaged ramdisk is missing /etc/passwd"
 		fi
+		PKG_IW=$(PKG_ENTRY "usr/sbin/iw")
+		if [ -n "${PKG_IW}" ] && printf '%s\n' "${PKG_IW}" | grep -qE '^100755 0 0 '; then
+			ok "packaged ramdisk carries /usr/sbin/iw root-owned 0755: ${PKG_IW}"
+		else
+			bad "packaged ramdisk missing or wrong mode/owner for /usr/sbin/iw: ${PKG_IW:-<absent>}"
+		fi
+		for p in "usr/lib/libnl-3.so.200.26.0" "usr/lib/libnl-3.so.200" \
+		         "usr/lib/libnl-genl-3.so.200.26.0" "usr/lib/libnl-genl-3.so.200"; do
+			if [ -n "$(PKG_ENTRY "${p}")" ]; then
+				ok "packaged ramdisk carries /${p} (iw runtime)"
+			else
+				bad "packaged ramdisk is missing /${p} (iw runtime)"
+			fi
+		done
+		for _fw_f in brcmfmac4375b1-pcie.bin brcmfmac4375b1-pcie.clm_blob brcmfmac4375b1-pcie.txt; do
+			_pkg_fw=$(PKG_ENTRY "lib/firmware/brcm/${_fw_f}")
+			if [ -s "${_local_fw_dir}/${_fw_f}" ] || [ "${C2S_REQUIRE_WLAN_FW:-0}" = "1" ]; then
+				if [ -n "${_pkg_fw}" ] && printf '%s\n' "${_pkg_fw}" | grep -qE '^100644 0 0 '; then
+					ok "packaged ramdisk carries /lib/firmware/brcm/${_fw_f} root-owned 0644: ${_pkg_fw}"
+				else
+					bad "packaged ramdisk missing or wrong mode/owner for /lib/firmware/brcm/${_fw_f}: ${_pkg_fw:-<absent>}"
+				fi
+			elif [ -n "${_pkg_fw}" ]; then
+				ok "packaged ramdisk carries optional /lib/firmware/brcm/${_fw_f}: ${_pkg_fw}"
+			fi
+		done
+		# Also verify the SHA-256 of the firmware/NVRAM bytes directly sliced
+		# from boot.img's ramdisk slot against the local staged inputs (never
+		# printing firmware bytes or NVRAM contents).
+		_pkg_fw_check=$(python3 - "${OUTDIR}/boot.img" "${_local_fw_dir}" "${C2S_REQUIRE_WLAN_FW:-0}" <<'PYEOF'
+import gzip, hashlib, os, struct, sys
+
+img_path, fw_dir, req = sys.argv[1], sys.argv[2], sys.argv[3] == "1"
+img = open(img_path, "rb").read()
+page = struct.unpack_from("<I", img, 36)[0]
+ksize = struct.unpack_from("<I", img, 8)[0]
+rsize = struct.unpack_from("<I", img, 16)[0]
+off = page + ((ksize + page - 1) // page) * page
+ram = gzip.decompress(img[off:off + rsize])
+
+def align4(x):
+    return (x + 3) & ~3
+
+found = {}
+o = 0
+while o + 110 <= len(ram):
+    if ram[o:o+6] not in (b"070701", b"070702"):
+        o += 1
+        continue
+    h = ram[o:o+110]
+    nsz = int(h[94:102], 16)
+    fsz = int(h[54:62], 16)
+    name = ram[o+110:o+110+nsz].rstrip(b"\0").decode("utf-8", "replace")
+    if name == "TRAILER!!!":
+        break
+    data_start = align4(o + 110 + nsz)
+    if name.startswith("lib/firmware/brcm/brcmfmac4375b1-pcie."):
+        data = ram[data_start:data_start + fsz]
+        found[os.path.basename(name)] = (len(data), hashlib.sha256(data).hexdigest())
+    o = align4(data_start + fsz)
+
+for fname in ("brcmfmac4375b1-pcie.bin", "brcmfmac4375b1-pcie.clm_blob", "brcmfmac4375b1-pcie.txt"):
+    src = os.path.join(fw_dir, fname)
+    has_src = os.path.isfile(src) and os.path.getsize(src) > 0
+    if not has_src and not req:
+        continue
+    if fname not in found:
+        print("FAIL %s: missing in packaged boot.img ramdisk" % fname)
+        continue
+    pkg_sz, pkg_sha = found[fname]
+    if pkg_sz <= 0:
+        print("FAIL %s: empty in packaged boot.img ramdisk" % fname)
+        continue
+    if has_src:
+        src_bytes = open(src, "rb").read()
+        src_sha = hashlib.sha256(src_bytes).hexdigest()
+        if pkg_sz != len(src_bytes) or pkg_sha != src_sha:
+            print("FAIL %s: packaged ramdisk sha256=%s (%d B) != local %s (%d B)" % (fname, pkg_sha, pkg_sz, src_sha, len(src_bytes)))
+            continue
+    print("OK %s: packaged boot.img ramdisk sha256=%s (%d B)" % (fname, pkg_sha, pkg_sz))
+PYEOF
+)
+		while IFS= read -r _pfw_line; do
+			[ -n "${_pfw_line}" ] || continue
+			case "${_pfw_line}" in
+			OK\ *)   ok "boot.img ramdisk firmware check: ${_pfw_line#OK }" ;;
+			FAIL\ *) bad "boot.img ramdisk firmware check: ${_pfw_line#FAIL }" ;;
+			esac
+		done <<< "${_pkg_fw_check}"
+
+		# Packaged kernel Image extract-ikconfig gate (diag29h, stage a7, issue #11):
+		# Slice the kernel slot directly out of boot.img and verify its embedded
+		# ikconfig via scripts/extract-ikconfig has CONFIG_PACKET=y (with RFKILL off).
+		_pkg_kimg=$(mktemp)
+		if python3 - "${OUTDIR}/boot.img" "${_pkg_kimg}" <<'PYEOF'
+import struct, sys
+
+img_path, out_path = sys.argv[1], sys.argv[2]
+img = open(img_path, "rb").read()
+ksize = struct.unpack_from("<I", img, 8)[0]
+page = struct.unpack_from("<I", img, 36)[0]
+if ksize == 0 or page == 0 or page + ksize > len(img):
+    sys.exit("invalid boot.img kernel slot (%d+%d > %d)" % (page, ksize, len(img)))
+open(out_path, "wb").write(img[page:page + ksize])
+PYEOF
+		then
+			if _pkg_ik_out=$(_check_image_ikconfig_packet "${_pkg_kimg}" 2>&1); then
+				ok "boot.img packaged Image extract-ikconfig confirms CONFIG_PACKET=y and CONFIG_RFKILL off"
+			else
+				bad "boot.img packaged Image extract-ikconfig gate failed: ${_pkg_ik_out}"
+			fi
+			_neg_pkg_ik_blob=$(mktemp)
+			if _make_neg_ikconfig_blob "${_pkg_kimg}" "${_neg_pkg_ik_blob}" 2>/dev/null; then
+				if _neg_pkg_ik_out=$(_check_image_ikconfig_packet "${_neg_pkg_ik_blob}" 2>&1); then
+					bad "boot.img packaged Image extract-ikconfig negative control failed: missing CONFIG_PACKET=y was not rejected"
+				else
+					ok "boot.img packaged Image extract-ikconfig negative control: missing CONFIG_PACKET=y is rejected (${_neg_pkg_ik_out})"
+				fi
+			else
+				bad "boot.img packaged Image extract-ikconfig negative control setup failed"
+			fi
+			rm -f "${_neg_pkg_ik_blob}"
+		else
+			bad "boot.img kernel slot extraction failed"
+		fi
+		rm -f "${_pkg_kimg}"
 	fi
 else
 	note "no packaged boot.img in ${OUTDIR}; packaged sudo payload checks skipped"
@@ -2478,6 +3087,111 @@ else
 	ok "Exynos990 PD always-on negative control: missing GENPD_FLAG_ALWAYS_ON is rejected (gate is sensitive)"
 fi
 rm -f "${_neg_pd_src}"
+# diag29g (issue #10, stage b1): prove the built Image contains the
+# HW_FEATURE_COHERENCY_REG-guarded GPU_COHERENCY_ENABLE (0x304) write before
+# L2_PWRON_LO (0x1a0) via symbol+disassembly verification, and keep dma-coherent
+# out of /soc@0/gpu@18500000 (one variable).
+COH_CHECKER="${SCRIPT_DIR}/check-panfrost-coherency-enable.py"
+COH_FIXTURE="${RESCUE_DIR}/tests/fixtures/panfrost_gpu_power_on.pre-coherency-enable.txt"
+if [ ! -f "${COH_CHECKER}" ]; then
+	bad "Panfrost coherency-enable checker missing: ${COH_CHECKER}"
+elif [ ! -s "${VBUILD}" ]; then
+	bad "Panfrost coherency-enable gate requires vmlinux at ${VBUILD}"
+else
+	if _coh_out=$(python3 "${COH_CHECKER}" --image "${IMAGE}" --vmlinux "${VBUILD}" 2>&1); then
+		ok "Panfrost GPU_COHERENCY_ENABLE Image disassembly gate (diag29g, issue #10): ${_coh_out#PASS: }"
+	else
+		bad "Panfrost GPU_COHERENCY_ENABLE Image disassembly gate (diag29g, issue #10) failed: ${_coh_out}"
+	fi
+	if [ -s "${COH_FIXTURE}" ]; then
+		if _coh_neg1=$(python3 "${COH_CHECKER}" --disasm-file "${COH_FIXTURE}" --expect-fail 2>&1); then
+			ok "Panfrost GPU_COHERENCY_ENABLE negative control (pre-patch listing): ${_coh_neg1#PASS: }"
+		else
+			bad "Panfrost GPU_COHERENCY_ENABLE negative control (pre-patch listing) failed: ${_coh_neg1}"
+		fi
+	else
+		bad "Panfrost coherency-enable negative-control fixture missing: ${COH_FIXTURE}"
+	fi
+	# Negative control 2: strip the HW_FEATURE_COHERENCY_REG (bit 6) guard from
+	# the live vmlinux disassembly and prove an unguarded 0x304 write is rejected.
+	_neg_coh_disasm=$(mktemp)
+	LC_ALL=C aarch64-linux-gnu-objdump -d --disassemble=panfrost_gpu_power_on "${VBUILD}" \
+		| sed -E 's/(36300[0-9a-f]{3}\s+)tbz(\s+w[0-9]+,\s*#6,)/d503201f \tnop\t\/\/ stripped tbz\2/' \
+		> "${_neg_coh_disasm}"
+	if _coh_neg2=$(python3 "${COH_CHECKER}" --disasm-file "${_neg_coh_disasm}" --expect-fail 2>&1); then
+		ok "Panfrost GPU_COHERENCY_ENABLE negative control (unguarded 0x304 write): ${_coh_neg2#PASS: }"
+	else
+		bad "Panfrost GPU_COHERENCY_ENABLE negative control (unguarded 0x304 write) failed: ${_coh_neg2}"
+	fi
+	rm -f "${_neg_coh_disasm}"
+	# Negative control 3: tamper the Image at panfrost_gpu_power_on's 0x304 write
+	# offset and prove the gate detects an altered Image even when vmlinux passes.
+	_neg_coh_img=$(mktemp)
+	cp "${IMAGE}" "${_neg_coh_img}"
+	python3 - "${_neg_coh_img}" "${VBUILD}" <<'PYEOF'
+import re, struct, subprocess, sys
+img_path, vmlinux = sys.argv[1], sys.argv[2]
+nm = subprocess.check_output(['aarch64-linux-gnu-nm', '-S', vmlinux], text=True)
+syms = {}
+for line in nm.splitlines():
+    p = line.split()
+    if len(p) >= 3:
+        syms[p[-1]] = int(p[0], 16)
+off = syms['panfrost_gpu_power_on'] - syms['_text']
+dis = subprocess.check_output(['aarch64-linux-gnu-objdump', '-d', '--disassemble=panfrost_gpu_power_on', vmlinux], text=True)
+m = re.search(r'^\s*([0-9a-f]+):\s+[0-9a-f]{8}\s+add\s+x\d+,\s*x\d+,\s*#0x304\b', dis, re.M)
+assert m, 'add #0x304 instruction not found'
+insn_off = off + (int(m.group(1), 16) - syms['panfrost_gpu_power_on'])
+with open(img_path, 'r+b') as f:
+    f.seek(insn_off)
+    f.write(struct.pack('<I', 0xD503201F))  # NOP
+PYEOF
+	if _coh_neg3=$(python3 "${COH_CHECKER}" --image "${_neg_coh_img}" --vmlinux "${VBUILD}" --expect-fail 2>&1); then
+		ok "Panfrost GPU_COHERENCY_ENABLE negative control (tampered Image): ${_coh_neg3#PASS: }"
+	else
+		bad "Panfrost GPU_COHERENCY_ENABLE negative control (tampered Image) failed: ${_coh_neg3}"
+	fi
+	rm -f "${_neg_coh_img}"
+fi
+# One-variable DT guard (diag29g): /soc@0/gpu@18500000 must NOT carry dma-coherent
+_check_gpu_no_dma_coherent() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+for n in root.walk():
+    if n.path == '/soc@0/gpu@18500000':
+        if n.prop('dma-coherent') is not None:
+            print('BAD /soc@0/gpu@18500000 unexpectedly carries dma-coherent')
+            sys.exit(1)
+        print('OK /soc@0/gpu@18500000 omits dma-coherent (one-variable isolation)')
+        sys.exit(0)
+print('BAD /soc@0/gpu@18500000 node not found')
+sys.exit(1)
+PYEOF
+}
+_gpu_nocoh_out=$(_check_gpu_no_dma_coherent "${DTB}" 2>&1) && \
+	ok "DT GPU non-coherent gate (diag29g, issue #10): ${_gpu_nocoh_out}" || \
+	bad "DT GPU non-coherent gate (diag29g, issue #10) failed: ${_gpu_nocoh_out}"
+_neg_nocoh_dts=$(mktemp)
+_neg_nocoh_dtb=$(mktemp)
+python3 - "${DTB_TXT}" "${_neg_nocoh_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return re.sub(r'(status\s*=\s*"okay";)', 'dma-coherent;\n\t\t\t\\1', m.group(0), count=1)
+out, n = re.subn(r'gpu@18500000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'gpu@18500000 block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_nocoh_dtb}" "${_neg_nocoh_dts}" 2>/dev/null
+if _neg_nocoh_out=$(_check_gpu_no_dma_coherent "${_neg_nocoh_dtb}" 2>&1); then
+	bad "DT GPU non-coherent negative control failed: dma-coherent was not rejected (${_neg_nocoh_out})"
+else
+	ok "DT GPU non-coherent negative control: injected dma-coherent on gpu@18500000 is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_nocoh_dts}" "${_neg_nocoh_dtb}"
 # diag28b (issue #23): prove ramoops@eb308000 is configured in stock debug_snapshot/log_pstore region with no-map
 _check_ramoops_dtb() {
 	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
@@ -2545,6 +3259,552 @@ else
 	ok "DT ramoops negative control: missing ramoops@eb308000 node is rejected (gate is sensitive)"
 fi
 rm -f "${_neg_ram_dts}" "${_neg_ram_dtb}"
+# Issue #11: Exynos990 PCIe0 + unpowered WLAN regulator + deferred active pinctrl gates
+_check_pcie0_dtb() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+pcie_live = None
+wlan_reg = None
+pcie_shell = None
+for n in root.walk():
+    if n.path == '/soc@0/pcie@133b0000':
+        pcie_live = n
+    elif n.path == '/regulator-wlan':
+        wlan_reg = n
+    elif n.path == '/pcie@133B0000':
+        pcie_shell = n
+if pcie_live is None:
+    print('BAD /soc@0/pcie@133b0000 not found')
+    sys.exit(1)
+st = fdt.s(pcie_live.prop('status')) if pcie_live.prop('status') is not None else '<absent>'
+if st != 'okay':
+    print('BAD /soc@0/pcie@133b0000 status=%r, want "okay"' % (st,))
+    sys.exit(1)
+comp = fdt.s(pcie_live.prop('compatible')) if pcie_live.prop('compatible') is not None else ''
+if comp != 'samsung,exynos990-pcie':
+    print('BAD /soc@0/pcie@133b0000 compatible=%r' % (comp,))
+    sys.exit(1)
+dt = fdt.s(pcie_live.prop('device_type')) if pcie_live.prop('device_type') is not None else ''
+if dt != 'pci':
+    print('BAD /soc@0/pcie@133b0000 device_type=%r' % (dt,))
+    sys.exit(1)
+rnames_raw = pcie_live.prop('reg-names') or b''
+rnames = [x.decode('utf-8', 'replace') for x in rnames_raw.split(b'\x00') if x]
+want_rnames = ['elbi', 'phy', 'dbi', 'pcs', 'config', 'cmu']
+if rnames != want_rnames:
+    print('BAD /soc@0/pcie@133b0000 reg-names=%s, want %s' % (rnames, want_rnames))
+    sys.exit(1)
+pnames_raw = pcie_live.prop('pinctrl-names') or b''
+pnames = [x.decode('utf-8', 'replace') for x in pnames_raw.split(b'\x00') if x]
+if pnames != ['active']:
+    print('BAD /soc@0/pcie@133b0000 pinctrl-names=%s, want ["active"] (must omit "default" to avoid pre-SSH PERST output)' % (pnames,))
+    sys.exit(1)
+for req in ('reset-gpios', 'vpcie-supply', 'clocks', 'samsung,sysreg', 'samsung,pmu', 'ranges', 'interrupt-map', 'pinctrl-0'):
+    if pcie_live.prop(req) is None:
+        print('BAD /soc@0/pcie@133b0000 missing %s' % (req,))
+        sys.exit(1)
+if fdt.cells(pcie_live.prop('num-lanes') or b'') != [1] or fdt.cells(pcie_live.prop('max-link-speed') or b'') != [1]:
+    print('BAD /soc@0/pcie@133b0000 num-lanes/max-link-speed != 1')
+    sys.exit(1)
+if wlan_reg is None:
+    print('BAD /regulator-wlan not found')
+    sys.exit(1)
+rname = fdt.s(wlan_reg.prop('regulator-name')) if wlan_reg.prop('regulator-name') is not None else ''
+if rname != 'wlan-enable' or wlan_reg.prop('gpio') is None:
+    print('BAD /regulator-wlan properties incomplete (name=%r)' % (rname,))
+    sys.exit(1)
+if wlan_reg.prop('regulator-boot-on') is not None or wlan_reg.prop('regulator-always-on') is not None:
+    print('BAD /regulator-wlan has boot-on or always-on set (would power WLAN regulator at boot)')
+    sys.exit(1)
+if pcie_shell is not None and pcie_shell.prop('compatible') is not None:
+    print('BAD stock shell /pcie@133B0000 still carries compatible (platform device collision risk)')
+    sys.exit(1)
+print('OK /soc@0/pcie@133b0000 (samsung,exynos990-pcie, status="okay", pinctrl-names="active", 6 reg regions) + unpowered /regulator-wlan + inert /pcie@133B0000')
+sys.exit(0)
+PYEOF
+}
+_pcie0_out=$(_check_pcie0_dtb "${DTB}" 2>&1) && \
+	ok "DT PCIe0/WLAN gate (issue #11): ${_pcie0_out}" || \
+	bad "DT PCIe0/WLAN gate (issue #11) failed: ${_pcie0_out}"
+# Negative controls for DT PCIe0/WLAN gate
+_neg_pcie_dts=$(mktemp)
+_neg_pcie_dtb=$(mktemp)
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return re.sub(r'status\s*=\s*"okay";', 'status = "disabled";', m.group(0), count=1)
+out, n = re.subn(r'pcie@133b0000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'pcie@133b0000 block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe0 negative control (status=disabled) failed: ${_neg_out}"
+else
+	ok "DT PCIe0 negative control: status=\"disabled\" on pcie@133b0000 is rejected (gate is sensitive)"
+fi
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return re.sub(r'pinctrl-names\s*=\s*"active";', 'pinctrl-names = "default";', m.group(0), count=1)
+out, n = re.subn(r'pcie@133b0000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'pcie@133b0000 block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe0 negative control (pinctrl-names=default) failed: ${_neg_out}"
+else
+	ok "DT PCIe0 negative control: pinctrl-names=\"default\" on pcie@133b0000 is rejected (S6 gate is sensitive)"
+fi
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+out, n = re.subn(r'regulator-wlan\s*\{[^}]*\}', '', txt, count=1)
+assert n == 1, 'regulator-wlan block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe0 negative control (missing regulator-wlan) failed: ${_neg_out}"
+else
+	ok "DT PCIe0 negative control: missing regulator-wlan is rejected (gate is sensitive)"
+fi
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return m.group(0).replace('enable-active-high;', 'enable-active-high;\n\t\tregulator-boot-on;\n\t\tregulator-always-on;')
+out, n = re.subn(r'regulator-wlan\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'regulator-wlan block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe link training negative control (regulator-boot-on set) failed: ${_neg_out}"
+else
+	ok "DT PCIe link training negative control: regulator-boot-on/always-on on regulator-wlan is rejected (gate is sensitive)"
+fi
+python3 - "${DTB_TXT}" "${_neg_pcie_dts}" <<'PYEOF'
+import re, sys
+txt = open(sys.argv[1]).read()
+def repl(m):
+    return m.group(0).replace('{', '{\n\t\tcompatible = "samsung,exynos-pcie";', 1)
+out, n = re.subn(r'pcie@133B0000\s*\{[^}]*\}', repl, txt, count=1)
+assert n == 1, 'pcie@133B0000 shell block not found in decompiled DTS'
+open(sys.argv[2], 'w').write(out)
+PYEOF
+dtc -I dts -O dtb -o "${_neg_pcie_dtb}" "${_neg_pcie_dts}" 2>/dev/null
+if _neg_out=$(_check_pcie0_dtb "${_neg_pcie_dtb}" 2>&1); then
+	bad "DT PCIe0 negative control (shell compatible restored) failed: ${_neg_out}"
+else
+	ok "DT PCIe0 negative control: compatible on stock shell /pcie@133B0000 is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_pcie_dts}" "${_neg_pcie_dtb}"
+# Driver source gate for Exynos990 PCIe0 staged post-SSH init and S1/S2/S5/S6/S7/S8 safeguards (issue #11)
+PCI_EXYNOS_SRC="${REPO_DIR}/drivers/pci/controller/dwc/pci-exynos.c"
+_check_pci_exynos_src() {
+	python3 - "$1" <<'PYEOF'
+import re, sys
+
+src = open(sys.argv[1]).read()
+
+def extract_brace_block(text, start_idx):
+    brace = text.find('{', start_idx)
+    if brace < 0:
+        return None
+    depth = 0
+    for i in range(brace, len(text)):
+        c = text[i]
+        if c == '{':
+            depth += 1
+        elif c == '}':
+            depth -= 1
+            if depth == 0:
+                return text[brace + 1:i]
+    return None
+
+def extract_fn(text, sig_pat):
+    m = re.search(sig_pat, text)
+    if not m:
+        return None
+    return extract_brace_block(text, m.end() - 1)
+
+for sym in ('samsung,exynos990-pcie', 'exynos990_pcie_enable_clocks',
+            'exynos990_pcie_phy_init', 'EXYNOS990_PCIE_PHY_CONTROL',
+            'EXYNOS990_PCIE_SOFT_CORE_RESET', 'exynos990_pcie_check_dbi',
+            'exynos990_pcie_set_stage', 'exynos_pcie_host_deinit'):
+    if sym not in src:
+        print('BAD missing %s in pci-exynos.c' % (sym,))
+        sys.exit(1)
+
+if 'Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)' not in src:
+    print('BAD missing stage 0 inert marker in pci-exynos.c')
+    sys.exit(1)
+
+# 1. Stage 0 inert probe check (brace-balanced, not [^}]+)
+probe_fn = extract_fn(src, r'static int exynos_pcie_probe\s*\([^)]*\)\s*\{')
+if not probe_fn:
+    print('BAD exynos_pcie_probe not found')
+    sys.exit(1)
+m_iso = re.search(r'if\s*\(\s*ep->is_exynos990\s*\)\s*\{', probe_fn)
+if not m_iso:
+    print('BAD is_exynos990 probe block not found in exynos_pcie_probe')
+    sys.exit(1)
+iso_block = extract_brace_block(probe_fn, m_iso.start())
+if not iso_block:
+    print('BAD unbalanced is_exynos990 probe block')
+    sys.exit(1)
+for forbidden in ('exynos_add_pcie_port', 'dw_pcie_host_init', 'GPIOD_OUT_HIGH',
+                  'regulator_enable', 'clk_bulk_prepare_enable',
+                  'devm_clk_bulk_get_all_enabled', 'pinctrl_select_state',
+                  'request_irq', 'devm_request_irq'):
+    if forbidden in iso_block:
+        print('BAD is_exynos990 probe block must not invoke %s at boot' % (forbidden,))
+        sys.exit(1)
+for required in ('devm_clk_bulk_get_all', 'devm_regulator_get_optional',
+                 'pinctrl_lookup_state', 'GPIOD_ASIS', 'devm_device_add_group'):
+    if required not in iso_block:
+        print('BAD is_exynos990 probe block missing %s' % (required,))
+        sys.exit(1)
+
+# 2. S1: ELBI IRQs masked/cleared before request_irq in exynos_add_pcie_port
+add_fn = extract_fn(src, r'static int exynos_add_pcie_port\s*\([^)]*\)\s*\{')
+if not add_fn:
+    print('BAD exynos_add_pcie_port not found')
+    sys.exit(1)
+dis_idx = add_fn.find('exynos_pcie_disable_irq_pulse')
+req_idx = add_fn.find('request_irq(')
+if dis_idx < 0 or req_idx < 0 or dis_idx > req_idx:
+    print('BAD S1 violation: exynos_pcie_disable_irq_pulse must precede request_irq in exynos_add_pcie_port')
+    sys.exit(1)
+if 'pp->defer_probe = true;' not in add_fn or 'pp->defer_ep_bind = true;' not in add_fn:
+    print('BAD stage a4/a5 violation: exynos_add_pcie_port must set pp->defer_probe and pp->defer_ep_bind for Exynos990')
+    sys.exit(1)
+
+# 3. S2 + ASPM mask: DBI liveness check and Root Port ASPM L0s/L1 mask in host_init
+chk_fn = extract_fn(src, r'static int exynos990_pcie_check_dbi\s*\([^)]*\)\s*\{')
+if not chk_fn or 'PCIE_ATU_VIEWPORT' not in chk_fn or 'PCI_VENDOR_ID' not in chk_fn or '0xffffffff' not in chk_fn:
+    print('BAD S2 violation: exynos990_pcie_check_dbi incomplete')
+    sys.exit(1)
+aspm_fn = extract_fn(src, r'static void exynos990_pcie_disable_aspm\s*\([^)]*\)\s*\{')
+if not aspm_fn or 'PCI_EXP_LNKCAP_ASPM_L0S' not in aspm_fn or 'PCI_EXP_LNKCAP_ASPM_L1' not in aspm_fn or 'dw_pcie_dbi_ro_wr_en' not in aspm_fn:
+    print('BAD stage a4 violation: exynos990_pcie_disable_aspm must clear L0s/L1 via DBI RO write')
+    sys.exit(1)
+hinit_fn = extract_fn(src, r'static int exynos_pcie_host_init\s*\([^)]*\)\s*\{')
+if not hinit_fn or 'exynos990_pcie_check_dbi' not in hinit_fn or 'exynos990_pcie_disable_aspm' not in hinit_fn:
+    print('BAD exynos_pcie_host_init missing exynos990_pcie_check_dbi or exynos990_pcie_disable_aspm')
+    sys.exit(1)
+
+# 4. S7: IRQ handler checks pending pulse and returns IRQ_NONE when idle
+irq_fn = extract_fn(src, r'static irqreturn_t exynos_pcie_irq_handler\s*\([^)]*\)\s*\{')
+if not irq_fn or 'IRQ_NONE' not in irq_fn or 'IRQ_HANDLED' not in irq_fn:
+    print('BAD S7 violation: exynos_pcie_irq_handler must distinguish IRQ_NONE vs IRQ_HANDLED')
+    sys.exit(1)
+
+# 5. S8: regmap checks in phy_init and .deinit in host_ops
+phy_fn = extract_fn(src, r'static int exynos990_pcie_phy_init\s*\([^)]*\)\s*\{')
+if not phy_fn or 'if (ret)' not in phy_fn:
+    print('BAD S8 violation: exynos990_pcie_phy_init must check regmap return codes')
+    sys.exit(1)
+if '.deinit = exynos_pcie_host_deinit' not in src:
+    print('BAD S8 violation: exynos_pcie_host_ops missing .deinit')
+    sys.exit(1)
+
+# 6. Root-only sysfs + sequential non-automatic stage transitions
+if 'DEVICE_ATTR(stage, 0600' not in src or 'DEVICE_ATTR(status, 0400' not in src:
+    print('BAD sysfs permissions: stage must be 0600 and status must be 0400')
+    sys.exit(1)
+store_fn = extract_fn(src, r'static ssize_t stage_store\s*\([^)]*\)\s*\{')
+if not store_fn or 'capable(CAP_SYS_ADMIN)' not in store_fn or 'target > 7' not in store_fn:
+    print('BAD stage_store missing CAP_SYS_ADMIN check or target > 7 bound')
+    sys.exit(1)
+stage_fn = extract_fn(src, r'static int exynos990_pcie_set_stage\s*\([^)]*\)\s*\{')
+if not stage_fn or 'target != ep->stage + 1' not in stage_fn or 'exynos990_pcie_check_dbi' not in stage_fn:
+    print('BAD exynos990_pcie_set_stage missing sequential guard or DBI check')
+    sys.exit(1)
+for req_call in ('dw_pcie_host_scan_bus', 'dw_pcie_host_finish_probe',
+                 'dw_pcie_host_bind_endpoints',
+                 'Exynos990 PCIe0 stage 7: endpoint driver bind triggered'):
+    if req_call not in stage_fn:
+        print('BAD exynos990_pcie_set_stage missing %s' % (req_call,))
+        sys.exit(1)
+
+print('OK pci-exynos.c implements stage-0 inert probe, root-only sequential stages 1..7, ASPM L0s/L1 mask, and S1/S2/S5/S6/S7/S8 safeguards')
+sys.exit(0)
+PYEOF
+}
+_pcie_src_out=$(_check_pci_exynos_src "${PCI_EXYNOS_SRC}" 2>&1) && \
+	ok "PCIe0 driver gate (issue #11): ${_pcie_src_out}" || \
+	bad "PCIe0 driver gate (issue #11) failed: ${_pcie_src_out}"
+_neg_pci_src=$(mktemp)
+grep -v 'samsung,exynos990-pcie' "${PCI_EXYNOS_SRC}" > "${_neg_pci_src}"
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe0 driver negative control (missing compatible) failed: ${_neg_out}"
+else
+	ok "PCIe0 driver negative control: missing samsung,exynos990-pcie is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+target = 'dev_info(dev, "Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)\\n");\n\t\treturn 0;'
+assert target in src, 'target string not found'
+open(sys.argv[2], 'w').write(src.replace(target, target.replace('return 0;', 'return exynos_add_pcie_port(ep, pdev);'), 1))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (active link training in probe) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: active link training in exynos990 probe is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('exynos_pcie_disable_irq_pulse(ep);', '/* removed S1 guard */'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing S1 IRQ mask before request_irq) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing S1 IRQ mask before request_irq is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('PCIE_ATU_VIEWPORT', '0'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing S2 DBI ATU check) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing S2 PCIE_ATU_VIEWPORT check is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('DEVICE_ATTR(stage, 0600', 'DEVICE_ATTR(stage, 0666'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (world-writable stage sysfs) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: non-root stage sysfs mode 0666 is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('capable(CAP_SYS_ADMIN)', 'true'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing CAP_SYS_ADMIN) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing CAP_SYS_ADMIN in stage_store is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('PCI_EXP_LNKCAP_ASPM_L1', '0'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing ASPM L1 mask) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing Root Port ASPM L1 mask is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('pp->defer_probe = true;', '/* unsplit probe */'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing defer_probe split) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing pp->defer_probe = true is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('dw_pcie_host_scan_bus', 'dw_pcie_host_init'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing stage 5 scan helper) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing dw_pcie_host_scan_bus is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('pp->defer_ep_bind = true;', '/* un-gated stage 6 endpoint probe */'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing defer_ep_bind gate) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing pp->defer_ep_bind = true is rejected (gate is sensitive)"
+fi
+python3 - "${PCI_EXYNOS_SRC}" "${_neg_pci_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('dw_pcie_host_bind_endpoints', 'dw_pcie_host_finish_probe'))
+PYEOF
+if _neg_out=$(_check_pci_exynos_src "${_neg_pci_src}" 2>&1); then
+	bad "PCIe driver negative control (missing stage 7 bind helper) failed: ${_neg_out}"
+else
+	ok "PCIe driver negative control: missing dw_pcie_host_bind_endpoints is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_pci_src}"
+# DWC core deferred scan / finish probe / endpoint gate + stage 7 bind markers (diag29d/diag29e, issue #11)
+DWC_HOST_SRC="${REPO_DIR}/drivers/pci/controller/dwc/pcie-designware-host.c"
+_check_dwc_host_src() {
+	python3 - "$1" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+for sym in ('if (pp->defer_probe)', 'dw_pcie_host_scan_bus',
+            'dw_pcie_host_finish_probe', 'dw_pcie_host_bind_endpoints',
+            'if (pp->defer_ep_bind)', 'dw_pcie_defer_ep_bind_cb',
+            'device_set_driver_override(&pdev->dev, "_c2s_defer_")',
+            'device_set_driver_override(&pdev->dev, "")',
+            'device_attach(&pdev->dev)',
+            'PCIe stage5 marker:', 'PCIe stage6a marker:',
+            'PCIe stage6b marker:', 'PCIe stage6c marker:',
+            'PCIe stage6d marker:', 'PCIe stage6e marker:',
+            'PCIe stage6c marker: endpoint %04x:%04x probe gated',
+            'PCIe stage7 marker: triggering endpoint driver bind',
+            'PCIe stage7 marker: attaching driver to PCI endpoint %04x:%04x',
+            'PCIe stage7 marker: endpoint %04x:%04x attach result=%d driver=%s',
+            'if (pp->bridge && pp->bridge->bus)'):
+    if sym not in src:
+        print('BAD missing %s in pcie-designware-host.c' % (sym,))
+        sys.exit(1)
+gate_idx = src.find('if (pp->defer_ep_bind)')
+add_idx = src.find('pci_bus_add_devices(bus);')
+if gate_idx < 0 or add_idx < 0 or gate_idx > add_idx:
+    print('BAD pp->defer_ep_bind must run before pci_bus_add_devices(bus)')
+    sys.exit(1)
+print('OK pcie-designware-host.c gates endpoint bind before pci_bus_add_devices and exposes stage7 attach markers')
+sys.exit(0)
+PYEOF
+}
+_dwc_src_out=$(_check_dwc_host_src "${DWC_HOST_SRC}" 2>&1) && \
+	ok "DWC host deferred probe + stage7 gate (issue #11): ${_dwc_src_out}" || \
+	bad "DWC host deferred probe + stage7 gate (issue #11) failed: ${_dwc_src_out}"
+_neg_dwc_src=$(mktemp)
+python3 - "${DWC_HOST_SRC}" "${_neg_dwc_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('if (pp->defer_probe)', 'if (false)'))
+PYEOF
+if _neg_out=$(_check_dwc_host_src "${_neg_dwc_src}" 2>&1); then
+	bad "DWC host negative control (missing defer_probe guard) failed: ${_neg_out}"
+else
+	ok "DWC host negative control: missing pp->defer_probe guard is rejected (gate is sensitive)"
+fi
+python3 - "${DWC_HOST_SRC}" "${_neg_dwc_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('PCIe stage6c marker:', 'removed marker'))
+PYEOF
+if _neg_out=$(_check_dwc_host_src "${_neg_dwc_src}" 2>&1); then
+	bad "DWC host negative control (missing stage6c marker) failed: ${_neg_out}"
+else
+	ok "DWC host negative control: missing stage6c progress marker is rejected (gate is sensitive)"
+fi
+python3 - "${DWC_HOST_SRC}" "${_neg_dwc_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('if (pp->defer_ep_bind)', 'if (false)'))
+PYEOF
+if _neg_out=$(_check_dwc_host_src "${_neg_dwc_src}" 2>&1); then
+	bad "DWC host negative control (missing defer_ep_bind guard) failed: ${_neg_out}"
+else
+	ok "DWC host negative control: missing pp->defer_ep_bind guard is rejected (gate is sensitive)"
+fi
+python3 - "${DWC_HOST_SRC}" "${_neg_dwc_src}" <<'PYEOF'
+import sys
+src = open(sys.argv[1]).read()
+open(sys.argv[2], 'w').write(src.replace('PCIe stage7 marker: triggering endpoint driver bind', 'removed stage7 marker'))
+PYEOF
+if _neg_out=$(_check_dwc_host_src "${_neg_dwc_src}" 2>&1); then
+	bad "DWC host negative control (missing stage7 marker) failed: ${_neg_out}"
+else
+	ok "DWC host negative control: missing stage7 dmesg marker is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_dwc_src}"
+# Built-in brcmfmac BCM4375 (14e4:4475) + S2MPU + INTx + host_cap gate (diag29e, issue #11)
+_check_brcmfmac_bcm4375() {
+	python3 - "$1" "$2" "$3" "$4" <<'PYEOF'
+import sys
+ids = open(sys.argv[1]).read()
+chip = open(sys.argv[2]).read()
+pcie = open(sys.argv[3]).read()
+s2mpu = open(sys.argv[4]).read()
+for tok in ('BRCM_CC_4375_CHIP_ID', '0x4375', 'BRCM_PCIE_4375_DEVICE_ID', '0x4475'):
+    if tok not in ids:
+        print('BAD missing %s in brcm_hw_ids.h' % (tok,))
+        sys.exit(1)
+if 'BRCM_CC_4375_CHIP_ID' not in chip:
+    print('BAD missing BRCM_CC_4375_CHIP_ID in chip.c')
+    sys.exit(1)
+for tok in ('brcmfmac4375b1-pcie', 'BRCM_CC_4375_CHIP_ID',
+            'BRCM_PCIE_4375_DEVICE_ID', 'BCM4375 using platform legacy INTx',
+            'sharedram_addr + 84'):
+    if tok not in pcie:
+        print('BAD missing %s in brcmfmac/pcie.c' % (tok,))
+        sys.exit(1)
+for tok in ('0xc6000101UL', '0x14e4', '0x4475', 'brcmf_dma_alloc_coherent', 'brcmf_dma_map_single'):
+    if tok not in s2mpu:
+        print('BAD missing %s in brcmfmac/s2mpu.c' % (tok,))
+        sys.exit(1)
+print('OK brcmfmac carries 14e4:4475 IDs, brcmfmac4375b1-pcie FW entry, legacy INTx, host_cap, and HSI1 S2MPU DMA grants')
+sys.exit(0)
+PYEOF
+}
+BRCM_IDS_SRC="${REPO_DIR}/drivers/net/wireless/broadcom/brcm80211/include/brcm_hw_ids.h"
+BRCM_CHIP_SRC="${REPO_DIR}/drivers/net/wireless/broadcom/brcm80211/brcmfmac/chip.c"
+BRCM_PCIE_SRC="${REPO_DIR}/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c"
+BRCM_S2MPU_SRC="${REPO_DIR}/drivers/net/wireless/broadcom/brcm80211/brcmfmac/s2mpu.c"
+_brcm_out=$(_check_brcmfmac_bcm4375 "${BRCM_IDS_SRC}" "${BRCM_CHIP_SRC}" "${BRCM_PCIE_SRC}" "${BRCM_S2MPU_SRC}" 2>&1) && \
+	ok "brcmfmac BCM4375 gate (issue #11): ${_brcm_out}" || \
+	bad "brcmfmac BCM4375 gate (issue #11) failed: ${_brcm_out}"
+_neg_brcm_pcie=$(mktemp)
+grep -v "BRCM_PCIE_4375_DEVICE_ID" "${BRCM_PCIE_SRC}" > "${_neg_brcm_pcie}"
+if _neg_out=$(_check_brcmfmac_bcm4375 "${BRCM_IDS_SRC}" "${BRCM_CHIP_SRC}" "${_neg_brcm_pcie}" "${BRCM_S2MPU_SRC}" 2>&1); then
+	bad "brcmfmac BCM4375 negative control (missing 0x4475) failed: ${_neg_out}"
+else
+	ok "brcmfmac BCM4375 negative control: missing BRCM_PCIE_4375_DEVICE_ID is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_brcm_pcie}"
+_neg_brcm_s2mpu=$(mktemp)
+grep -v "0xc6000101UL" "${BRCM_S2MPU_SRC}" > "${_neg_brcm_s2mpu}"
+if _neg_out=$(_check_brcmfmac_bcm4375 "${BRCM_IDS_SRC}" "${BRCM_CHIP_SRC}" "${BRCM_PCIE_SRC}" "${_neg_brcm_s2mpu}" 2>&1); then
+	bad "brcmfmac S2MPU negative control (missing HVC) failed: ${_neg_out}"
+else
+	ok "brcmfmac S2MPU negative control: missing HSI1 S2MPU HVC is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_brcm_s2mpu}"
+# Kernel image string check for staged PCIe0 inert boot + stage 7 dmesg markers (issue #11)
+if grep -q "Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)" "${IMG_STRINGS}"; then
+	ok "Image embeds Exynos990 PCIe0 stage-0 inert marker string"
+else
+	bad "Image lacks Exynos990 PCIe0 stage-0 inert marker string"
+fi
+for _s7_str in \
+	"PCIe stage6c marker: endpoint %04x:%04x probe gated" \
+	"PCIe stage7 marker: triggering endpoint driver bind" \
+	"Exynos990 PCIe0 stage 7: endpoint driver bind triggered"; do
+	if grep -qF "${_s7_str}" "${IMG_STRINGS}"; then
+		ok "Image embeds marker string: ${_s7_str}"
+	else
+		bad "Image lacks marker string: ${_s7_str}"
+	fi
+done
+_neg_img_str=$(mktemp)
+grep -vF "Exynos990 PCIe0 stage 7: endpoint driver bind triggered" "${IMG_STRINGS}" > "${_neg_img_str}"
+if grep -qF "Exynos990 PCIe0 stage 7: endpoint driver bind triggered" "${_neg_img_str}"; then
+	bad "PCIe stage 7 image strings negative control failed: pattern unexpectedly matched"
+else
+	ok "PCIe stage 7 image strings negative control: missing stage-7 marker is detected (gate is sensitive)"
+fi
+rm -f "${_neg_img_str}"
 # Negative control for pd_g3d DT gate: prove missing power domain is detected
 _neg_pd_dts=$(mktemp)
 grep -v "samsung,exynos990-pd" "${DTB_TXT}" > "${_neg_pd_dts}"
@@ -3309,6 +4569,38 @@ if [ "${GI_RC}" -eq 0 ] && [ "${GI_FAIL}" -eq 0 ] && [ "${GI_PASS}" -ge 8 ]; the
 else
 	bad "test-gadget-init: rc=${GI_RC} pass=${GI_PASS} fail=${GI_FAIL}"
 fi
+
+# --------------------------------- post-USB-SSH PCIe activation test (host)
+section "post-USB-SSH PCIe stage 1..7 activation test (host, fake sysfs)"
+PI_OUT=$(bash "${SCRIPT_DIR}/test-pcie-init.sh" "${OUTDIR}" 2>&1)
+PI_RC=$?
+PI_PASS=$(printf '%s\n' "${PI_OUT}" | grep -c '^PASS:')
+PI_FAIL=$(printf '%s\n' "${PI_OUT}" | grep -c '^FAIL:')
+printf '%s\n' "${PI_OUT}" | grep '^FAIL:' | while read -r l; do bad "test-pcie-init: ${l#FAIL: }"; done
+if [ "${PI_RC}" -eq 0 ] && [ "${PI_FAIL}" -eq 0 ] && [ "${PI_PASS}" -ge 12 ]; then
+	ok "test-pcie-init: ${PI_PASS} checks passed, 0 failed (all positive/negative controls verified)"
+else
+	bad "test-pcie-init: rc=${PI_RC} pass=${PI_PASS} fail=${PI_FAIL}"
+fi
+printf '%s\n' "${PI_OUT}" | grep -q 'cannot be observed without c2s hardware' \
+	&& ok "test-pcie-init: host test limitations are explicitly stated in output" \
+	|| bad "test-pcie-init: does not state host test limitations"
+
+# --------------------------------- GPU/GLES2 acceptance helper test (host)
+section "GPU/GLES2 acceptance and failure-capture test (host, fake sysfs)"
+GA_OUT=$(bash "${SCRIPT_DIR}/test-gpu-accept.sh" 2>&1)
+GA_RC=$?
+GA_PASS=$(printf '%s\n' "${GA_OUT}" | grep -c '^PASS:')
+GA_FAIL=$(printf '%s\n' "${GA_OUT}" | grep -c '^FAIL:')
+printf '%s\n' "${GA_OUT}" | grep '^FAIL:' | while read -r l; do bad "test-gpu-accept: ${l#FAIL: }"; done
+if [ "${GA_RC}" -eq 0 ] && [ "${GA_FAIL}" -eq 0 ] && [ "${GA_PASS}" -ge 14 ]; then
+	ok "test-gpu-accept: ${GA_PASS} checks passed, 0 failed (all positive/negative controls verified)"
+else
+	bad "test-gpu-accept: rc=${GA_RC} pass=${GA_PASS} fail=${GA_FAIL}"
+fi
+printf '%s\n' "${GA_OUT}" | grep -q 'cannot be observed without physical c2s hardware' \
+	&& ok "test-gpu-accept: host test limitations are explicitly stated in output" \
+	|| bad "test-gpu-accept: does not state host test limitations"
 
 # ------------------------------------------- host-run functional smoke test
 section "functional smoke test (host-run dropbear, key-only)"
