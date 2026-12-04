@@ -12,6 +12,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/thermal/thermal.h>
 
 / {
 	model = "Samsung Galaxy Note20 Ultra 5G";
@@ -588,5 +589,146 @@
 		device-wakeup-gpios = <&gpg1 1 GPIO_ACTIVE_HIGH>;
 		host-wakeup-gpios = <&gpa2 3 GPIO_ACTIVE_HIGH>;
 		max-speed = <3000000>;
+	};
+};
+
+/*
+ * ACPM TMU thermal zones (issue #14).
+ * Sensor IDs and trip temperatures from Exynos990 reference (s20fe r8s):
+ * BIG=0, MID=1, LITTLE=2, G3D=3, ISP=4, NPU=5 via ACPM channel 9.
+ */
+/ {
+	thermal-zones {
+		little-thermal {
+			polling-delay-passive = <50>;
+			polling-delay = <1000>;
+			thermal-sensors = <&acpm_tmu 2>;
+
+			trips {
+				little_control: little-control {
+					temperature = <83000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				little_crit: little-crit {
+					temperature = <115000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&little_control>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu1 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu2 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu3 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		mid-thermal {
+			polling-delay-passive = <50>;
+			polling-delay = <1000>;
+			thermal-sensors = <&acpm_tmu 1>;
+
+			trips {
+				mid_control: mid-control {
+					temperature = <83000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				mid_crit: mid-crit {
+					temperature = <115000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&mid_control>;
+					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu5 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		big-thermal {
+			polling-delay-passive = <50>;
+			polling-delay = <1000>;
+			thermal-sensors = <&acpm_tmu 0>;
+
+			trips {
+				big_control: big-control {
+					temperature = <83000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				big_crit: big-crit {
+					temperature = <115000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&big_control>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
+							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		gpu-thermal {
+			polling-delay-passive = <100>;
+			polling-delay = <1000>;
+			thermal-sensors = <&acpm_tmu 3>;
+
+			trips {
+				gpu_control: gpu-control {
+					temperature = <88000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
+				gpu_crit: gpu-crit {
+					temperature = <115000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+		};
+
+		isp-thermal {
+			polling-delay = <1000>;
+			thermal-sensors = <&acpm_tmu 4>;
+
+			trips {
+				isp_crit: isp-crit {
+					temperature = <115000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+		};
+
+		npu-thermal {
+			polling-delay = <1000>;
+			thermal-sensors = <&acpm_tmu 5>;
+
+			trips {
+				npu_crit: npu-crit {
+					temperature = <115000>;
+					hysteresis = <0>;
+					type = "critical";
+				};
+			};
+		};
 	};
 };

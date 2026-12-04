@@ -1,3 +1,13 @@
+config EXYNOS990_ACPM_THERMAL
+	tristate "Exynos 990 ACPM thermal sensor driver"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on EXYNOS_ACPM_PROTOCOL
+	help
+	  Temperature sensors on Exynos 990 are reached through the ACPM
+	  firmware rather than direct MMIO, so exynos_tmu does not apply.
+	  Enables the BIG/MID/LITTLE/G3D/ISP/NPU zones used for CPU and GPU
+	  thermal throttling.
+
 # SPDX-License-Identifier: GPL-2.0-only
 config EXYNOS_THERMAL
 	tristate "Exynos thermal management unit driver"
