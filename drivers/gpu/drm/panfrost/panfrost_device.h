@@ -143,6 +143,7 @@ struct panfrost_device {
 	struct device *pm_domain_devs[MAX_PM_DOMAINS];
 	struct device_link *pm_domain_links[MAX_PM_DOMAINS];
 	bool coherent;
+	bool force_cacheable;
 
 	struct panfrost_features features;
 	const struct panfrost_compatible *comp;
