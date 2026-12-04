@@ -514,6 +514,13 @@ config BACKLIGHT_LED
 	  If you have a LCD backlight adjustable by LED class driver, say Y
 	  to enable this driver.
 
+config BACKLIGHT_EXYNOS990_DSIM
+	tristate "Samsung Exynos 990 DSIM0 DCS Backlight Driver"
+	depends on OF && COMMON_CLK && (ARCH_EXYNOS || COMPILE_TEST)
+	help
+	  This supports MIPI DCS brightness control (0x51) over DSIM0 for
+	  Exynos 990 command-mode OLED panels initialized by the bootloader.
+
 endif # BACKLIGHT_CLASS_DEVICE
 
 endmenu

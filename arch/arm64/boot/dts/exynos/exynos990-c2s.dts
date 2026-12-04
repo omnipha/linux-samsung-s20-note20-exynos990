@@ -779,3 +779,15 @@
 		};
 	};
 };
+
+&soc {
+	dsim0_backlight: backlight@190c0000 {
+		compatible = "samsung,exynos990-dsim-backlight";
+		reg = <0x190c0000 0x1000>, <0x19050000 0x1000>;
+		reg-names = "dsim", "decon";
+		clocks = <&cmu_top CLK_GOUT_CMU_DPU>,
+			 <&cmu_top CLK_GOUT_CMU_DPU_BUS>;
+		max-brightness = <1023>;
+		default-brightness-level = <410>;
+	};
+};
