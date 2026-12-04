@@ -27,7 +27,7 @@ static void acpm_dvfs_init_set_rate_cmd(u32 cmd[4], unsigned int clk_id,
 	cmd[0] = FIELD_PREP(ACPM_DVFS_ID, clk_id);
 	cmd[1] = rate / HZ_PER_KHZ;
 	cmd[2] = FIELD_PREP(ACPM_DVFS_REQ_TYPE, ACPM_DVFS_FREQ_REQ);
-	cmd[3] = ktime_to_ms(ktime_get());
+	cmd[3] = 0; /* Exynos 990 ACPM firmware expects 0, not gs101 timestamp */
 }
 
 int acpm_dvfs_set_rate(struct acpm_handle *handle,
@@ -47,7 +47,7 @@ static void acpm_dvfs_init_get_rate_cmd(u32 cmd[4], unsigned int clk_id)
 {
 	cmd[0] = FIELD_PREP(ACPM_DVFS_ID, clk_id);
 	cmd[2] = FIELD_PREP(ACPM_DVFS_REQ_TYPE, ACPM_DVFS_FREQ_GET);
-	cmd[3] = ktime_to_ms(ktime_get());
+	cmd[3] = 0; /* Exynos 990 ACPM firmware expects 0, not gs101 timestamp */
 }
 
 unsigned long acpm_dvfs_get_rate(struct acpm_handle *handle,

@@ -73,6 +73,8 @@ for s in ARCH_EXYNOS USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_RNDIS
          PHY_SAMSUNG_UFS EFI_PARTITION PARTITION_ADVANCED POWER_RESET \
          REBOOT_MODE SYSCON_REBOOT_MODE \
          MAILBOX EXYNOS_MBOX EXYNOS_ACPM_PROTOCOL REGULATOR_S2MPS19_ACPM \
+         CPU_FREQ CPU_FREQ_GOV_SCHEDUTIL CPU_FREQ_DEFAULT_GOV_SCHEDUTIL \
+         ARM_EXYNOS990_ACPM_CPUFREQ \
          I2C I2C_CHARDEV I2C_EXYNOS5 EXYNOS_USI BATTERY_MAX17042 CHARGER_MAX77705 REGULATOR_S2DOS05 \
          INPUT_TOUCHSCREEN TOUCHSCREEN_S6SY761 \
          DRM DRM_SIMPLEDRM DRM_FBDEV_EMULATION DRM_PANFROST \
@@ -177,6 +179,17 @@ if printf '%s\n' "${_neg_chg_out}" | grep -q "FAIL: CONFIG_CHARGER_MAX77705"; th
 	ok "CONFIG_CHARGER_MAX77705 negative control: unset symbol is rejected (gate is sensitive)"
 else
 	bad "CONFIG_CHARGER_MAX77705 negative control failed: ${_neg_chg_out}"
+fi
+# Negative control for CONFIG_ARM_EXYNOS990_ACPM_CPUFREQ gate (issue #14):
+_neg_dvfs_cfg=$(mktemp)
+grep -v "^CONFIG_ARM_EXYNOS990_ACPM_CPUFREQ=" "${CONFIG}" > "${_neg_dvfs_cfg}"
+echo "# CONFIG_ARM_EXYNOS990_ACPM_CPUFREQ is not set" >> "${_neg_dvfs_cfg}"
+_neg_dvfs_out=$(CONFIG="${_neg_dvfs_cfg}" require_cfg ARM_EXYNOS990_ACPM_CPUFREQ y)
+rm -f "${_neg_dvfs_cfg}"
+if printf '%s\n' "${_neg_dvfs_out}" | grep -q "FAIL: CONFIG_ARM_EXYNOS990_ACPM_CPUFREQ"; then
+	ok "CONFIG_ARM_EXYNOS990_ACPM_CPUFREQ negative control: unset symbol is rejected (gate is sensitive)"
+else
+	bad "CONFIG_ARM_EXYNOS990_ACPM_CPUFREQ negative control failed: ${_neg_dvfs_out}"
 fi
 # Negative control for CONFIG_REGULATOR_S2DOS05 gate:
 _neg_s2dos05_cfg=$(mktemp)
@@ -3122,6 +3135,44 @@ else
 	ok "DT charger@69 negative control: missing voltage-max-design-microvolt is rejected (gate is sensitive)"
 fi
 rm -f "${_neg_chg_dts}" "${_neg_chg_dtb}"
+_check_acpm_dvfs() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+nodes = {n.path: n for n in root.walk()}
+dvfs = nodes.get('/firmware/power-management/dvfs')
+if not dvfs:
+    print('missing /firmware/power-management/dvfs')
+    sys.exit(1)
+if fdt.s(dvfs.prop('compatible')) != 'samsung,exynos990-acpm-cpufreq':
+    print('compatible != samsung,exynos990-acpm-cpufreq')
+    sys.exit(1)
+if fdt.cells(dvfs.prop('acpm-ipc-channel')) != [5]:
+    print('acpm-ipc-channel != <5>')
+    sys.exit(1)
+for cpu in ('/cpus/cpu@0', '/cpus/cpu@100', '/cpus/cpu@200'):
+    n = nodes.get(cpu)
+    if not n or n.prop('capacity-dmips-mhz') is None:
+        print('missing capacity-dmips-mhz on %s' % cpu)
+        sys.exit(1)
+print('OK acpm_dvfs (ch 5) + cpu capacity-dmips-mhz')
+PYEOF
+}
+_dvfs_dt_out=$(_check_acpm_dvfs "${DTB}" 2>&1) && \
+	ok "DT ACPM DVFS gate (issue #14): ${_dvfs_dt_out}" || \
+	bad "DT ACPM DVFS gate (issue #14) failed: ${_dvfs_dt_out}"
+_neg_dvfs_dts=$(mktemp)
+_neg_dvfs_dtb=$(mktemp)
+grep -v "capacity-dmips-mhz" "${DTB_TXT}" > "${_neg_dvfs_dts}"
+dtc -I dts -O dtb -o "${_neg_dvfs_dtb}" "${_neg_dvfs_dts}" 2>/dev/null
+if _check_acpm_dvfs "${_neg_dvfs_dtb}" >/dev/null 2>&1; then
+	bad "DT ACPM DVFS negative control failed: missing capacity-dmips-mhz was not rejected"
+else
+	ok "DT ACPM DVFS negative control: missing capacity-dmips-mhz is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_dvfs_dts}" "${_neg_dvfs_dtb}"
 check "s2dos05 pmic present" \
 	grep -q "samsung,s2dos05" "${DTB_TXT}"
 check "touchscreen s6sy761 present" \
