@@ -419,6 +419,18 @@
 			gpios = <&gpa0 3 GPIO_ACTIVE_LOW>;
 		};
 	};
+
+	/*
+	 * S-Boot merges stock DTBO fragment@model onto '/', creating /gpio_keys
+	 * with status = "okay" and compatible = "gpio-keys" alongside our
+	 * mainline /gpio-keys node (same gpa2-4 / gpa0-4 / gpa0-3 GPIOs).
+	 * Mark the DTBO-merged node as a shadow so gpio-keys rejects it
+	 * cleanly with -ENODEV instead of logging a wakeup warning and
+	 * failing probe with -EBUSY.
+	 */
+	gpio_keys {
+		samsung,dtbo-shadow;
+	};
 };
 
 &oscclk {
