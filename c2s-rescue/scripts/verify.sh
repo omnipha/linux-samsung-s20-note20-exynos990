@@ -1956,7 +1956,8 @@ rm -f "${_neg_psk_rootfs}"
 grep -q '/var/lib/systemd/linger/rescue' "${ROOTFS_SCRIPT}" \
 	&& grep -q 'greetd.service.d/after-runtime.conf' "${ROOTFS_SCRIPT}" \
 	&& grep -q 'user-runtime-dir@1000.service' "${ROOTFS_SCRIPT}" \
-	&& ok "build-rootfs.sh: provisions rescue linger + greetd after-runtime.conf" \
+	&& grep -q 'Conflicts=getty@tty1.service' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: provisions rescue linger + greetd after-runtime.conf (Conflicts=getty@tty1.service)" \
 	|| bad "build-rootfs.sh: rescue linger or greetd after-runtime.conf missing"
 grep -q 'c2s-fb-unblank' "${ROOTFS_SCRIPT}" \
 	&& grep -q '/sys/class/graphics/fb0/blank' "${ROOTFS_SCRIPT}" \
@@ -1973,6 +1974,38 @@ else
 	bad "build-rootfs.sh boot robustness negative control failed"
 fi
 rm -f "${_neg_robust_rootfs}"
+grep -q 'c2s-phosh-session' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'WLR_RENDERER=gles2' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'WLR_RENDERER=pixman' "${ROOTFS_SCRIPT}" \
+	&& grep -q 'fallback_pixman' "${ROOTFS_SCRIPT}" \
+	&& ok "build-rootfs.sh: provisions c2s-phosh-session (Panfrost GLES2 + automatic Pixman fallback)" \
+	|| bad "build-rootfs.sh: c2s-phosh-session Panfrost/Pixman fallback missing"
+check "mesa G77 patch present with PAN_PROD_ID(9, 0, 0)" \
+	grep -q 'PAN_PROD_ID(9, 0, 0)' c2s-rescue/mesa/mesa-26.1-panfrost-mali-g77.patch
+check "mesa build script build-mesa-g77.sh executable" \
+	test -x c2s-rescue/mesa/build-mesa-g77.sh
+
+_neg_mesa_patch=$(mktemp)
+grep -v 'PAN_PROD_ID(9, 0, 0)' c2s-rescue/mesa/mesa-26.1-panfrost-mali-g77.patch > "${_neg_mesa_patch}"
+if ! grep -q 'PAN_PROD_ID(9, 0, 0)' "${_neg_mesa_patch}"; then
+	ok "mesa G77 patch negative control: missing PAN_PROD_ID(9, 0, 0) is detected (gate is sensitive)"
+else
+	bad "mesa G77 patch negative control failed"
+fi
+rm -f "${_neg_mesa_patch}"
+grep -q 'force_cacheable = of_machine_is_compatible("samsung,exynos990")' drivers/gpu/drm/panfrost/panfrost_drv.c \
+	&& grep -q 'pfdev->force_cacheable' drivers/gpu/drm/panfrost/panfrost_gem.c \
+	&& ok "panfrost: Exynos 990 cacheable BO mapping guard present in driver" \
+	|| bad "panfrost: Exynos 990 cacheable BO mapping guard missing"
+
+_neg_pan_cache=$(mktemp)
+grep -v 'force_cacheable' drivers/gpu/drm/panfrost/panfrost_gem.c > "${_neg_pan_cache}"
+if ! grep -q 'pfdev->force_cacheable' "${_neg_pan_cache}"; then
+	ok "panfrost cacheable BO negative control: omitted guard detected (gate is sensitive)"
+else
+	bad "panfrost cacheable BO negative control failed"
+fi
+rm -f "${_neg_pan_cache}"
 
 # Negative control for systemd-timesyncd + WLAN provisioning in build-rootfs.sh
 _neg_wlan_rootfs=$(mktemp)

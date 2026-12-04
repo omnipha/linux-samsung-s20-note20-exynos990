@@ -977,6 +977,17 @@ static int panfrost_probe(struct platform_device *pdev)
 		return -ENODEV;
 
 	pfdev->coherent = device_get_dma_attr(&pdev->dev) == DEV_DMA_COHERENT;
+	/*
+	 * Exynos 990 Mali-G77 (GPU_COHERENCY_FEATURES == 0) cannot use
+	 * SH_CPU_INNER without GPU_SHAREABILITY_FAULT, yet write-combine
+	 * userspace BO mappings conflict with the kernel's cacheable linear
+	 * alias and trigger cluster-dependent DATA_INVALID_FAULT /
+	 * TILE_RANGE_FAULT. Keep SH_MIDGARD_INNER + COHERENCY_NONE while
+	 * mapping BOs cacheable so CPU aliases match.
+	 */
+	pfdev->force_cacheable = of_machine_is_compatible("samsung,exynos990");
+	if (pfdev->force_cacheable)
+		dev_info(&pdev->dev, "Exynos 990 cacheable BO mapping active\n");
 
 	mutex_init(&pfdev->shrinker_lock);
 	INIT_LIST_HEAD(&pfdev->shrinker_list);
