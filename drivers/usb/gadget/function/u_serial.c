@@ -30,6 +30,8 @@
 #include <linux/workqueue.h>
 #include <linux/kfifo.h>
 #include <linux/serial.h>
+#include <linux/jiffies.h>
+#include <linux/sysrq.h>
 
 #include "u_serial.h"
 
@@ -126,6 +128,9 @@ struct gs_port {
 	struct gserial		*port_usb;
 #ifdef CONFIG_U_SERIAL_CONSOLE
 	struct gs_console	*console;
+#ifdef CONFIG_MAGIC_SYSRQ_SERIAL
+	unsigned long		sysrq;
+#endif
 #endif
 
 	u8			port_num;
@@ -320,6 +325,15 @@ __acquires(&port->port_lock)
 	return status;
 }
 
+static inline bool gs_console_rx_enabled(struct gs_port *port)
+{
+#if defined(CONFIG_U_SERIAL_CONSOLE) && defined(CONFIG_MAGIC_SYSRQ_SERIAL)
+	return port->console != NULL;
+#else
+	return false;
+#endif
+}
+
 /*
  * Context: caller owns port_lock, and port_usb is set
  */
@@ -337,9 +351,9 @@ __acquires(&port->port_lock)
 		int			status;
 		struct tty_struct	*tty;
 
-		/* no more rx if closed */
+		/* no more rx if closed unless console SysRq needs it */
 		tty = port->port.tty;
-		if (!tty)
+		if (!tty && !gs_console_rx_enabled(port))
 			break;
 
 		if (port->read_started >= QUEUE_SIZE)
@@ -465,7 +479,7 @@ static void gs_rx_push(struct work_struct *work)
 	 * We may leave non-empty queue only when there is a tty, and
 	 * either it is throttled or there is no more room in flip buffer.
 	 */
-	if (!list_empty(queue) && !tty_throttled(tty))
+	if (!list_empty(queue) && (!tty || !tty_throttled(tty)))
 		schedule_delayed_work(&port->push, 1);
 
 	/* If we're still connected, refill the USB RX queue. */
@@ -475,12 +489,71 @@ static void gs_rx_push(struct work_struct *work)
 	spin_unlock_irq(&port->port_lock);
 }
 
+#if defined(CONFIG_U_SERIAL_CONSOLE) && defined(CONFIG_MAGIC_SYSRQ_SERIAL)
+static void gs_handle_sysrq_rx(struct gs_port *port, struct usb_request *req)
+{
+	u8 *buf = req->buf;
+	unsigned int i;
+
+	if (!port->console || !port->sysrq)
+		return;
+
+	if (time_after_eq(jiffies, port->sysrq)) {
+		port->sysrq = 0;
+		return;
+	}
+
+	for (i = 0; i < req->actual; i++) {
+		u8 ch = buf[i];
+
+		if (!ch)
+			continue;
+
+		port->sysrq = 0;
+		if (i + 1 < req->actual)
+			memmove(&buf[i], &buf[i + 1], req->actual - i - 1);
+		req->actual--;
+		spin_unlock(&port->port_lock);
+		handle_sysrq(ch);
+		spin_lock(&port->port_lock);
+		return;
+	}
+}
+
+void gserial_handle_break(struct gserial *gser, u16 duration)
+{
+	struct gs_port *port;
+	unsigned long flags;
+
+	if (!gser || !duration)
+		return;
+
+	spin_lock_irqsave(&serial_port_lock, flags);
+	port = gser->ioport;
+	if (port) {
+		spin_lock(&port->port_lock);
+		if (port->console)
+			port->sysrq = jiffies + HZ * 5;
+		spin_unlock(&port->port_lock);
+	}
+	spin_unlock_irqrestore(&serial_port_lock, flags);
+}
+EXPORT_SYMBOL_GPL(gserial_handle_break);
+#else
+static inline void gs_handle_sysrq_rx(struct gs_port *port,
+				       struct usb_request *req)
+{
+}
+#endif
+
 static void gs_read_complete(struct usb_ep *ep, struct usb_request *req)
 {
 	struct gs_port	*port = ep->driver_data;
 
 	/* Queue all received data until the tty layer is ready for it. */
 	spin_lock(&port->port_lock);
+	if (req->status == 0 && req->actual > 0)
+		gs_handle_sysrq_rx(port, req);
 	list_add_tail(&req->list, &port->read_queue);
 	schedule_delayed_work(&port->push, 0);
 	spin_unlock(&port->port_lock);
@@ -1117,6 +1190,16 @@ static int gs_console_connect(struct gs_port *port)
 	pr_debug("ttyGS%d: console connected!\n", port->port_num);
 
 	schedule_work(&cons->work);
+
+	/* Keep ACM RX active on the console port even when no TTY is open so
+	 * Magic SysRq (BREAK + key) can recover a hung system without userspace.
+	 */
+	if (IS_ENABLED(CONFIG_MAGIC_SYSRQ_SERIAL) && port->port_usb &&
+	    port->port_usb->out && !port->read_allocated) {
+		if (!gs_alloc_requests(port->port_usb->out, &port->read_pool,
+				       gs_read_complete, &port->read_allocated))
+			gs_start_rx(port);
+	}
 
 	return 0;
 }

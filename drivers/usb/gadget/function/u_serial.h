@@ -69,6 +69,14 @@ ssize_t gserial_get_console(unsigned char port_num, char *page);
 
 #endif /* CONFIG_U_SERIAL_CONSOLE */
 
+#if defined(CONFIG_U_SERIAL_CONSOLE) && defined(CONFIG_MAGIC_SYSRQ_SERIAL)
+void gserial_handle_break(struct gserial *gser, u16 duration);
+#else
+static inline void gserial_handle_break(struct gserial *gser, u16 duration)
+{
+}
+#endif
+
 /* connect/disconnect is handled by individual functions */
 int gserial_connect(struct gserial *, u8 port_num);
 void gserial_disconnect(struct gserial *);
