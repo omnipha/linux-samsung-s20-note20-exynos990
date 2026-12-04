@@ -190,6 +190,7 @@ struct max77705_charger_data {
 	struct delayed_work	poll_work;
 	struct power_supply	*psy_chg;
 	int			last_online;
+	int			last_status;
 };
 
 #endif /* __MAX77705_CHARGER_H */

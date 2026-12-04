@@ -23,6 +23,7 @@
 		pinctrl4 = &pinctrl_peric0;
 		pinctrl5 = &pinctrl_peric1;
 		pinctrl6 = &pinctrl_vts;
+		serial1 = &bt_uart;
 	};
 
 	cpus {
@@ -743,6 +744,43 @@
 				pinctrl-names = "default";
 				pinctrl-0 = <&hsi2c7_bus>;
 				status = "okay";
+			};
+		};
+
+		/*
+		 * Bluetooth UART1 @0x10840000 behind USI (PERIC1).
+		 * Evidenced from c2s stock DT/anchors: reg 0x10840000, IRQ GIC_SPI 416
+		 * (0x1a0), pins gpq0-0..3, CMU_PERIC1 TOP0 PCLK_4 (66.67 MHz) and
+		 * IPCLK_4 (dout_peric1_uart_bt = 200 MHz).
+		 * z3s-derived hypotheses (verify on mb008): sysreg_peric1 0x1000
+		 * (also matches PERIC1 TOP0 index 4 progression from usi_6=0x1018),
+		 * samsung,clkreq-on, samsung,uart-fifosize = <256>, uart1_bus_norts.
+		 */
+		usi_bt: usi@108400c0 {
+			compatible = "samsung,exynos850-usi";
+			reg = <0x108400c0 0x20>;
+			ranges;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_PCLK_4>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_IPCLK_4>;
+			clock-names = "pclk", "ipclk";
+			samsung,sysreg = <&sysreg_peric1 0x1000>;
+			samsung,mode = <1>; /* USI_V2_UART */
+			samsung,clkreq-on;
+			status = "disabled";
+
+			bt_uart: serial@10840000 {
+				compatible = "samsung,exynos850-uart";
+				reg = <0x10840000 0xc0>;
+				interrupts = <GIC_SPI 416 IRQ_TYPE_LEVEL_HIGH>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_PCLK_4>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_IPCLK_4>;
+				clock-names = "uart", "clk_uart_baud0";
+				samsung,uart-fifosize = <256>;
+				pinctrl-names = "default";
+				pinctrl-0 = <&uart1_bus_norts>;
+				status = "disabled";
 			};
 		};
 

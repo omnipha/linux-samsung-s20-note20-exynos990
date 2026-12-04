@@ -558,3 +558,35 @@
 	 */
 	status = "okay";
 };
+
+/*
+ * Bluetooth over UART1 / USI (issue #31).
+ * Stock c2s DTBO evidence: BT_EN=gpm16-0, BT_DEV_WAKE=gpg1-1, BT_HOST_WAKE=gpa2-3;
+ * uart1-bus-rts configures gpq0-2 as GPIO output (no HW AFC).
+ * z3s-derived hypotheses (verify on mb008): brcm,bcm4349-bt serdev binding,
+ * max-speed = <3000000>, bt_rts_hog holding gpq0-2 low.
+ */
+&gpq0 {
+	bt-rts-hog {
+		gpio-hog;
+		gpios = <2 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "bt-uart-rts";
+	};
+};
+
+&usi_bt {
+	status = "okay";
+};
+
+&bt_uart {
+	status = "okay";
+
+	bluetooth {
+		compatible = "brcm,bcm4349-bt";
+		shutdown-gpios = <&gpm16 0 GPIO_ACTIVE_HIGH>;
+		device-wakeup-gpios = <&gpg1 1 GPIO_ACTIVE_HIGH>;
+		host-wakeup-gpios = <&gpa2 3 GPIO_ACTIVE_HIGH>;
+		max-speed = <3000000>;
+	};
+};

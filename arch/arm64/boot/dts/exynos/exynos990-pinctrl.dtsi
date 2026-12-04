@@ -111,6 +111,18 @@
 	};
 
 	/* UART1 is also referred to as UART_BT in downstream. */
+	/*
+	 * z3s-derived hypothesis for c2s: exclude gpq0-2 (nRTS) from UART1
+	 * pinctrl so a gpio-hog can hold nRTS low (c2s stock DT also uses
+	 * uart1-bus-rts GPIO control on gpq0-2 rather than HW AFC).
+	 */
+	uart1_bus_norts: uart1-bus-norts-pins {
+		samsung,pins = "gpq0-3", "gpq0-1", "gpq0-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_UP>;
+	};
+
 	uart1_bus_single: uart1-bus-pins {
 		samsung,pins = "gpq0-3", "gpq0-2", "gpq0-1", "gpq0-0";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
