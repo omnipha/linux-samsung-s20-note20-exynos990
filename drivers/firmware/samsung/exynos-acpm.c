@@ -26,6 +26,7 @@
 #include <linux/of_address.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/reboot.h>
 #include <linux/slab.h>
 #include <linux/types.h>
 
@@ -192,6 +193,7 @@ struct acpm_info {
 struct acpm_match_data {
 	loff_t initdata_base;
 	const char *acpm_clk_dev_name;
+	bool poweroff;
 };
 
 #define client_to_acpm_chan(c) container_of(c, struct acpm_chan, cl)
@@ -717,6 +719,93 @@ static int acpm_channels_init(struct acpm_info *acpm)
 	return 0;
 }
 
+#define S2MPS19_ACPM_CHAN	2
+#define S2MPS19_SPEEDY_CHAN	0
+#define S2MPS19_TYPE_RTC	0x02
+#define S2MPS19_RTC_WTSR_SMPL	0x01
+#define S2MPS19_WTSR_SMPL_EN	(BIT(6) | BIT(7))
+#define ACPM_IPC_PROTOCOL_STOP	22
+#define ACPM_POWEROFF_CHAN_ID	4
+
+/* Clear S-Boot armed WTSR/SMPL bits so PMIC stays off when PS_HOLD drops. */
+static void s2mps19_disable_wtsr_smpl(struct acpm_info *acpm)
+{
+	u8 val = 0, after = 0;
+	int ret;
+
+	ret = acpm_pmic_read_reg(&acpm->handle, S2MPS19_ACPM_CHAN,
+				 S2MPS19_TYPE_RTC, S2MPS19_RTC_WTSR_SMPL,
+				 S2MPS19_SPEEDY_CHAN, &val);
+	if (ret) {
+		dev_emerg(acpm->dev, "ACPM: WTSR_SMPL read failed (%d)\n", ret);
+		return;
+	}
+
+	dev_emerg(acpm->dev, "ACPM: RTC WTSR_SMPL=0x%02x before power off\n", val);
+	if (!(val & S2MPS19_WTSR_SMPL_EN))
+		return;
+
+	ret = acpm_pmic_write_reg(&acpm->handle, S2MPS19_ACPM_CHAN,
+				  S2MPS19_TYPE_RTC, S2MPS19_RTC_WTSR_SMPL,
+				  S2MPS19_SPEEDY_CHAN,
+				  val & ~S2MPS19_WTSR_SMPL_EN);
+	if (ret) {
+		dev_emerg(acpm->dev, "ACPM: WTSR_SMPL clear failed (%d)\n", ret);
+		return;
+	}
+
+	ret = acpm_pmic_read_reg(&acpm->handle, S2MPS19_ACPM_CHAN,
+				 S2MPS19_TYPE_RTC, S2MPS19_RTC_WTSR_SMPL,
+				 S2MPS19_SPEEDY_CHAN, &after);
+	dev_emerg(acpm->dev, "ACPM: WTSR_SMPL cleared, readback=0x%02x (%d)\n",
+		  after, ret);
+}
+
+/* Notify APM firmware to enter STOP/WFI before syscon drops PS_HOLD. */
+static int acpm_enter_wfi(struct acpm_info *acpm)
+{
+	u32 cmd[4] = { BIT(ACPM_IPC_PROTOCOL_STOP) };
+	struct acpm_xfer xfer = {0};
+	unsigned int i, cnt;
+	int idx = -1;
+
+	for (i = 0; i < acpm->num_chans; i++) {
+		if (acpm->chans[i].id == ACPM_POWEROFF_CHAN_ID) {
+			idx = i;
+			break;
+		}
+	}
+	if (idx < 0)
+		return -ENODEV;
+
+	cnt = min_t(unsigned int, ARRAY_SIZE(cmd),
+		    acpm->chans[idx].mlen / sizeof(u32));
+	if (!cnt)
+		return -EINVAL;
+
+	xfer.acpm_chan_id = idx;
+	xfer.txcnt = cnt;
+	xfer.txd = cmd;
+	xfer.rxcnt = cnt;
+	xfer.rxd = cmd;
+
+	return acpm_do_xfer(&acpm->handle, &xfer);
+}
+
+static int acpm_power_off_notify(struct sys_off_data *data)
+{
+	struct acpm_info *acpm = data->cb_data;
+	int ret;
+
+	s2mps19_disable_wtsr_smpl(acpm);
+
+	dev_emerg(acpm->dev, "ACPM: halting APM before power off\n");
+	ret = acpm_enter_wfi(acpm);
+	if (ret)
+		dev_emerg(acpm->dev, "ACPM: enter WFI failed (%d)\n", ret);
+
+	return NOTIFY_DONE;
+}
 static void acpm_clk_pdev_unregister(void *data)
 {
 	platform_device_unregister(data);
@@ -818,6 +907,15 @@ static int acpm_probe(struct platform_device *pdev)
 					       acpm_clk_pdev);
 		if (ret)
 			return dev_err_probe(dev, ret, "Failed to add devm action.\n");
+	}
+
+	if (match_data->poweroff) {
+		ret = devm_register_sys_off_handler(dev, SYS_OFF_MODE_POWER_OFF,
+						    SYS_OFF_PRIO_FIRMWARE,
+						    acpm_power_off_notify, acpm);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "Failed to register power-off handler.\n");
 	}
 
 	return devm_of_platform_populate(dev);
@@ -952,6 +1050,7 @@ static const struct acpm_match_data acpm_gs101 = {
 static const struct acpm_match_data acpm_exynos990 = {
 	.initdata_base = ACPM_EXYNOS990_INITDATA_BASE,
 	.acpm_clk_dev_name = NULL,
+	.poweroff = true,
 };
 
 static const struct of_device_id acpm_match[] = {

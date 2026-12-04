@@ -14,6 +14,7 @@
 
 #define S2MPS19_ACPM_CHAN	2	/* acpm-ipc-channel */
 #define S2MPS19_TYPE_PMIC	0x01	/* PMIC sub-block */
+#define S2MPS19_TYPE_RTC	0x02	/* RTC sub-block */
 #define S2MPS19_SPEEDY_CHAN	0	/* main PMIC */
 
 /*
@@ -29,12 +30,13 @@
 #define S2MPS19_REG_PMICID	0x00
 #define S2MPS19_REG_LDO2CTRL	0x47	/* vqmmc */
 #define S2MPS19_REG_LDO15CTRL	0x54	/* vmmc */
+#define S2MPS19_REG_RTC_WTSR_SMPL 0x01	/* WTSR_EN=bit6, SMPL_EN=bit7 */
 
 static int exynos990_pmic_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct acpm_handle *acpm;
-	u8 id = 0, ldo2 = 0, ldo15 = 0;
+	u8 id = 0, ldo2 = 0, ldo15 = 0, wtsr_smpl = 0;
 	int ret;
 
 	acpm = devm_acpm_get_by_node(dev, dev->parent->of_node);
@@ -62,6 +64,15 @@ static int exynos990_pmic_probe(struct platform_device *pdev)
 
 	dev_info(dev, "ACPMTEST: LDO2(vqmmc)=0x%02x LDO15(vmmc)=0x%02x (en=bits7:6, 0xC0=on)\n",
 		 ldo2, ldo15);
+
+	ret = acpm->ops.pmic_ops.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_RTC,
+					  S2MPS19_REG_RTC_WTSR_SMPL,
+					  S2MPS19_SPEEDY_CHAN, &wtsr_smpl);
+	if (ret)
+		dev_err(dev, "ACPMTEST: FAIL RTC WTSR_SMPL read ret=%d\n", ret);
+	else
+		dev_info(dev, "ACPMTEST: RTC WTSR_SMPL=0x%02x (WTSR_EN=bit6 SMPL_EN=bit7)\n",
+			 wtsr_smpl);
 
 	return 0;
 }
