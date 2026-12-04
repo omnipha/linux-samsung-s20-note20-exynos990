@@ -86,6 +86,8 @@ NET_DIR="${C2S_GPU_SYS_CLASS_NET:-/sys/class/net}"
 PROC_NET_TCP="${C2S_GPU_PROC_NET_TCP:-/proc/net/tcp}"
 GREETD_CONF="${C2S_GPU_GREETD_CONF:-/etc/greetd/config.toml}"
 ENV_FILE="${C2S_GPU_ENV_FILE:-/etc/environment}"
+SESSION_WRAPPER="${C2S_GPU_SESSION_WRAPPER:-/usr/local/bin/c2s-phosh-session}"
+MESA_G77_LIBDIR="${C2S_GPU_MESA_G77_LIBDIR:-/opt/mesa-g77/lib/aarch64-linux-gnu}"
 DMESG_CMD="${C2S_GPU_DMESG_CMD:-dmesg}"
 PGREP_CMD="${C2S_GPU_PGREP_CMD:-pgrep}"
 RENDER_CMD="${C2S_GPU_RENDER_CMD:-}"
@@ -174,8 +176,8 @@ capture_gpu_power() {
 				rname=$(tr -d '\r\n' < "${r}/name" 2>/dev/null || printf '%s' "${r##*/}")
 				case "${rname}" in
 				*buck1*|*g3d*|*mali*)
-					rstate=$(tr -d '\r\n' < "${r}/state" 2>/dev/null || echo "unknown")
-					ruv=$(tr -d '\r\n' < "${r}/microvolts" 2>/dev/null || echo "unknown")
+					rstate=$([ -r "${r}/state" ] && tr -d '\r\n' < "${r}/state" 2>/dev/null || echo "unknown")
+					ruv=$([ -r "${r}/microvolts" ] && tr -d '\r\n' < "${r}/microvolts" 2>/dev/null || echo "unknown")
 					printf 'regulator.%s=state:%s microvolts:%s\n' "${rname}" "${rstate}" "${ruv}"
 					;;
 				esac
@@ -190,6 +192,17 @@ capture_gpu_power() {
 
 check_pixman_fallback() {
 	local rc=0
+	if [ -r "${GREETD_CONF}" ] \
+	   && grep -q 'c2s-phosh-session' "${GREETD_CONF}" \
+	   && [ -r "${SESSION_WRAPPER}" ] \
+	   && grep -q 'fallback_pixman' "${SESSION_WRAPPER}" \
+	   && grep -q 'WLR_RENDERER=pixman' "${SESSION_WRAPPER}" \
+	   && grep -q 'LIBGL_ALWAYS_SOFTWARE=1' "${SESSION_WRAPPER}" \
+	   && grep -q 'GSK_RENDERER=cairo' "${SESSION_WRAPPER}"; then
+		rec_pass "Automatic Pixman fallback preserved via ${SESSION_WRAPPER} in ${GREETD_CONF}"
+		return 0
+	fi
+
 	if [ -r "${GREETD_CONF}" ]; then
 		if grep -q 'WLR_RENDERER=pixman' "${GREETD_CONF}" \
 		   && grep -q 'LIBGL_ALWAYS_SOFTWARE=1' "${GREETD_CONF}" \
@@ -589,9 +602,17 @@ else
 		RENDER_RC=$?
 	else
 		export -f run_builtin_gbm_gles2 2>/dev/null || true
+		MESA_ENV=""
+		if [ -d "${MESA_G77_LIBDIR}" ]; then
+			MESA_ENV="LD_LIBRARY_PATH=${MESA_G77_LIBDIR} LIBGL_DRIVERS_PATH=${MESA_G77_LIBDIR}/dri GBM_BACKENDS_PATH=${MESA_G77_LIBDIR}/gbm"
+			if [ -f "${MESA_G77_LIBDIR}/../../share/glvnd/egl_vendor.d/50_mesa.json" ]; then
+				MESA_ENV="${MESA_ENV} __EGL_VENDOR_LIBRARY_FILENAMES=${MESA_G77_LIBDIR}/../../share/glvnd/egl_vendor.d/50_mesa.json"
+			fi
+		fi
+		# shellcheck disable=SC2086
 		timeout "${TIMEOUT_SECS}" env -u LIBGL_ALWAYS_SOFTWARE -u WLR_RENDERER -u GSK_RENDERER \
 			PAN_MESA_DEBUG=noafbc DRI_NODE="${DRI_NODE}" PM_WAIT_MS="${PM_WAIT_MS}" \
-			bash -c 'run_builtin_gbm_gles2' > "${RENDER_LOG}" 2>&1
+			${MESA_ENV} bash -c 'run_builtin_gbm_gles2' > "${RENDER_LOG}" 2>&1
 		RENDER_RC=$?
 	fi
 
