@@ -597,7 +597,8 @@ The load-bearing implementation facts, all from the source:
     Line 21: `#define S2MPS19_REG_PMICID 0x00`
   - Samsung PMIC register architecture across all Samsung S2M family PMIC drivers (e.g. `s2mps11`, `s2mps13`, `s2mps14`, `s2mps15`, `s2mps18`, `s2mps19`) places the PMIC ID / revision register at offset `0x00`.
 * **Conclusion**:
-  Offset `0x00` is exact, verified on hardware, and confirmed across both Samsung PMIC register maps and z3s devlog/session records. No change to the offset value is required; documented with full attribution.
+  Offset `0x00` is exact, verified on hardware, and confirmed across both Samsung PMIC register maps and z3s devlog/session records.
+  Specifically, over ACPM SPEEDY (`drivers/mfd/sec-acpm.c`), offset `0x00` must be addressed in `SEC_PMIC_ACPM_ACCESSTYPE_COMMON` (`0x00`, `COMMON_CHIPID`, measured `chipid=0x55` on `mb008`); addressing `SEC_PMIC_ACPM_ACCESSTYPE_PMIC` (`0x01`) offset `0x00` reads `PMIC_INT1` (measured `pmic_int1=0x00`).
 
 ---
 

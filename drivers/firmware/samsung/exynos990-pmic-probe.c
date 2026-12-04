@@ -13,7 +13,8 @@
 #include <linux/platform_device.h>
 
 #define S2MPS19_ACPM_CHAN	2	/* acpm-ipc-channel */
-#define S2MPS19_TYPE_PMIC	0x01	/* PMIC sub-block */
+#define S2MPS19_TYPE_COMMON	0x00	/* COMMON sub-block (CHIPID at 0x00) */
+#define S2MPS19_TYPE_PMIC	0x01	/* PMIC sub-block (INT1 at 0x00) */
 #define S2MPS19_TYPE_RTC	0x02	/* RTC sub-block */
 #define S2MPS19_SPEEDY_CHAN	0	/* main PMIC */
 
@@ -21,13 +22,11 @@
  * S2MPS19 PMIC register definitions.
  *
  * S2MPS19_REG_PMICID (0x00):
- * Verified against z3s bring-up findings (docs/session-findings/SESSION3_FINDINGS.md §3.6):
- * The smoke test reads register 0x00 over ACPM channel 2 (SPEEDY channel 0),
- * logging "ACPMTEST: OK chipid=0x00" / "chipid=0x03" on physical Exynos 990 hardware.
- * In Samsung S2M-series PMICs, register 0x00 (SEC_PMIC_REG_ID / S2MPS19_REG_PMICID)
- * consistently contains the PMIC device identification and revision.
+ * Over ACPM SPEEDY, COMMON sub-block (type 0x00) offset 0x00 is CHIPID,
+ * whereas PMIC sub-block (type 0x01) offset 0x00 is PMIC_INT1.
  */
 #define S2MPS19_REG_PMICID	0x00
+#define S2MPS19_REG_PMIC_INT1	0x00
 #define S2MPS19_REG_LDO2CTRL	0x47	/* vqmmc */
 #define S2MPS19_REG_LDO15CTRL	0x54	/* vmmc */
 #define S2MPS19_REG_RTC_WTSR_SMPL 0x01	/* WTSR_EN=bit6, SMPL_EN=bit7 */
@@ -36,21 +35,26 @@ static int exynos990_pmic_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct acpm_handle *acpm;
-	u8 id = 0, ldo2 = 0, ldo15 = 0, wtsr_smpl = 0;
+	u8 id = 0, int1 = 0, ldo2 = 0, ldo15 = 0, wtsr_smpl = 0;
 	int ret;
 
 	acpm = devm_acpm_get_by_node(dev, dev->parent->of_node);
 	if (IS_ERR(acpm))
 		return dev_err_probe(dev, PTR_ERR(acpm), "ACPMTEST: no acpm handle\n");
 
-	ret = acpm->ops.pmic_ops.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_PMIC,
+	ret = acpm->ops.pmic_ops.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_COMMON,
 					  S2MPS19_REG_PMICID, S2MPS19_SPEEDY_CHAN, &id);
 	if (ret) {
 		dev_err(dev, "ACPMTEST: FAIL chipid read ret=%d\n", ret);
 		return 0;	/* don't fail probe; non-fatal diagnostic */
 	}
 
-	dev_info(dev, "ACPMTEST: OK chipid=0x%02x\n", id);
+	ret = acpm->ops.pmic_ops.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_PMIC,
+					  S2MPS19_REG_PMIC_INT1, S2MPS19_SPEEDY_CHAN, &int1);
+	if (ret)
+		dev_err(dev, "ACPMTEST: FAIL int1 read ret=%d\n", ret);
+
+	dev_info(dev, "ACPMTEST: OK chipid=0x%02x pmic_int1=0x%02x\n", id, int1);
 
 	ret = acpm->ops.pmic_ops.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_PMIC,
 					  S2MPS19_REG_LDO2CTRL, S2MPS19_SPEEDY_CHAN, &ldo2);
