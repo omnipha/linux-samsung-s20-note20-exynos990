@@ -41,6 +41,8 @@
 			height = <3088>;
 			stride = <(1440 * 4)>;
 			format = "a8r8g8b8";
+			clocks = <&cmu_top CLK_GOUT_CMU_DPU>,
+				 <&cmu_top CLK_GOUT_CMU_DPU_BUS>;
 			memory-region = <&cont_splash_mem>;
 		};
 	};
@@ -623,6 +625,13 @@
 		compatible = "maxim,max77705-charger";
 		reg = <0x69>;
 		monitored-battery = <&c2s_battery>;
+	};
+};
+
+&acpm_pmic_regulators {
+	regulators {
+		/* BUCK4M is QCA6390 WiFi on S20; c2s uses BCM4375 + wlan_power GPIO. */
+		/delete-node/ buck4m;
 	};
 };
 
