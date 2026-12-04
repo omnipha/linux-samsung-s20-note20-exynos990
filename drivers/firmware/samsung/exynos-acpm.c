@@ -539,15 +539,27 @@ int acpm_do_xfer(struct acpm_handle *handle, const struct acpm_xfer *xfer)
 		/* Advance TX front. */
 		writel(idx, achan->tx.front);
 
+		if (achan->qlen == 1 && acpm->mbox_intr)
+			writel(BIT(achan->id), acpm->mbox_intr + ACPM_MBOX_INTCR1);
+
 		ret = mbox_send_message(achan->chan, (void *)&msg);
-		if (ret < 0)
+		if (ret < 0) {
+			u32 seqnum = FIELD_GET(ACPM_PROTOCOL_SEQNUM, xfer->txd[0]);
+
+			if (seqnum)
+				clear_bit(seqnum - 1, achan->bitmap_seqnum);
 			return ret;
+		}
 
 		mbox_client_txdone(achan->chan, 0);
-	}
 
-	if (achan->qlen == 1)
-		return acpm_wait_for_singleslot_response(achan, xfer);
+		/*
+		 * Single-slot channels share one TX/RX slot and one INTSR1 ack
+		 * bit, so the wait+clear must remain serialized under tx_lock.
+		 */
+		if (achan->qlen == 1)
+			return acpm_wait_for_singleslot_response(achan, xfer);
+	}
 
 	return acpm_wait_for_message_response(achan, xfer);
 }
