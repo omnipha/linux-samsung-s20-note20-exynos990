@@ -37,6 +37,10 @@
 #define ACPM_POLL_TIMEOUT_US		(100 * USEC_PER_MSEC)
 #define ACPM_TX_TIMEOUT_US		500000
 
+/* AP2APM mailbox RX-direction (group 1) interrupt regs, mailbox-base relative. */
+#define ACPM_MBOX_INTCR1		0x20
+#define ACPM_MBOX_INTSR1		0x28
+
 #define ACPM_GS101_INITDATA_BASE	0xa000
 
 /**
@@ -168,6 +172,7 @@ struct acpm_chan {
 struct acpm_info {
 	struct acpm_shmem __iomem *shmem;
 	void __iomem *sram_base;
+	void __iomem *mbox_intr;
 	struct acpm_chan *chans;
 	struct device *dev;
 	struct acpm_handle handle;
@@ -404,6 +409,34 @@ static int acpm_wait_for_message_response(struct acpm_chan *achan,
 }
 
 /**
+ * acpm_wait_for_singleslot_response() - complete a single-slot (qlen == 1)
+ * channel such as Exynos 990 CPU DVFS.
+ */
+static int acpm_wait_for_singleslot_response(struct acpm_chan *achan,
+					     const struct acpm_xfer *xfer)
+{
+	struct acpm_info *acpm = achan->acpm;
+	u32 seqnum = FIELD_GET(ACPM_PROTOCOL_SEQNUM, xfer->txd[0]);
+	u32 val;
+	int ret;
+
+	if (!acpm->mbox_intr) {
+		clear_bit(seqnum - 1, achan->bitmap_seqnum);
+		return -ENODEV;
+	}
+
+	ret = readl_poll_timeout(acpm->mbox_intr + ACPM_MBOX_INTSR1, val,
+				 val & BIT(achan->id), 20, ACPM_POLL_TIMEOUT_US);
+	if (!ret && xfer->rxcnt && xfer->rxd)
+		__ioread32_copy(xfer->rxd, achan->rx.base, xfer->rxcnt);
+
+	writel(BIT(achan->id), acpm->mbox_intr + ACPM_MBOX_INTCR1);
+	clear_bit(seqnum - 1, achan->bitmap_seqnum);
+
+	return ret;
+}
+
+/**
  * acpm_do_xfer() - do one transfer.
  * @handle:	pointer to the acpm handle.
  * @xfer:	transfer to initiate and wait for response.
@@ -428,10 +461,10 @@ int acpm_do_xfer(struct acpm_handle *handle, const struct acpm_xfer *xfer)
 	    (xfer->rxcnt * sizeof(*xfer->rxd) > achan->mlen))
 		return -EINVAL;
 
-	if (!achan->poll_completion) {
-		dev_err(achan->acpm->dev, "Interrupt mode not supported\n");
-		return -EOPNOTSUPP;
-	}
+	if (!achan->poll_completion)
+		dev_dbg(achan->acpm->dev,
+			"polling interrupt-mode ACPM channel %u\n",
+			xfer->acpm_chan_id);
 
 	msg.chan_id = xfer->acpm_chan_id;
 	msg.chan_type = EXYNOS_MBOX_CHAN_TYPE_DOORBELL;
@@ -440,9 +473,11 @@ int acpm_do_xfer(struct acpm_handle *handle, const struct acpm_xfer *xfer)
 		tx_front = readl(achan->tx.front);
 		idx = (tx_front + 1) % achan->qlen;
 
-		ret = acpm_wait_for_queue_slots(achan, idx);
-		if (ret)
-			return ret;
+		if (achan->qlen > 1) {
+			ret = acpm_wait_for_queue_slots(achan, idx);
+			if (ret)
+				return ret;
+		}
 
 		acpm_prepare_xfer(achan, xfer);
 
@@ -459,6 +494,9 @@ int acpm_do_xfer(struct acpm_handle *handle, const struct acpm_xfer *xfer)
 
 		mbox_client_txdone(achan->chan, 0);
 	}
+
+	if (achan->qlen == 1)
+		return acpm_wait_for_singleslot_response(achan, xfer);
 
 	return acpm_wait_for_message_response(achan, xfer);
 }
@@ -646,6 +684,20 @@ static int acpm_probe(struct platform_device *pdev)
 
 	acpm->shmem = acpm->sram_base + match_data->initdata_base;
 	acpm->dev = dev;
+
+	{
+		struct device_node *mbox_np =
+			of_parse_phandle(dev->of_node, "mboxes", 0);
+		struct resource mbox_res;
+
+		if (mbox_np) {
+			if (of_address_to_resource(mbox_np, 0, &mbox_res) == 0)
+				acpm->mbox_intr = devm_ioremap(dev,
+							       mbox_res.start,
+							       resource_size(&mbox_res));
+			of_node_put(mbox_np);
+		}
+	}
 
 	ret = acpm_channels_init(acpm);
 	if (ret)
