@@ -178,6 +178,10 @@ CONFIG_SERIAL_DEV_CTRL_TTYPORT=y
 CONFIG_BT=y
 CONFIG_BT_HCIUART=y
 CONFIG_BT_HCIUART_BCM=y
+CONFIG_SOUND=y
+CONFIG_SND=y
+CONFIG_SND_SOC=y
+CONFIG_SND_SOC_CS35L41_I2C=y
 
 # Minimal USB baseline: CONFIG_C2S_DIAG is deliberately NOT enabled here.
 # The diagnostic candidate writes milestone markers (M1/MMU-off, M2/MMU-on)

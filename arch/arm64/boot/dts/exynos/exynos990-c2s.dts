@@ -477,6 +477,10 @@
 	/delete-property/ compatible;
 };
 
+&hsi2c_31 {
+	/delete-property/ compatible;
+};
+
 &pcie_0 {
 	/delete-property/ compatible;
 };
@@ -589,6 +593,49 @@
 		device-wakeup-gpios = <&gpg1 1 GPIO_ACTIVE_HIGH>;
 		host-wakeup-gpios = <&gpa2 3 GPIO_ACTIVE_HIGH>;
 		max-speed = <3000000>;
+	};
+};
+
+/*
+ * Dual CS35L41 speaker amplifiers on hsi2c@10680000 (issue #15).
+ * Reset GPIOs (gpb2-5 right @0x40, gpb2-4 left @0x41), boost-peak-milliamp
+ * (4100 mA), gpio2 config, and right-channel flag match stock c2s DTBO;
+ * boost inductor/cap and fixed VA/VP supply stubs match z3s reference.
+ */
+&amp_usi {
+	status = "okay";
+};
+
+&amp_i2c {
+	status = "okay";
+
+	cs35l41_r: cs35l41@40 {
+		#sound-dai-cells = <1>;
+		compatible = "cirrus,cs35l41";
+		reg = <0x40>;
+		reset-gpios = <&gpb2 5 0>;
+		VA-supply = <&amp_va>;
+		VP-supply = <&amp_vp>;
+		cirrus,boost-peak-milliamp = <4100>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-cap-microfarad = <4>;
+		cirrus,gpio2-src-select = <0x4>;
+		cirrus,gpio2-output-enable;
+		cirrus,right-channel-amp;
+	};
+
+	cs35l41_l: cs35l41@41 {
+		#sound-dai-cells = <1>;
+		compatible = "cirrus,cs35l41";
+		reg = <0x41>;
+		reset-gpios = <&gpb2 4 0>;
+		VA-supply = <&amp_va>;
+		VP-supply = <&amp_vp>;
+		cirrus,boost-peak-milliamp = <4100>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-cap-microfarad = <4>;
+		cirrus,gpio2-src-select = <0x4>;
+		cirrus,gpio2-output-enable;
 	};
 };
 
