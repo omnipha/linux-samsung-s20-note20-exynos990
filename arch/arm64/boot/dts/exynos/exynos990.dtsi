@@ -574,6 +574,14 @@
 				     "samsung,exynos7-pmu", "syscon";
 			reg = <0x15860000 0x10000>;
 
+			poweroff: syscon-poweroff {
+				compatible = "syscon-poweroff";
+				regmap = <&pmu_system_controller>;
+				offset = <0x030c>; /* PS_HOLD_CONTROL */
+				mask = <0x100>;    /* PS_HOLD_EN bit8 */
+				value = <0x0>;     /* drive PS_HOLD low */
+			};
+
 			reboot: syscon-reboot {
 				compatible = "syscon-reboot";
 				regmap = <&pmu_system_controller>;

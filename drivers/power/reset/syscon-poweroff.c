@@ -79,7 +79,7 @@ static int syscon_poweroff_probe(struct platform_device *pdev)
 
 	return devm_register_sys_off_handler(&pdev->dev,
 					     SYS_OFF_MODE_POWER_OFF,
-					     SYS_OFF_PRIO_DEFAULT,
+					     SYS_OFF_PRIO_HIGH, /* win over PSCI SYSTEM_OFF while yielding to FIRMWARE prep */
 					     syscon_poweroff, data);
 }
 

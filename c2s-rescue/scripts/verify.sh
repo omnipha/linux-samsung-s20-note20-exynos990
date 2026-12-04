@@ -71,6 +71,7 @@ for s in ARCH_EXYNOS USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_RNDIS
          IKCONFIG IKCONFIG_PROC PRINTK_TIME \
          SCSI BLK_DEV_SD SCSI_UFSHCD SCSI_UFSHCD_PLATFORM SCSI_UFS_EXYNOS \
          PHY_SAMSUNG_UFS EFI_PARTITION PARTITION_ADVANCED POWER_RESET \
+         POWER_RESET_SYSCON POWER_RESET_SYSCON_POWEROFF \
          REBOOT_MODE SYSCON_REBOOT_MODE \
          MAILBOX EXYNOS_MBOX EXYNOS_ACPM_PROTOCOL REGULATOR_S2MPS19_ACPM \
          CPU_FREQ CPU_FREQ_GOV_SCHEDUTIL CPU_FREQ_DEFAULT_GOV_SCHEDUTIL \
@@ -190,6 +191,17 @@ if printf '%s\n' "${_neg_dvfs_out}" | grep -q "FAIL: CONFIG_ARM_EXYNOS990_ACPM_C
 	ok "CONFIG_ARM_EXYNOS990_ACPM_CPUFREQ negative control: unset symbol is rejected (gate is sensitive)"
 else
 	bad "CONFIG_ARM_EXYNOS990_ACPM_CPUFREQ negative control failed: ${_neg_dvfs_out}"
+fi
+# Negative control for CONFIG_POWER_RESET_SYSCON_POWEROFF gate (issue #14):
+_neg_poff_cfg=$(mktemp)
+grep -v "^CONFIG_POWER_RESET_SYSCON_POWEROFF=" "${CONFIG}" > "${_neg_poff_cfg}"
+echo "# CONFIG_POWER_RESET_SYSCON_POWEROFF is not set" >> "${_neg_poff_cfg}"
+_neg_poff_out=$(CONFIG="${_neg_poff_cfg}" require_cfg POWER_RESET_SYSCON_POWEROFF y)
+rm -f "${_neg_poff_cfg}"
+if printf '%s\n' "${_neg_poff_out}" | grep -q "FAIL: CONFIG_POWER_RESET_SYSCON_POWEROFF"; then
+	ok "CONFIG_POWER_RESET_SYSCON_POWEROFF negative control: unset symbol is rejected (gate is sensitive)"
+else
+	bad "CONFIG_POWER_RESET_SYSCON_POWEROFF negative control failed: ${_neg_poff_out}"
 fi
 # Negative control for CONFIG_REGULATOR_S2DOS05 gate:
 _neg_s2dos05_cfg=$(mktemp)
@@ -3173,6 +3185,49 @@ else
 	ok "DT ACPM DVFS negative control: missing capacity-dmips-mhz is rejected (gate is sensitive)"
 fi
 rm -f "${_neg_dvfs_dts}" "${_neg_dvfs_dtb}"
+_check_syscon_poweroff() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+nodes = {n.path: n for n in root.walk()}
+po = nodes.get('/soc@0/system-controller@15860000/syscon-poweroff')
+if not po:
+    print('missing syscon-poweroff')
+    sys.exit(1)
+if fdt.s(po.prop('compatible')) != 'syscon-poweroff':
+    print('compatible != syscon-poweroff')
+    sys.exit(1)
+if fdt.cells(po.prop('offset')) != [0x30c]:
+    print('offset != <0x30c>')
+    sys.exit(1)
+if fdt.cells(po.prop('mask')) != [0x100]:
+    print('mask != <0x100>')
+    sys.exit(1)
+if fdt.cells(po.prop('value')) != [0x0]:
+    print('value != <0x0>')
+    sys.exit(1)
+print('OK syscon-poweroff (PS_HOLD 0x030c mask 0x100 val 0x0)')
+PYEOF
+}
+_po_dt_out=$(_check_syscon_poweroff "${DTB}" 2>&1) && \
+	ok "DT syscon-poweroff gate (issue #14): ${_po_dt_out}" || \
+	bad "DT syscon-poweroff gate (issue #14) failed: ${_po_dt_out}"
+_neg_po_dts=$(mktemp)
+_neg_po_dtb=$(mktemp)
+sed 's/offset = <0x30c>;/offset = <0xdead>;/' "${DTB_TXT}" > "${_neg_po_dts}"
+dtc -I dts -O dtb -o "${_neg_po_dtb}" "${_neg_po_dts}" 2>/dev/null
+if _check_syscon_poweroff "${_neg_po_dtb}" >/dev/null 2>&1; then
+	bad "DT syscon-poweroff negative control failed: wrong PS_HOLD offset was not rejected"
+else
+	ok "DT syscon-poweroff negative control: wrong PS_HOLD offset is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_po_dts}" "${_neg_po_dtb}"
+check "syscon-poweroff priority wins over PSCI default (SYS_OFF_PRIO_HIGH)" \
+	grep -q "SYS_OFF_PRIO_HIGH" "${REPO_DIR}/drivers/power/reset/syscon-poweroff.c"
+check "ACPM power-off prepares WTSR/SMPL + STOP before syscon-poweroff (SYS_OFF_PRIO_FIRMWARE)" \
+	bash -c "grep -q 'SYS_OFF_PRIO_FIRMWARE' '${REPO_DIR}/drivers/firmware/samsung/exynos-acpm.c' && grep -q 's2mps19_disable_wtsr_smpl' '${REPO_DIR}/drivers/firmware/samsung/exynos-acpm.c'"
 check "s2dos05 pmic present" \
 	grep -q "samsung,s2dos05" "${DTB_TXT}"
 check "touchscreen s6sy761 present" \
