@@ -784,6 +784,14 @@
 			};
 		};
 
+		pd_aud: power-domain@15861900 {
+			compatible = "samsung,exynos990-pd";
+			reg = <0x15861900 0x20>;
+			samsung,need-smc = <0x18e10204>;
+			#power-domain-cells = <0>;
+			label = "AUD";
+		};
+
 		pd_g3d: power-domain@15862200 {
 			compatible = "samsung,exynos990-pd";
 			reg = <0x15862200 0x20>;
@@ -806,6 +814,17 @@
 			clock-names = "core";
 			power-domains = <&pd_g3d>;
 			status = "okay";
+		};
+
+		cmu_aud: clock-controller@18c00000 {
+			compatible = "samsung,exynos990-cmu-aud";
+			reg = <0x18c00000 0x8000>;
+			#clock-cells = <1>;
+
+			clocks = <&oscclk>, <&cmu_top CLK_DOUT_CMU_AUD_CPU>;
+			clock-names = "oscclk", "dout_aud_cpu";
+
+			power-domains = <&pd_aud>;
 		};
 	};
 

@@ -22,6 +22,7 @@
 #define CLKS_NR_PERIC0 (CLK_GOUT_PERIC0_SYSREG_PCLK + 1)
 #define CLKS_NR_PERIC1 (CLK_GOUT_PERIC1_XIU_P_ACLK + 1)
 #define CLKS_NR_PERIS (CLK_GOUT_PERIS_OTP_CON_TOP_OSCCLK + 1)
+#define CLKS_NR_AUD (CLK_GOUT_AUD_CMU_PCLK + 1)
 
 /* ---- CMU_TOP ------------------------------------------------------------- */
 
@@ -1025,7 +1026,7 @@ static const struct samsung_gate_clock top_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_CMU_APM_BUS, "gout_cmu_apm_bus", "mout_cmu_apm_bus",
 	     CLK_CON_GAT_GATE_CLKCMU_APM_BUS, 21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_CMU_AUD_CPU, "gout_cmu_aud_cpu", "mout_cmu_aud_cpu",
-	     CLK_CON_GAT_GATE_CLKCMU_AUD_CPU, 21, 0, 0),
+	     CLK_CON_GAT_GATE_CLKCMU_AUD_CPU, 21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_CMU_BUS0_BUS, "gout_cmu_bus0_bus", "mout_cmu_bus0_bus",
 	     CLK_CON_GAT_GATE_CLKCMU_BUS0_BUS, 21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_CMU_BUS1_BUS, "gout_cmu_bus1_bus", "mout_cmu_bus1_bus",
@@ -1048,7 +1049,7 @@ static const struct samsung_gate_clock top_gate_clks[] __initconst = {
 	     CLK_CON_GAT_GATE_CLKCMU_CORE_BUS, 21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_CMU_CPUCL0_DBG_BUS, "gout_cmu_cpucl0_dbg_bus",
 	     "mout_cmu_cpucl0_dbg_bus", CLK_CON_GAT_GATE_CLKCMU_CPUCL0_DBG_BUS,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_CMU_CPUCL0_SWITCH, "gout_cmu_cpucl0_switch",
 	     "mout_cmu_cpucl0_switch", CLK_CON_GAT_GATE_CLKCMU_CPUCL0_SWITCH,
 	     21, CLK_IGNORE_UNUSED, 0),
@@ -1067,9 +1068,9 @@ static const struct samsung_gate_clock top_gate_clks[] __initconst = {
 	     "mout_cmu_csis_ois_mcu", CLK_CON_GAT_GATE_CLKCMU_CSIS_OIS_MCU,
 	     21, 0, 0),
 	GATE(CLK_GOUT_CMU_DNC_BUS, "gout_cmu_dnc_bus", "mout_cmu_dnc_bus",
-	     CLK_CON_GAT_GATE_CLKCMU_DNC_BUS, 21, 0, 0),
+	     CLK_CON_GAT_GATE_CLKCMU_DNC_BUS, 21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_CMU_DNC_BUSM, "gout_cmu_dnc_busm", "mout_cmu_dnc_busm",
-	     CLK_CON_GAT_GATE_CLKCMU_DNC_BUSM, 21, 0, 0),
+	     CLK_CON_GAT_GATE_CLKCMU_DNC_BUSM, 21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_CMU_DNS_BUS, "gout_cmu_dns_bus", "mout_cmu_dns_bus",
 	     CLK_CON_GAT_GATE_CLKCMU_DNS_BUS, 21, 0, 0),
 	GATE(CLK_GOUT_CMU_DPU, "gout_cmu_dpu", "mout_cmu_dpu",
@@ -1084,9 +1085,9 @@ static const struct samsung_gate_clock top_gate_clks[] __initconst = {
 	     CLK_CON_GAT_GATE_CLKCMU_G2D_MSCL, 21, 0, 0),
 	GATE(CLK_GOUT_CMU_G3D_SWITCH, "gout_cmu_g3d_switch",
 	     "fout_shared2_pll", CLK_CON_GAT_GATE_CLKCMU_G3D_SWITCH,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_CMU_HPM, "gout_cmu_hpm", "mout_cmu_hpm",
-	     CLK_CON_GAT_GATE_CLKCMU_HPM, 21, 0, 0),
+	     CLK_CON_GAT_GATE_CLKCMU_HPM, 21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_CMU_HSI0_BUS, "gout_cmu_hsi0_bus",
 	     "mout_cmu_hsi0_bus", CLK_CON_GAT_GATE_CLKCMU_HSI0_BUS, 21, 0, 0),
 	GATE(CLK_GOUT_CMU_HSI0_DPGTC, "gout_cmu_hsi0_dpgtc",
@@ -1131,7 +1132,7 @@ static const struct samsung_gate_clock top_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_CMU_MFC0_WFD, "gout_cmu_mfc0_wfd", "mout_cmu_mfc0_wfd",
 	     CLK_CON_GAT_GATE_CLKCMU_MFC0_WFD, 21, 0, 0),
 	GATE(CLK_GOUT_CMU_MIF_BUSP, "gout_cmu_mif_busp", "mout_cmu_mif_busp",
-	     CLK_CON_GAT_GATE_CLKCMU_MIF_BUSP, 21, 0, 0),
+	     CLK_CON_GAT_GATE_CLKCMU_MIF_BUSP, 21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_CMU_NPU_BUS, "gout_cmu_npu_bus", "mout_cmu_npu_bus",
 	     CLK_CON_GAT_GATE_CLKCMU_NPU_BUS, 21, 0, 0),
 	GATE(CLK_GOUT_CMU_PERIC0_BUS, "gout_cmu_peric0_bus",
@@ -1150,7 +1151,7 @@ static const struct samsung_gate_clock top_gate_clks[] __initconst = {
 	     "mout_cmu_peris_bus", CLK_CON_GAT_GATE_CLKCMU_PERIS_BUS,
 	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_CMU_SSP_BUS, "gout_cmu_ssp_bus", "mout_cmu_ssp_bus",
-	     CLK_CON_GAT_GATE_CLKCMU_SSP_BUS, 21, 0, 0),
+	     CLK_CON_GAT_GATE_CLKCMU_SSP_BUS, 21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_CMU_TNR_BUS, "gout_cmu_tnr_bus", "mout_cmu_tnr_bus",
 	     CLK_CON_GAT_GATE_CLKCMU_TNR_BUS, 21, 0, 0),
 	GATE(CLK_GOUT_CMU_VRA_BUS, "gout_cmu_vra_bus", "mout_cmu_vra_bus",
@@ -1270,7 +1271,7 @@ static const struct samsung_gate_clock hsi0_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_HSI0_D_TZPC_HSI0_PCLK,
 	     "gout_hsi0_d_tzpc_hsi0_pclk", "mout_hsi0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_D_TZPC_HSI0_IPCLKPORT_PCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_HSI0_LHM_AXI_P_HSI0_CLK,
 	     "gout_hsi0_lhm_axi_p_hsi0_clk", "mout_hsi0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_LHM_AXI_P_HSI0_IPCLKPORT_I_CLK,
@@ -1278,15 +1279,15 @@ static const struct samsung_gate_clock hsi0_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_HSI0_PPMU_HSI0_BUS1_ACLK,
 	     "gout_hsi0_ppmu_hsi0_bus1_aclk", "mout_hsi0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_PPMU_HSI0_BUS1_IPCLKPORT_ACLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_HSI0_PPMU_HSI0_BUS1_PCLK,
 	     "gout_hsi0_ppmu_hsi0_bus1_pclk", "mout_hsi0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_PPMU_HSI0_BUS1_IPCLKPORT_PCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_HSI0_CLK_HSI0_BUS_CLK,
 	     "gout_hsi0_clk_hsi0_bus_clk", "mout_hsi0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_RSTNSYNC_CLK_HSI0_BUS_IPCLKPORT_CLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_HSI0_SYSMMU_USB_CLK_S2,
 	     "gout_hsi0_sysmmu_usb_clk_s2", "mout_hsi0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_SYSMMU_USB_IPCLKPORT_CLK_S2,
@@ -1294,7 +1295,7 @@ static const struct samsung_gate_clock hsi0_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_HSI0_SYSREG_HSI0_PCLK,
 	     "gout_hsi0_sysreg_hsi0_pclk", "mout_hsi0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_SYSREG_HSI0_IPCLKPORT_PCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_HSI0_USB31DRD_ACLK_PHYCTRL,
 	     "gout_hsi0_usb31drd_aclk_phyctrl", "mout_hsi0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB31DRD_IPCLKPORT_ACLK_PHYCTRL,
@@ -1313,21 +1314,21 @@ static const struct samsung_gate_clock hsi0_gate_clks[] __initconst = {
 	     "gout_hsi0_usb31drd_usbdpphy_ref_soc_pll",
 	     "mout_hsi0_usbdp_debug_user",
 	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB31DRD_IPCLKPORT_I_USBDPPHY_REF_SOC_PLL,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_HSI0_USB31DRD_USBDPPHY_SCL_APB,
 	     "gout_hsi0_usb31drd_ipclkport_i_usbdpphy_scl_apb_pclk",
 	     "mout_hsi0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB31DRD_IPCLKPORT_I_USBDPPHY_SCL_APB_PCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_HSI0_USB31DRD_USBPCS_APB_CLK,
 	     "gout_hsi0_usb31drd_usbpcs_apb_clk",
 	     "mout_hsi0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_USB31DRD_IPCLKPORT_I_USBPCS_APB_CLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_HSI0_VGEN_LITE_HSI0_CLK,
 	     "gout_hsi0_vgen_lite_ipclkport_clk", "mout_hsi0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_VGEN_LITE_HSI0_IPCLKPORT_CLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_HSI0_CMU_HSI0_PCLK,
 	     "gout_hsi0_cmu_hsi0_pclk", "mout_hsi0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_HSI0_UID_HSI0_CMU_HSI0_IPCLKPORT_PCLK,
@@ -1656,7 +1657,7 @@ static const struct samsung_gate_clock peric0_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_PERIC0_D_TZPC_PCLK, "gout_peric0_d_tpzc_pclk",
 	     "mout_peric0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIC0_UID_D_TZPC_PERIC0_IPCLKPORT_PCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIC0_GPIO_PCLK, "gout_peric0_gpio_pclk",
 	     "mout_peric0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIC0_UID_GPIO_PERIC0_IPCLKPORT_PCLK,
@@ -1824,7 +1825,7 @@ static const struct samsung_gate_clock peric0_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_PERIC0_BUSP_CLK, "gout_peric0_busp_clk",
 	     "mout_peric0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIC0_UID_RSTNSYNC_CLK_PERIC0_BUSP_IPCLKPORT_CLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIC0_UART_DBG_CLK, "gout_peric0_uart_dbg_clk",
 	     "dout_peric0_uart_dbg",
 	     CLK_CON_GAT_GOUT_BLK_PERIC0_UID_RSTNSYNC_CLK_PERIC0_UART_DBG_IPCLKPORT_CLK,
@@ -1872,7 +1873,7 @@ static const struct samsung_gate_clock peric0_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_PERIC0_SYSREG_PCLK, "gout_peric0_sysreg_pclk",
 	     "mout_peric0_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIC0_UID_SYSREG_PERIC0_IPCLKPORT_PCLK,
-	     21, 0, 0)
+	     21, CLK_IGNORE_UNUSED, 0)
 };
 
 static const struct samsung_cmu_info peric0_cmu_info __initconst = {
@@ -2233,7 +2234,7 @@ static const struct samsung_gate_clock peric1_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_PERIC1_D_TZPC_PCLK, "gout_peric1_d_tzpc_pclk",
 	     "mout_peric1_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIC1_UID_D_TZPC_PERIC1_IPCLKPORT_PCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIC1_GPIO_PCLK, "gout_peric1_gpio_pclk",
 	     "mout_peric1_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIC1_UID_GPIO_PERIC1_IPCLKPORT_PCLK,
@@ -2417,7 +2418,7 @@ static const struct samsung_gate_clock peric1_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_PERIC1_BUSP_CLK, "gout_peric1_busp_clk",
 	     "mout_peric1_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIC1_UID_RSTNSYNC_CLK_PERIC1_BUSP_IPCLKPORT_CLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIC1_OSCCLK_CLK, "gout_peric1_oscclk_clk",
 	     "oscclk",
 	     CLK_CON_GAT_GOUT_BLK_PERIC1_UID_RSTNSYNC_CLK_PERIC1_OSCCLK_IPCLKPORT_CLK,
@@ -2461,7 +2462,7 @@ static const struct samsung_gate_clock peric1_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_PERIC1_SYSREG_PCLK, "gout_peric1_sysreg_pclk",
 	     "mout_peric1_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIC1_UID_SYSREG_PERIC1_IPCLKPORT_PCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIC1_USI16_I3C_PCLK, "gout_peric1_usi16_i3c_pclk",
 	     "mout_peric1_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIC1_UID_USI16_I3C_IPCLKPORT_I_PCLK,
@@ -2587,7 +2588,7 @@ static const struct samsung_gate_clock peris_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_PERIS_SYSREG_PERIS_PCLK,
 	     "gout_peris_sysreg_peris_pclk", "mout_peris_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIS_UID_SYSREG_PERIS_IPCLKPORT_PCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIS_WDT_CLUSTER2_PCLK,
 	     "gout_peris_wdt_cluster2_pclk", "mout_peris_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIS_UID_WDT_CLUSTER2_IPCLKPORT_PCLK,
@@ -2603,15 +2604,15 @@ static const struct samsung_gate_clock peris_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_PERIS_CLK_PERIS_BUSP_CLK,
 	     "gout_peris_clk_peris_busp_clk", "mout_peris_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIS_UID_RSTNSYNC_CLK_PERIS_BUSP_IPCLKPORT_CLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIS_CLK_PERIS_OSCCLK_CLK,
 	     "gout_peris_clk_peris_oscclk_clk", "mout_peris_bus_user",
 	     CLK_CON_GAT_CLK_BLK_PERIS_UID_RSTNSYNC_CLK_PERIS_OSCCLK_IPCLKPORT_CLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIS_CLK_PERIS_GIC_CLK,
 	     "gout_peris_clk_peris_gic_clk", "mout_peris_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIS_UID_RSTNSYNC_CLK_PERIS_GIC_IPCLKPORT_CLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIS_AD_AXI_P_PERIS_ACLKM,
 	     "gout_peris_ad_axi_p_peris_aclkm", "mout_peris_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIS_UID_AD_AXI_P_PERIS_IPCLKPORT_ACLKM,
@@ -2619,7 +2620,7 @@ static const struct samsung_gate_clock peris_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_PERIS_OTP_CON_BIRA_PCLK,
 	     "gout_peris_otp_con_bira_pclk", "mout_peris_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIS_UID_OTP_CON_BIRA_IPCLKPORT_PCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIS_GIC_CLK,
 	     "gout_peris_gic_clk", "mout_peris_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIS_UID_GIC_IPCLKPORT_CLK,
@@ -2635,23 +2636,23 @@ static const struct samsung_gate_clock peris_gate_clks[] __initconst = {
 	GATE(CLK_GOUT_PERIS_OTP_CON_TOP_PCLK,
 	     "gout_peris_otp_con_top_pclk", "mout_peris_clk_peris_gic",
 	     CLK_CON_GAT_GOUT_BLK_PERIS_UID_OTP_CON_TOP_IPCLKPORT_PCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIS_D_TZPC_PERIS_PCLK,
 	     "gout_peris_d_tzpc_peris_pclk", "mout_peris_bus_user",
 	     CLK_CON_GAT_GOUT_BLK_PERIS_UID_D_TZPC_PERIS_IPCLKPORT_PCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIS_TMU_TOP_PCLK,
 	     "gout_peris_tmu_top_pclk", "mout_peris_clk_peris_gic",
 	     CLK_CON_GAT_GOUT_BLK_PERIS_UID_TMU_TOP_IPCLKPORT_PCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIS_OTP_CON_BIRA_OSCCLK,
 	     "gout_peris_otp_con_bira_oscclk", "oscclk",
 	     CLK_CON_GAT_CLK_BLK_PERIS_UID_OTP_CON_BIRA_IPCLKPORT_I_OSCCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_PERIS_OTP_CON_TOP_OSCCLK,
 	     "gout_peris_otp_con_top_oscclk", "oscclk",
 	     CLK_CON_GAT_CLK_BLK_PERIS_UID_OTP_CON_TOP_IPCLKPORT_I_OSCCLK,
-	     21, 0, 0),
+	     21, CLK_IGNORE_UNUSED, 0),
 };
 
 static const struct samsung_cmu_info peris_cmu_info __initconst = {
@@ -2672,6 +2673,122 @@ static void __init exynos990_cmu_peris_init(struct device_node *np)
 /* Register CMU_PERIS early, as it's a dependency for the MCT. */
 CLK_OF_DECLARE(exynos990_cmu_peris, "samsung,exynos990-cmu-peris",
 	       exynos990_cmu_peris_init);
+
+/* ---- CMU_AUD (from z3s reference) ------------------------------------- */
+
+#define PLL_LOCKTIME_PLL_AUD0					0x0000
+#define PLL_LOCKTIME_PLL_AUD1					0x0004
+#define PLL_CON3_PLL_AUD0					0x010c
+#define PLL_CON3_PLL_AUD1					0x014c
+#define PLL_CON0_MUX_CLKCMU_AUD_CPU_USER			0x0600
+#define CLK_CON_MUX_MUX_CLK_AUD_CNT				0x1000
+#define CLK_CON_MUX_MUX_CLK_AUD_CPU				0x1004
+#define CLK_CON_MUX_MUX_CLK_AUD_UAIF3				0x1018
+#define CLK_CON_DIV_DIV_CLK_AUD_AUDIF				0x1800
+#define CLK_CON_DIV_DIV_CLK_AUD_BUS				0x1804
+#define CLK_CON_DIV_DIV_CLK_AUD_BUSP				0x1808
+#define CLK_CON_DIV_DIV_CLK_AUD_CNT				0x180c
+#define CLK_CON_DIV_DIV_CLK_AUD_PLL				0x1824
+#define CLK_CON_DIV_DIV_CLK_AUD_UAIF3				0x1838
+#define CLK_CON_GAT_AUD_CMU_PCLK				0x2008
+#define CLK_CON_GAT_ABOX_ACLK					0x2010
+#define CLK_CON_GAT_ABOX_BCLK_CNT				0x2018
+#define CLK_CON_GAT_ABOX_BCLK_UAIF3				0x202c
+#define CLK_CON_GAT_SMMU_AUD_S1					0x20b4
+#define CLK_CON_GAT_SYSREG_AUD_PCLK				0x20bc
+
+static const unsigned long aud_clk_regs[] __initconst = {
+	PLL_LOCKTIME_PLL_AUD0,
+	PLL_LOCKTIME_PLL_AUD1,
+	PLL_CON3_PLL_AUD0,
+	PLL_CON3_PLL_AUD1,
+	PLL_CON0_MUX_CLKCMU_AUD_CPU_USER,
+	CLK_CON_MUX_MUX_CLK_AUD_CNT,
+	CLK_CON_MUX_MUX_CLK_AUD_CPU,
+	CLK_CON_MUX_MUX_CLK_AUD_UAIF3,
+	CLK_CON_DIV_DIV_CLK_AUD_AUDIF,
+	CLK_CON_DIV_DIV_CLK_AUD_BUS,
+	CLK_CON_DIV_DIV_CLK_AUD_BUSP,
+	CLK_CON_DIV_DIV_CLK_AUD_CNT,
+	CLK_CON_DIV_DIV_CLK_AUD_PLL,
+	CLK_CON_DIV_DIV_CLK_AUD_UAIF3,
+	CLK_CON_GAT_AUD_CMU_PCLK,
+	CLK_CON_GAT_ABOX_ACLK,
+	CLK_CON_GAT_ABOX_BCLK_CNT,
+	CLK_CON_GAT_ABOX_BCLK_UAIF3,
+	CLK_CON_GAT_SMMU_AUD_S1,
+	CLK_CON_GAT_SYSREG_AUD_PCLK,
+};
+
+static const struct samsung_pll_clock aud_pll_clks[] __initconst = {
+	PLL(pll_0732x, CLK_FOUT_AUD0_PLL, "fout_aud0_pll", "oscclk",
+	    PLL_LOCKTIME_PLL_AUD0, PLL_CON3_PLL_AUD0, NULL),
+	PLL(pll_0732x, CLK_FOUT_AUD1_PLL, "fout_aud1_pll", "oscclk",
+	    PLL_LOCKTIME_PLL_AUD1, PLL_CON3_PLL_AUD1, NULL),
+};
+
+PNAME(mout_aud_cpu_user_p) = { "oscclk", "dout_cmu_aud_cpu" };
+PNAME(mout_aud_cpu_p) = { "dout_aud_pll", "mout_aud_cpu_user" };
+PNAME(mout_aud_uaif3_p) = { "dout_aud_audif", "ioclk_audiocdclk3",
+			    "fout_aud1_pll", "oscclk" };
+PNAME(mout_aud_cnt_p) = { "dout_aud_audif", "fout_aud1_pll" };
+
+static const struct samsung_mux_clock aud_mux_clks[] __initconst = {
+	MUX(CLK_MOUT_AUD_CPU_USER, "mout_aud_cpu_user", mout_aud_cpu_user_p,
+	    PLL_CON0_MUX_CLKCMU_AUD_CPU_USER, 4, 1),
+	MUX(CLK_MOUT_AUD_CPU, "mout_aud_cpu", mout_aud_cpu_p,
+	    CLK_CON_MUX_MUX_CLK_AUD_CPU, 0, 1),
+	MUX(CLK_MOUT_AUD_UAIF3, "mout_aud_uaif3", mout_aud_uaif3_p,
+	    CLK_CON_MUX_MUX_CLK_AUD_UAIF3, 0, 2),
+	MUX(CLK_MOUT_AUD_CNT, "mout_aud_cnt", mout_aud_cnt_p,
+	    CLK_CON_MUX_MUX_CLK_AUD_CNT, 0, 1),
+};
+
+static const struct samsung_div_clock aud_div_clks[] __initconst = {
+	DIV(CLK_DOUT_AUD_PLL, "dout_aud_pll", "fout_aud0_pll",
+	    CLK_CON_DIV_DIV_CLK_AUD_PLL, 0, 4),
+	DIV(CLK_DOUT_AUD_AUDIF, "dout_aud_audif", "fout_aud0_pll",
+	    CLK_CON_DIV_DIV_CLK_AUD_AUDIF, 0, 9),
+	DIV(CLK_DOUT_AUD_BUS, "dout_aud_bus", "fout_aud0_pll",
+	    CLK_CON_DIV_DIV_CLK_AUD_BUS, 0, 3),
+	DIV(CLK_DOUT_AUD_BUSP, "dout_aud_busp", "dout_aud_bus",
+	    CLK_CON_DIV_DIV_CLK_AUD_BUSP, 0, 2),
+	DIV(CLK_DOUT_AUD_CNT, "dout_aud_cnt", "mout_aud_cnt",
+	    CLK_CON_DIV_DIV_CLK_AUD_CNT, 0, 9),
+	DIV(CLK_DOUT_AUD_UAIF3, "dout_aud_uaif3", "mout_aud_uaif3",
+	    CLK_CON_DIV_DIV_CLK_AUD_UAIF3, 0, 9),
+};
+
+static const struct samsung_gate_clock aud_gate_clks[] __initconst = {
+	GATE(CLK_GOUT_AUD_CMU_PCLK, "gout_aud_cmu_pclk", "dout_aud_bus",
+	     CLK_CON_GAT_AUD_CMU_PCLK, 21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_AUD_ABOX_ACLK, "gout_aud_abox_aclk", "dout_aud_bus",
+	     CLK_CON_GAT_ABOX_ACLK, 21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_AUD_ABOX_BCLK_CNT, "gout_aud_abox_bclk_cnt", "dout_aud_cnt",
+	     CLK_CON_GAT_ABOX_BCLK_CNT, 21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_AUD_ABOX_BCLK_UAIF3, "gout_aud_abox_bclk_uaif3",
+	     "dout_aud_uaif3", CLK_CON_GAT_ABOX_BCLK_UAIF3, 21,
+	     CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_AUD_SMMU_S1, "gout_aud_smmu_s1", "dout_aud_bus",
+	     CLK_CON_GAT_SMMU_AUD_S1, 21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_AUD_SYSREG_PCLK, "gout_aud_sysreg_pclk", "dout_aud_bus",
+	     CLK_CON_GAT_SYSREG_AUD_PCLK, 21, CLK_IGNORE_UNUSED, 0),
+};
+
+static const struct samsung_cmu_info aud_cmu_info __initconst = {
+	.pll_clks = aud_pll_clks,
+	.nr_pll_clks = ARRAY_SIZE(aud_pll_clks),
+	.mux_clks = aud_mux_clks,
+	.nr_mux_clks = ARRAY_SIZE(aud_mux_clks),
+	.div_clks = aud_div_clks,
+	.nr_div_clks = ARRAY_SIZE(aud_div_clks),
+	.gate_clks = aud_gate_clks,
+	.nr_gate_clks = ARRAY_SIZE(aud_gate_clks),
+	.nr_clk_ids = CLKS_NR_AUD,
+	.clk_regs = aud_clk_regs,
+	.nr_clk_regs = ARRAY_SIZE(aud_clk_regs),
+	.clk_name = "dout_aud_cpu",
+};
 
 /* ----- platform_driver ----- */
 
@@ -2696,6 +2813,9 @@ static const struct of_device_id exynos990_cmu_of_match[] = {
 	}, {
 		.compatible = "samsung,exynos990-cmu-peric1",
 		.data = &peric1_cmu_info,
+	}, {
+		.compatible = "samsung,exynos990-cmu-aud",
+		.data = &aud_cmu_info,
 	},
 	{ },
 };

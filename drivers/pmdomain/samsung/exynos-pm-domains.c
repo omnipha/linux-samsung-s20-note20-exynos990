@@ -18,6 +18,12 @@
 #include <linux/of.h>
 #include <linux/of_address.h>
 #include <linux/pm_runtime.h>
+#include <linux/arm-smccc.h>
+
+#define SMC_CMD_PREPARE_PD_ONOFF	0x82000410
+#define EXYNOS_GET_IN_PD_DOWN		0
+#define EXYNOS_WAKEUP_PD_DOWN		1
+#define RUNTIME_PM_TZPC_GROUP		2
 
 struct exynos_pm_domain_config {
 	/* Value for LOCAL_PWR_CFG and STATUS fields for each domain */
@@ -32,7 +38,26 @@ struct exynos_pm_domain {
 	void __iomem *base;
 	struct generic_pm_domain pd;
 	u32 local_pwr_cfg;
+	u32 need_smc;
 };
+
+static int exynos_pd_tzpc(struct exynos_pm_domain *pd, bool power_on)
+{
+	struct arm_smccc_res res;
+
+	if (!pd->need_smc)
+		return 0;
+
+	arm_smccc_smc(SMC_CMD_PREPARE_PD_ONOFF,
+		      power_on ? EXYNOS_WAKEUP_PD_DOWN : EXYNOS_GET_IN_PD_DOWN,
+		      pd->need_smc, RUNTIME_PM_TZPC_GROUP,
+		      0, 0, 0, 0, &res);
+	if (res.a0)
+		pr_err("Power domain %s TZPC %s failed: %#lx\n",
+		       pd->pd.name, power_on ? "restore" : "save", res.a0);
+
+	return (int)res.a0;
+}
 
 static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
 {
@@ -43,6 +68,13 @@ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
 
 	pd = container_of(domain, struct exynos_pm_domain, pd);
 	base = pd->base;
+
+	if (!power_on) {
+		int ret = exynos_pd_tzpc(pd, false);
+
+		if (ret)
+			return ret;
+	}
 
 	pwr = power_on ? pd->local_pwr_cfg : 0;
 	writel_relaxed(pwr, base);
@@ -60,6 +92,9 @@ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
 		cpu_relax();
 		usleep_range(80, 100);
 	}
+
+	if (power_on)
+		return exynos_pd_tzpc(pd, true);
 
 	return 0;
 }
@@ -142,6 +177,7 @@ static int exynos_pd_probe(struct platform_device *pdev)
 	pd->pd.power_off = exynos_pd_power_off;
 	pd->pd.power_on = exynos_pd_power_on;
 	pd->local_pwr_cfg = pm_domain_cfg->local_pwr_cfg;
+	of_property_read_u32(np, "samsung,need-smc", &pd->need_smc);
 
 	/*
 	 * Some Samsung platforms with bootloaders turning on the splash-screen
