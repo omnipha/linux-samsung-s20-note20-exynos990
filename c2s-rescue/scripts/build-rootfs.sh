@@ -89,8 +89,8 @@ else
         phosh phoc squeekboard phosh-mobile-tweaks gnome-session-bin gnome-settings-daemon greetd
         # Mesa & GPU & Input
         libgl1-mesa-dri libegl-mesa0 libgles2 mesa-utils mesa-utils-bin libinput-bin libinput-tools grim
-        # Networking & Wi-Fi & Time
-        network-manager wpasupplicant iw firmware-brcm80211 systemd-timesyncd
+        # Networking & Wi-Fi & Bluetooth & Time
+        network-manager wpasupplicant iw firmware-brcm80211 bluez rfkill systemd-timesyncd
         # Fonts
         fonts-dejavu-core fonts-lato
     )
@@ -517,6 +517,15 @@ if [ "${C2S_REQUIRE_WLAN_FW:-0}" = "1" ] && [ "${WLAN_FW_MISSING}" -ne 0 ]; then
     echo "ERROR: C2S_REQUIRE_WLAN_FW=1 and required WLAN firmware input(s) missing in ${WLAN_FW_DIR}" >&2
     exit 1
 fi
+
+for fw_name in BCM4362A2.hcd BCM4375B1.hcd; do
+    fw_src="${WLAN_FW_DIR}/${fw_name}"
+    if [ -s "${fw_src}" ]; then
+        sudo -n cp "${fw_src}" "${MNT}/lib/firmware/brcm/${fw_name}"
+        sudo -n chmod 0644 "${MNT}/lib/firmware/brcm/${fw_name}"
+        sudo -n chown 0:0 "${MNT}/lib/firmware/brcm/${fw_name}"
+    fi
+done
 
 # NetworkManager autoconnect WLAN profile (provisioned strictly at runtime; never committed)
 NM_CONN_DST="${MNT}/etc/NetworkManager/system-connections/mindstorms.nmconnection"
