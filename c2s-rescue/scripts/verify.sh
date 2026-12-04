@@ -3226,8 +3226,8 @@ fi
 rm -f "${_neg_po_dts}" "${_neg_po_dtb}"
 check "syscon-poweroff priority wins over PSCI default (SYS_OFF_PRIO_HIGH)" \
 	grep -q "SYS_OFF_PRIO_HIGH" "${REPO_DIR}/drivers/power/reset/syscon-poweroff.c"
-check "ACPM power-off prepares WTSR/SMPL + STOP before syscon-poweroff (SYS_OFF_PRIO_FIRMWARE)" \
-	bash -c "grep -q 'SYS_OFF_PRIO_FIRMWARE' '${REPO_DIR}/drivers/firmware/samsung/exynos-acpm.c' && grep -q 's2mps19_disable_wtsr_smpl' '${REPO_DIR}/drivers/firmware/samsung/exynos-acpm.c'"
+check "ACPM power-off prepares WTSR/SMPL (PREPARE) + STOP (POWER_OFF) before syscon-poweroff" \
+	bash -c "grep -q 'SYS_OFF_MODE_POWER_OFF_PREPARE' '${REPO_DIR}/drivers/firmware/samsung/exynos-acpm.c' && grep -q 'SYS_OFF_PRIO_FIRMWARE' '${REPO_DIR}/drivers/firmware/samsung/exynos-acpm.c' && grep -q 's2mps19_disable_wtsr_smpl' '${REPO_DIR}/drivers/firmware/samsung/exynos-acpm.c'"
 _check_gpio_keys() {
 	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
 import sys

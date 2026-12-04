@@ -712,12 +712,22 @@ static int acpm_enter_wfi(struct acpm_info *acpm)
 	return acpm_do_xfer(&acpm->handle, &xfer);
 }
 
+static int acpm_power_off_prepare(struct sys_off_data *data)
+{
+	struct acpm_info *acpm = data->cb_data;
+
+	/*
+	 * Disarm S2MPS19 WTSR/SMPL while timekeeping and IRQs are still active
+	 * (SYS_OFF_MODE_POWER_OFF_PREPARE allows mutexes and ktime_get()).
+	 */
+	s2mps19_disable_wtsr_smpl(acpm);
+	return NOTIFY_DONE;
+}
+
 static int acpm_power_off_notify(struct sys_off_data *data)
 {
 	struct acpm_info *acpm = data->cb_data;
 	int ret;
-
-	s2mps19_disable_wtsr_smpl(acpm);
 
 	dev_emerg(acpm->dev, "ACPM: halting APM before power off\n");
 	ret = acpm_enter_wfi(acpm);
@@ -824,6 +834,13 @@ static int acpm_probe(struct platform_device *pdev)
 	}
 
 	if (match_data->poweroff) {
+		ret = devm_register_sys_off_handler(dev, SYS_OFF_MODE_POWER_OFF_PREPARE,
+						    SYS_OFF_PRIO_FIRMWARE,
+						    acpm_power_off_prepare, acpm);
+		if (ret)
+			return dev_err_probe(dev, ret,
+					     "Failed to register power-off prepare handler.\n");
+
 		ret = devm_register_sys_off_handler(dev, SYS_OFF_MODE_POWER_OFF,
 						    SYS_OFF_PRIO_FIRMWARE,
 						    acpm_power_off_notify, acpm);
