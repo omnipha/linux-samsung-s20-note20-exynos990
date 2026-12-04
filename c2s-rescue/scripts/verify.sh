@@ -381,7 +381,7 @@ else
 fi
 rm -f "${_neg_ik_blob}"
 require_cfg CMDLINE_FORCE y
-require_cfg PANIC_TIMEOUT 0
+require_cfg PANIC_TIMEOUT 10
 # pinned release string, see the defconfig comment
 require_cfg LOCALVERSION "-c2s-rescue"
 if grep -q "^CONFIG_LOCALVERSION_AUTO=y" "${CONFIG}" 2> /dev/null; then
@@ -1013,7 +1013,7 @@ if grep -q "TER16x32" "${IMG_STRINGS}"; then
 else
 	bad "TER16x32 font not found in the Image"
 fi
-for opt in "loglevel=8" "ignore_loglevel" "panic=0" "panic_on_oops=1"; do
+for opt in "loglevel=8" "ignore_loglevel" "panic=10" "panic_on_oops=1"; do
 	if grep -q "${opt}" "${CONFIG}"; then
 		ok "CONFIG_CMDLINE contains ${opt}"
 	else

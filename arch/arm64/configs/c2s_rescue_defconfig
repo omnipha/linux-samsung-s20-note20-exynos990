@@ -56,9 +56,9 @@ CONFIG_LOCALVERSION="-c2s-rescue"
 # that one write reaches both consoles and `dmesg`; devkmsg_write()
 # (kernel/printk/printk.c) ratelimits /dev/kmsg writes unless this is
 # set, and init lines would be dropped silently.
-CONFIG_CMDLINE="console=ttyGS0 loglevel=8 ignore_loglevel panic=0 panic_on_oops=1 clk_ignore_unused fbcon=font:TER16x32 console=tty0 printk.devkmsg=on"
+CONFIG_CMDLINE="console=ttyGS0 loglevel=8 ignore_loglevel panic=10 panic_on_oops=1 clk_ignore_unused fbcon=font:TER16x32 console=tty0 printk.devkmsg=on"
 CONFIG_CMDLINE_FORCE=y
-CONFIG_PANIC_TIMEOUT=0
+CONFIG_PANIC_TIMEOUT=10
 # Compiled-in fonts: without CONFIG_FONTS only the autoselected default
 # (8x16) exists and fbcon=font:TER16x32 would fall back to it silently.
 CONFIG_FONTS=y
@@ -136,6 +136,9 @@ CONFIG_INPUT_TOUCHSCREEN=y
 CONFIG_TOUCHSCREEN_S6SY761=y
 CONFIG_DYNAMIC_DEBUG=y
 CONFIG_DEBUG_FS=y
+CONFIG_MAGIC_SYSRQ=y
+CONFIG_MAGIC_SYSRQ_DEFAULT_ENABLE=0x1
+CONFIG_MAGIC_SYSRQ_SERIAL=y
 CONFIG_EXT4_FS=y
 CONFIG_EXT4_FS_POSIX_ACL=y
 CONFIG_CGROUPS=y
