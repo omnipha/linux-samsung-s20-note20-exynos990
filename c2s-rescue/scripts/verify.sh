@@ -3228,6 +3228,46 @@ check "syscon-poweroff priority wins over PSCI default (SYS_OFF_PRIO_HIGH)" \
 	grep -q "SYS_OFF_PRIO_HIGH" "${REPO_DIR}/drivers/power/reset/syscon-poweroff.c"
 check "ACPM power-off prepares WTSR/SMPL + STOP before syscon-poweroff (SYS_OFF_PRIO_FIRMWARE)" \
 	bash -c "grep -q 'SYS_OFF_PRIO_FIRMWARE' '${REPO_DIR}/drivers/firmware/samsung/exynos-acpm.c' && grep -q 's2mps19_disable_wtsr_smpl' '${REPO_DIR}/drivers/firmware/samsung/exynos-acpm.c'"
+_check_gpio_keys() {
+	python3 - "$1" "${SCRIPT_DIR}" <<'PYEOF'
+import sys
+sys.path.insert(0, sys.argv[2])
+import fdt
+root = fdt.parse(open(sys.argv[1], 'rb').read())
+nodes = {n.path: n for n in root.walk()}
+gk = nodes.get('/gpio-keys')
+if not gk:
+    print('missing /gpio-keys')
+    sys.exit(1)
+if fdt.s(gk.prop('compatible')) != 'gpio-keys':
+    print('compatible != gpio-keys')
+    sys.exit(1)
+pk = nodes.get('/gpio-keys/power-key')
+if not pk or fdt.cells(pk.prop('linux,code')) != [0x74] or pk.prop('wakeup-source') is None:
+    print('missing or invalid /gpio-keys/power-key (KEY_POWER=0x74 + wakeup-source)')
+    sys.exit(1)
+shadow = nodes.get('/gpio_keys')
+if not shadow or shadow.prop('samsung,dtbo-shadow') is None:
+    print('missing /gpio_keys samsung,dtbo-shadow anchor')
+    sys.exit(1)
+print('OK gpio-keys (KEY_POWER=0x74, wakeup-source) + /gpio_keys shadow anchor')
+PYEOF
+}
+_gk_dt_out=$(_check_gpio_keys "${DTB}" 2>&1) && \
+	ok "DT gpio-keys gate (issue #14): ${_gk_dt_out}" || \
+	bad "DT gpio-keys gate (issue #14) failed: ${_gk_dt_out}"
+_neg_gk_dts=$(mktemp)
+_neg_gk_dtb=$(mktemp)
+grep -v "samsung,dtbo-shadow" "${DTB_TXT}" > "${_neg_gk_dts}"
+dtc -I dts -O dtb -o "${_neg_gk_dtb}" "${_neg_gk_dts}" 2>/dev/null
+if _check_gpio_keys "${_neg_gk_dtb}" >/dev/null 2>&1; then
+	bad "DT gpio-keys negative control failed: missing samsung,dtbo-shadow was not rejected"
+else
+	ok "DT gpio-keys negative control: missing samsung,dtbo-shadow is rejected (gate is sensitive)"
+fi
+rm -f "${_neg_gk_dts}" "${_neg_gk_dtb}"
+check "gpio_keys driver rejects DTBO shadow nodes before OF parsing" \
+	grep -q 'device_property_read_bool(dev, "samsung,dtbo-shadow")' "${REPO_DIR}/drivers/input/keyboard/gpio_keys.c"
 check "s2dos05 pmic present" \
 	grep -q "samsung,s2dos05" "${DTB_TXT}"
 check "touchscreen s6sy761 present" \

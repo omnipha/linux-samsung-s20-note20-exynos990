@@ -852,6 +852,9 @@ static int gpio_keys_probe(struct platform_device *pdev)
 	int i, error;
 	int wakeup = 0;
 
+	if (device_property_read_bool(dev, "samsung,dtbo-shadow"))
+		return -ENODEV;
+
 	if (!pdata) {
 		pdata = gpio_keys_get_devtree_pdata(dev);
 		if (IS_ERR(pdata))
