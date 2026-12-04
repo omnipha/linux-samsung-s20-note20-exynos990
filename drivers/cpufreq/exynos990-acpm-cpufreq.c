@@ -124,7 +124,8 @@ static void exynos990_cpufreq_exit(struct cpufreq_policy *policy)
 static struct cpufreq_driver exynos990_cpufreq_driver = {
 	.name		= "exynos990-acpm",
 	.flags		= CPUFREQ_NEED_INITIAL_FREQ_CHECK |
-			  CPUFREQ_HAVE_GOVERNOR_PER_POLICY,
+			  CPUFREQ_HAVE_GOVERNOR_PER_POLICY |
+			  CPUFREQ_IS_COOLING_DEV,
 	.verify		= cpufreq_generic_frequency_table_verify,
 	.target_index	= exynos990_target_index,
 	.get		= exynos990_get,

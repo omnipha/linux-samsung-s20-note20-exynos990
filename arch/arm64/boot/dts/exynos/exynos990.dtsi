@@ -76,6 +76,7 @@
 			reg = <0x0>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <330>;
+			#cooling-cells = <2>;
 		};
 
 		cpu1: cpu@1 {
@@ -84,6 +85,7 @@
 			reg = <0x1>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <330>;
+			#cooling-cells = <2>;
 		};
 
 		cpu2: cpu@2 {
@@ -92,6 +94,7 @@
 			reg = <0x2>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <330>;
+			#cooling-cells = <2>;
 		};
 
 		cpu3: cpu@3 {
@@ -100,6 +103,7 @@
 			reg = <0x3>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <330>;
+			#cooling-cells = <2>;
 		};
 
 		cpu4: cpu@100 {
@@ -108,6 +112,7 @@
 			reg = <0x4>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <1024>;
+			#cooling-cells = <2>;
 		};
 
 		cpu5: cpu@101 {
@@ -116,6 +121,7 @@
 			reg = <0x5>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <1024>;
+			#cooling-cells = <2>;
 		};
 
 		cpu6: cpu@200 {
@@ -124,6 +130,7 @@
 			reg = <0x6>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <1024>;
+			#cooling-cells = <2>;
 		};
 
 		cpu7: cpu@201 {
@@ -132,6 +139,7 @@
 			reg = <0x7>;
 			enable-method = "psci";
 			capacity-dmips-mhz = <1024>;
+			#cooling-cells = <2>;
 		};
 	};
 
@@ -223,6 +231,12 @@
 			acpm_dvfs: dvfs {
 				compatible = "samsung,exynos990-acpm-cpufreq";
 				acpm-ipc-channel = <5>;
+			};
+
+			acpm_tmu: tmu {
+				compatible = "samsung,exynos990-acpm-tmu";
+				acpm-ipc-channel = <9>;
+				#thermal-sensor-cells = <1>;
 			};
 
 			acpm_pmic_regulators: regulators-acpm {
