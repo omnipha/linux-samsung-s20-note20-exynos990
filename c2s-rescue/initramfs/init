@@ -96,6 +96,14 @@ CONSOLE_PID=""
 
 start_dropbear() {
     log "dropbear start"
+    mkdir -p /etc/dropbear
+    if [ ! -f /etc/dropbear/dropbear_ed25519_host_key ] && [ -x /usr/bin/dropbearkey ]; then
+        dropbearkey -t ed25519 -f /etc/dropbear/dropbear_ed25519_host_key >/dev/null 2>&1 || true
+    fi
+    if [ -f /etc/dropbear/dropbear_ed25519_host_key ] && [ -x /usr/bin/dropbearkey ]; then
+        _hk_pub=$(dropbearkey -y -f /etc/dropbear/dropbear_ed25519_host_key 2>/dev/null | grep '^ssh-ed25519 ' || true)
+        [ -n "${_hk_pub}" ] && log "dropbear hostkey: ${_hk_pub}"
+    fi
     # -R: generate host keys on first start (none are shipped in the image)
     # -p: bound to the USB addresses only, never 0.0.0.0
     # -F: stay in the foreground so PID 1 can supervise the process
