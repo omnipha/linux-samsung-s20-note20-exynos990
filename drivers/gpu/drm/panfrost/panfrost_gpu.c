@@ -169,10 +169,35 @@ static void panfrost_gpu_init_quirks(struct panfrost_device *pfdev)
 		gpu_write(pfdev, GPU_JM_CONFIG, quirks);
 
 	/*
+	 * Exynos 990 SYSREG_G3D resets coherency tie-offs (0x400) and
+	 * AXI ARUSER/AWUSER sidebands (0x420/0x440/0x010) to 0 when G3D
+	 * powers down or across warm resets; restore them before enabling
+	 * ACE-Lite coherency.
+	 */
+	if (of_machine_is_compatible("samsung,exynos990")) {
+		void __iomem *sysreg_g3d = ioremap(0x18420000, 0x500);
+
+		if (sysreg_g3d) {
+			writel(0x3, sysreg_g3d + 0x400);
+			writel(0xffffffff, sysreg_g3d + 0x420);
+			writel(0x3fffff, sysreg_g3d + 0x440);
+			writel(0x3ff, sysreg_g3d + 0x010);
+			iounmap(sysreg_g3d);
+		} else {
+			dev_warn(pfdev->base.dev,
+				 "failed to map SYSREG_G3D coherency registers\n");
+		}
+		pfdev->features.coherency_features =
+			gpu_read(pfdev, GPU_COHERENCY_FEATURES);
+		if (pfdev->coherent)
+			pfdev->features.selected_coherency = COHERENCY_ACE_LITE;
+	}
+
+	/*
 	 * Program the selected coherency protocol after every reset. Its reset
 	 * value is 0 (ACE-Lite); on non-coherent integrations such as the
-	 * Exynos 990 Mali-G77 the GPU must be told COHERENCY_NONE, as Arm's
-	 * kbase does in kbase_cache_set_coherency_mode().
+	 * Exynos 990 Mali-G77 without dma-coherent the GPU must be told
+	 * COHERENCY_NONE, as Arm's kbase does in kbase_cache_set_coherency_mode().
 	 */
 	if (panfrost_has_hw_feature(pfdev, HW_FEATURE_COHERENCY_REG))
 		gpu_write(pfdev, GPU_COHERENCY_ENABLE,

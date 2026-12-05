@@ -891,6 +891,7 @@
 		pd_g3d: power-domain@15862200 {
 			compatible = "samsung,exynos990-pd";
 			reg = <0x15862200 0x20>;
+			samsung,need-smc = <0x18410204>;
 			#power-domain-cells = <0>;
 			label = "G3D";
 		};
@@ -898,6 +899,7 @@
 		gpu: gpu@18500000 {
 			compatible = "arm,mali-valhall-jm";
 			reg = <0x18500000 0x5000>;
+			dma-coherent;
 			interrupts = <GIC_SPI 301 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH>;
