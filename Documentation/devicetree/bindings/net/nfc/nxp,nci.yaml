@@ -27,6 +27,21 @@ properties:
   firmware-gpios:
     description: Output GPIO pin used to enter firmware download mode
 
+  coldreset-gpios:
+    description: Output GPIO pin used to cold-reset the controller or eSE
+
+  clk-req-gpios:
+    description: Input GPIO pin driven by the controller to request reference clock
+
+  vdd-supply:
+    description: Regulator supply for the controller I/O power rail
+
+  clocks:
+    maxItems: 1
+
+  clock-names:
+    const: ref
+
   interrupts:
     maxItems: 1
 
