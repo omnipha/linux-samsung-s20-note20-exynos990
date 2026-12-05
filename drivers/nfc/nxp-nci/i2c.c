@@ -13,12 +13,14 @@
  */
 
 #include <linux/acpi.h>
+#include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/nfc.h>
 #include <linux/gpio/consumer.h>
+#include <linux/regulator/consumer.h>
 #include <linux/unaligned.h>
 
 #include <net/nfc/nfc.h>
@@ -35,6 +37,10 @@ struct nxp_nci_i2c_phy {
 
 	struct gpio_desc *gpiod_en;
 	struct gpio_desc *gpiod_fw;
+	struct gpio_desc *gpiod_coldreset;
+	struct gpio_desc *gpiod_clk_req;
+	struct clk *clk;
+	bool clk_enabled;
 
 	int hard_fault; /*
 			 * < 0 if hardware error occurred (e.g. i2c err)
@@ -46,13 +52,32 @@ static int nxp_nci_i2c_set_mode(void *phy_id,
 				    enum nxp_nci_mode mode)
 {
 	struct nxp_nci_i2c_phy *phy = (struct nxp_nci_i2c_phy *) phy_id;
+	int r;
 
+	if (mode != NXP_NCI_MODE_COLD && phy->clk && !phy->clk_enabled) {
+		r = clk_prepare_enable(phy->clk);
+		if (r < 0)
+			return r;
+		phy->clk_enabled = true;
+	}
+
+	if (phy->gpiod_coldreset)
+		gpiod_set_value_cansleep(phy->gpiod_coldreset, 0);
 	gpiod_set_value_cansleep(phy->gpiod_fw, (mode == NXP_NCI_MODE_FW) ? 1 : 0);
 	gpiod_set_value_cansleep(phy->gpiod_en, (mode != NXP_NCI_MODE_COLD) ? 1 : 0);
 	usleep_range(10000, 15000);
 
-	if (mode == NXP_NCI_MODE_COLD)
+	if (mode != NXP_NCI_MODE_COLD && phy->gpiod_clk_req)
+		dev_dbg(&phy->i2c_dev->dev, "nfc clk_req=%d\n",
+			gpiod_get_value_cansleep(phy->gpiod_clk_req));
+
+	if (mode == NXP_NCI_MODE_COLD) {
+		if (phy->clk && phy->clk_enabled) {
+			clk_disable_unprepare(phy->clk);
+			phy->clk_enabled = false;
+		}
 		phy->hard_fault = 0;
+	}
 
 	return 0;
 }
@@ -286,6 +311,15 @@ static int nxp_nci_i2c_probe(struct i2c_client *client)
 	if (r)
 		dev_dbg(dev, "Unable to add GPIO mapping table\n");
 
+	r = devm_regulator_get_enable(dev, "vdd");
+	if (r < 0)
+		return dev_err_probe(dev, r, "Failed to enable vdd supply\n");
+
+	phy->clk = devm_clk_get_optional(dev, "ref");
+	if (IS_ERR(phy->clk))
+		return dev_err_probe(dev, PTR_ERR(phy->clk),
+				     "Failed to get ref clock\n");
+
 	phy->gpiod_en = devm_gpiod_get(dev, "enable", GPIOD_OUT_LOW);
 	if (IS_ERR(phy->gpiod_en)) {
 		nfc_err(dev, "Failed to get EN gpio\n");
@@ -297,6 +331,16 @@ static int nxp_nci_i2c_probe(struct i2c_client *client)
 		nfc_err(dev, "Failed to get FW gpio\n");
 		return PTR_ERR(phy->gpiod_fw);
 	}
+
+	phy->gpiod_coldreset = devm_gpiod_get_optional(dev, "coldreset", GPIOD_OUT_LOW);
+	if (IS_ERR(phy->gpiod_coldreset))
+		return dev_err_probe(dev, PTR_ERR(phy->gpiod_coldreset),
+				     "Failed to get coldreset gpio\n");
+
+	phy->gpiod_clk_req = devm_gpiod_get_optional(dev, "clk-req", GPIOD_IN);
+	if (IS_ERR(phy->gpiod_clk_req))
+		return dev_err_probe(dev, PTR_ERR(phy->gpiod_clk_req),
+				     "Failed to get clk-req gpio\n");
 
 	r = nxp_nci_probe(phy, &client->dev, &i2c_phy_ops,
 			  NXP_NCI_I2C_MAX_PAYLOAD, &phy->ndev);
@@ -318,6 +362,10 @@ static void nxp_nci_i2c_remove(struct i2c_client *client)
 	struct nxp_nci_i2c_phy *phy = i2c_get_clientdata(client);
 
 	nxp_nci_remove(phy->ndev);
+	if (phy->clk && phy->clk_enabled) {
+		clk_disable_unprepare(phy->clk);
+		phy->clk_enabled = false;
+	}
 	free_irq(client->irq, phy);
 }
 

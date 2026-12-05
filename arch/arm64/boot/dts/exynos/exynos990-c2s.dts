@@ -420,6 +420,13 @@
 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
 	};
 
+	nfc_clk_req: nfc-clk-req-pins {
+		samsung,pins = "gpa2-6";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_INPUT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+	};
+
 	hall_irq: hall-irq-pins {
 		samsung,pins = "gpa3-6";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
@@ -688,6 +695,12 @@
 		/* BUCK4M is QCA6390 WiFi on S20; c2s uses BCM4375 + wlan_power GPIO. */
 		/delete-node/ buck4m;
 
+		ldo22: ldo22 {
+			regulator-name = "VDD_NFC_1P8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+		};
+
 		ldo24: ldo24 {
 			regulator-name = "VDD_GRIP_3P3";
 			regulator-min-microvolt = <3300000>;
@@ -728,10 +741,10 @@
 };
 
 /*
- * WIP issue #48: NXP PN547/NCI NFC on hsi2c_25 (0x109d0000, gpp8-2/3).
+ * Issue #48: NXP NCI NFC on hsi2c_25 (0x109d0000, gpp8-2/3).
  * Stock DTBO entry[7] fragment@104..107: reg 0x2b, irq gpa1-2, ven gpp6-0,
  * firm gpp3-0, coldreset gpb2-6, clk_req gpa2-6, oscclk_nfc PMU 0x15860a0c,
- * supply VDD_NFC_1P8 (S2MPS19 LDO22M). Untested on hardware.
+ * supply VDD_NFC_1P8 (S2MPS19 LDO22M).
  */
 &usi_nfc {
 	status = "okay";
@@ -746,9 +759,14 @@
 		interrupt-parent = <&gpa1>;
 		interrupts = <2 IRQ_TYPE_LEVEL_HIGH>;
 		pinctrl-names = "default";
-		pinctrl-0 = <&nfc_irq>;
+		pinctrl-0 = <&nfc_irq &nfc_clk_req>;
+		vdd-supply = <&ldo22>;
+		clocks = <&pmu_system_controller 0>;
+		clock-names = "ref";
 		enable-gpios = <&gpp6 0 GPIO_ACTIVE_HIGH>;
 		firmware-gpios = <&gpp3 0 GPIO_ACTIVE_HIGH>;
+		coldreset-gpios = <&gpb2 6 GPIO_ACTIVE_HIGH>;
+		clk-req-gpios = <&gpa2 6 GPIO_ACTIVE_HIGH>;
 	};
 };
 

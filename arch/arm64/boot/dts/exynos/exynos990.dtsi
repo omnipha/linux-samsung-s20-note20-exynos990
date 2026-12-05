@@ -608,6 +608,9 @@
 			compatible = "samsung,exynos990-pmu",
 				     "samsung,exynos7-pmu", "syscon";
 			reg = <0x15860000 0x10000>;
+			#clock-cells = <1>;
+			clocks = <&oscclk>;
+			clock-names = "clkout0";
 
 			poweroff: syscon-poweroff {
 				compatible = "syscon-poweroff";
