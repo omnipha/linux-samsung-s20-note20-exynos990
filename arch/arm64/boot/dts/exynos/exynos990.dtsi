@@ -847,6 +847,38 @@
 			};
 		};
 
+		/*
+		 * NFC I2C bus (hsi2c_25 @0x109d0000, PERIC1 TOP1 index 13, gpp8-2/3)
+		 * behind USI12_I2C (usi@109d00c0, sysreg_peric1 0x2004).
+		 */
+		usi_nfc: usi@109d00c0 {
+			compatible = "samsung,exynos850-usi";
+			reg = <0x109d00c0 0x20>;
+			ranges;
+			#address-cells = <1>;
+			#size-cells = <1>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_PCLK_13>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_IPCLK_13>;
+			clock-names = "pclk", "ipclk";
+			samsung,sysreg = <&sysreg_peric1 0x2004>;
+			samsung,mode = <3>; /* USI_V2_I2C */
+			status = "disabled";
+
+			hsi2c_nfc: i2c@109d0000 {
+				compatible = "samsung,exynosautov9-hsi2c";
+				reg = <0x109d0000 0xc0>;
+				interrupts = <GIC_SPI 430 IRQ_TYPE_LEVEL_HIGH>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_IPCLK_13>,
+					 <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_PCLK_13>;
+				clock-names = "hsi2c", "hsi2c_pclk";
+				pinctrl-names = "default";
+				pinctrl-0 = <&hsi2c25_bus>;
+				status = "disabled";
+			};
+		};
+
 		pd_aud: power-domain@15861900 {
 			compatible = "samsung,exynos990-pd";
 			reg = <0x15861900 0x20>;

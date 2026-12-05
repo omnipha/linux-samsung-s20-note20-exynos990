@@ -381,6 +381,13 @@
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
 	};
+
+	nfc_irq: nfc-irq-pins {
+		samsung,pins = "gpa1-2";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+	};
 };
 
 &usbdrd {
@@ -474,6 +481,10 @@
 };
 
 &hsi2c_15 {
+	/delete-property/ compatible;
+};
+
+&hsi2c_25 {
 	/delete-property/ compatible;
 };
 
@@ -582,6 +593,31 @@
 
 &usi_bt {
 	status = "okay";
+};
+
+/*
+ * WIP issue #48: NXP PN547/NCI NFC on hsi2c_25 (0x109d0000, gpp8-2/3).
+ * Stock DTBO entry[7] fragment@104..107: reg 0x2b, irq gpa1-2, ven gpp6-0,
+ * firm gpp3-0, coldreset gpb2-6, clk_req gpa2-6, oscclk_nfc PMU 0x15860a0c,
+ * supply VDD_NFC_1P8 (S2MPS19 LDO22M). Untested on hardware.
+ */
+&usi_nfc {
+	status = "okay";
+};
+
+&hsi2c_nfc {
+	status = "okay";
+
+	nfc@2b {
+		compatible = "nxp,nxp-nci-i2c";
+		reg = <0x2b>;
+		interrupt-parent = <&gpa1>;
+		interrupts = <2 IRQ_TYPE_LEVEL_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&nfc_irq>;
+		enable-gpios = <&gpp6 0 GPIO_ACTIVE_HIGH>;
+		firmware-gpios = <&gpp3 0 GPIO_ACTIVE_HIGH>;
+	};
 };
 
 &bt_uart {
