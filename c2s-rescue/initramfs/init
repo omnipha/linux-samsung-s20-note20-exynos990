@@ -277,6 +277,17 @@ try_switch_root() {
             label=$(dd if="${target}" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\0')
             if [ "${label}" = "c2s-root" ]; then
                 log "switch_root: found ${target} with label '${label}' at ${elapsed}s"
+                if [ -x /sbin/e2fsck ]; then
+                    local fsck_rc=0
+                    /sbin/e2fsck -p "${target}" > /run/e2fsck.log 2>&1 || fsck_rc=$?
+                    log "switch_root: e2fsck -p rc=${fsck_rc}: $(tail -n 1 /run/e2fsck.log 2>/dev/null || true)"
+                    if [ "${fsck_rc}" -ge 4 ] && [ "${fsck_rc}" -lt 8 ]; then
+                        fsck_rc=0
+                        log "switch_root: running fallback e2fsck -fyD on ${target}..."
+                        /sbin/e2fsck -fyD "${target}" >> /run/e2fsck.log 2>&1 || fsck_rc=$?
+                        log "switch_root: e2fsck -fyD rc=${fsck_rc}: $(tail -n 1 /run/e2fsck.log 2>/dev/null || true)"
+                    fi
+                fi
                 if mount -t ext4 -o ro "${target}" "${newroot}" 2>/dev/null || mount -t ext4 "${target}" "${newroot}" 2>/dev/null; then
                     if [ -x "${newroot}/lib/systemd/systemd" ] || \
                        [ -x "${newroot}/usr/lib/systemd/systemd" ] || \
