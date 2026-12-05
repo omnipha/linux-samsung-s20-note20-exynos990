@@ -611,6 +611,14 @@
 	/delete-property/ compatible;
 };
 
+&spi_14 {
+	/delete-property/ compatible;
+};
+
+&usi_14 {
+	/delete-property/ compatible;
+};
+
 &pcie_0 {
 	/delete-property/ compatible;
 };
@@ -695,6 +703,13 @@
 		/* BUCK4M is QCA6390 WiFi on S20; c2s uses BCM4375 + wlan_power GPIO. */
 		/delete-node/ buck4m;
 
+		ldo21: ldo21 {
+			regulator-name = "vdd_mcu_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-always-on;
+		};
+
 		ldo22: ldo22 {
 			regulator-name = "VDD_NFC_1P8";
 			regulator-min-microvolt = <1800000>;
@@ -705,6 +720,12 @@
 			regulator-name = "VDD_GRIP_3P3";
 			regulator-min-microvolt = <3300000>;
 			regulator-max-microvolt = <3300000>;
+		};
+
+		ldo26: ldo26 {
+			regulator-name = "VDD_FLICKER_1P8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
 		};
 	};
 };
@@ -767,6 +788,13 @@
 		firmware-gpios = <&gpp3 0 GPIO_ACTIVE_HIGH>;
 		coldreset-gpios = <&gpb2 6 GPIO_ACTIVE_HIGH>;
 		clk-req-gpios = <&gpa2 6 GPIO_ACTIVE_HIGH>;
+	};
+
+	als_rear@29 {
+		compatible = "ams,tcs3407";
+		reg = <0x29>;
+		vdd-supply = <&ldo26>;
+		vio-supply = <&ldo22>;
 	};
 };
 
@@ -1117,6 +1145,7 @@
 			pinctrl-0 = <&epen_irq &epen_pdct>;
 			avdd-supply = <&ldo27>;
 			fwe-gpios = <&gpm8 0 GPIO_ACTIVE_HIGH>;
+			pdct-gpios = <&gpa3 2 GPIO_ACTIVE_HIGH>;
 			touchscreen-inverted-x;
 			touchscreen-swapped-x-y;
 		};
@@ -1231,6 +1260,51 @@
 					leds1 = "leds-sec1";
 					leds2 = "torch-sec1";
 				};
+			};
+		};
+	};
+
+	/*
+	 * Issue #47: BCM4773 GNSS/sensor-hub SPI bus (spi_14 @0x10650000,
+	 * gpp3-4..7) behind USI_SPI (usi@106500c0, sysreg_peric0 0x1044, PERIC0 TOP1 5).
+	 */
+	usi_gnss: usi@106500c0 {
+		compatible = "samsung,exynos850-usi";
+		reg = <0x106500c0 0x20>;
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_PCLK_5>,
+			 <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_IPCLK_5>;
+		clock-names = "pclk", "ipclk";
+		samsung,sysreg = <&sysreg_peric0 0x1044>;
+		samsung,mode = <2>; /* USI_V2_SPI */
+		samsung,clkreq-on;
+		status = "okay";
+
+		spi_gnss: spi@10650000 {
+			compatible = "samsung,exynos850-spi";
+			reg = <0x10650000 0xc0>;
+			interrupts = <GIC_SPI 413 IRQ_TYPE_LEVEL_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_PCLK_5>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_IPCLK_5>;
+			clock-names = "spi", "spi_busclk0";
+			samsung,spi-src-clk = <0>;
+			num-cs = <1>;
+			cs-gpios = <&gpp3 7 GPIO_ACTIVE_LOW>;
+			fifo-depth = <64>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&spi14_bus &spi14_cs>;
+			status = "okay";
+
+			bcm4773@0 {
+				compatible = "ssp,BCM4773", "rohm,dh2228fv";
+				reg = <0>;
+				spi-max-frequency = <25000000>;
+				spi-cpol;
+				spi-cpha;
 			};
 		};
 	};
