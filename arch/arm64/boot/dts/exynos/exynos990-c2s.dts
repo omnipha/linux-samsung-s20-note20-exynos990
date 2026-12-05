@@ -895,4 +895,19 @@
 		max-brightness = <1023>;
 		default-brightness-level = <410>;
 	};
+
+	abox_audio: abox-audio@18c50000 {
+		compatible = "samsung,exynos990-abox-c2s";
+		reg = <0x18c50000 0x10000>;
+		reg-names = "sfr";
+		clocks = <&cmu_aud CLK_GOUT_AUD_ABOX_ACLK>,
+			 <&cmu_aud CLK_DOUT_AUD_AUDIF>,
+			 <&cmu_aud CLK_GOUT_AUD_ABOX_BCLK_CNT>;
+		clock-names = "bus", "audif", "cnt";
+		power-domains = <&pd_aud>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&aud_i2s2_bus>;
+		samsung,amplifiers = <&cs35l41_r>, <&cs35l41_l>;
+		status = "okay";
+	};
 };

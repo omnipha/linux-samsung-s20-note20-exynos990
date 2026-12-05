@@ -148,4 +148,12 @@ config SND_SOC_SAMSUNG_MIDAS_WM1811
 	help
 	  Say Y if you want to add support for SoC audio on the Midas boards.
 
+config SND_SOC_SAMSUNG_EXYNOS990_ABOX
+	tristate "Exynos 990 ABOX UAIF2 CS35L41 playback support"
+	depends on SND_SOC_SAMSUNG && ARM64
+	select SND_SOC_CS35L41_I2C
+	help
+	  ABOX UAIF2 dual-CS35L41 speaker playback driver for Exynos 990
+	  Galaxy Note20 Ultra (c2s).
+
 endif #SND_SOC_SAMSUNG
