@@ -22,7 +22,7 @@
 #define CLKS_NR_PERIC0 (CLK_GOUT_PERIC0_SYSREG_PCLK + 1)
 #define CLKS_NR_PERIC1 (CLK_GOUT_PERIC1_XIU_P_ACLK + 1)
 #define CLKS_NR_PERIS (CLK_GOUT_PERIS_OTP_CON_TOP_OSCCLK + 1)
-#define CLKS_NR_AUD (CLK_GOUT_AUD_CMU_PCLK + 1)
+#define CLKS_NR_AUD (CLK_GOUT_AUD_ABOX_BCLK_UAIF2 + 1)
 
 /* ---- CMU_TOP ------------------------------------------------------------- */
 
@@ -2683,16 +2683,20 @@ CLK_OF_DECLARE(exynos990_cmu_peris, "samsung,exynos990-cmu-peris",
 #define PLL_CON0_MUX_CLKCMU_AUD_CPU_USER			0x0600
 #define CLK_CON_MUX_MUX_CLK_AUD_CNT				0x1000
 #define CLK_CON_MUX_MUX_CLK_AUD_CPU				0x1004
+/* UAIF2 offsets inferred by stride from UAIF3 (0x1018/0x1838/0x202c) and Exynos9820. */
+#define CLK_CON_MUX_MUX_CLK_AUD_UAIF2				0x1014
 #define CLK_CON_MUX_MUX_CLK_AUD_UAIF3				0x1018
 #define CLK_CON_DIV_DIV_CLK_AUD_AUDIF				0x1800
 #define CLK_CON_DIV_DIV_CLK_AUD_BUS				0x1804
 #define CLK_CON_DIV_DIV_CLK_AUD_BUSP				0x1808
 #define CLK_CON_DIV_DIV_CLK_AUD_CNT				0x180c
 #define CLK_CON_DIV_DIV_CLK_AUD_PLL				0x1824
+#define CLK_CON_DIV_DIV_CLK_AUD_UAIF2				0x1834
 #define CLK_CON_DIV_DIV_CLK_AUD_UAIF3				0x1838
 #define CLK_CON_GAT_AUD_CMU_PCLK				0x2008
 #define CLK_CON_GAT_ABOX_ACLK					0x2010
 #define CLK_CON_GAT_ABOX_BCLK_CNT				0x2018
+#define CLK_CON_GAT_ABOX_BCLK_UAIF2				0x2028
 #define CLK_CON_GAT_ABOX_BCLK_UAIF3				0x202c
 #define CLK_CON_GAT_SMMU_AUD_S1					0x20b4
 #define CLK_CON_GAT_SYSREG_AUD_PCLK				0x20bc
@@ -2705,16 +2709,19 @@ static const unsigned long aud_clk_regs[] __initconst = {
 	PLL_CON0_MUX_CLKCMU_AUD_CPU_USER,
 	CLK_CON_MUX_MUX_CLK_AUD_CNT,
 	CLK_CON_MUX_MUX_CLK_AUD_CPU,
+	CLK_CON_MUX_MUX_CLK_AUD_UAIF2,
 	CLK_CON_MUX_MUX_CLK_AUD_UAIF3,
 	CLK_CON_DIV_DIV_CLK_AUD_AUDIF,
 	CLK_CON_DIV_DIV_CLK_AUD_BUS,
 	CLK_CON_DIV_DIV_CLK_AUD_BUSP,
 	CLK_CON_DIV_DIV_CLK_AUD_CNT,
 	CLK_CON_DIV_DIV_CLK_AUD_PLL,
+	CLK_CON_DIV_DIV_CLK_AUD_UAIF2,
 	CLK_CON_DIV_DIV_CLK_AUD_UAIF3,
 	CLK_CON_GAT_AUD_CMU_PCLK,
 	CLK_CON_GAT_ABOX_ACLK,
 	CLK_CON_GAT_ABOX_BCLK_CNT,
+	CLK_CON_GAT_ABOX_BCLK_UAIF2,
 	CLK_CON_GAT_ABOX_BCLK_UAIF3,
 	CLK_CON_GAT_SMMU_AUD_S1,
 	CLK_CON_GAT_SYSREG_AUD_PCLK,
@@ -2729,6 +2736,8 @@ static const struct samsung_pll_clock aud_pll_clks[] __initconst = {
 
 PNAME(mout_aud_cpu_user_p) = { "oscclk", "dout_cmu_aud_cpu" };
 PNAME(mout_aud_cpu_p) = { "dout_aud_pll", "mout_aud_cpu_user" };
+PNAME(mout_aud_uaif2_p) = { "dout_aud_audif", "oscclk",
+			    "fout_aud1_pll", "oscclk" };
 PNAME(mout_aud_uaif3_p) = { "dout_aud_audif", "ioclk_audiocdclk3",
 			    "fout_aud1_pll", "oscclk" };
 PNAME(mout_aud_cnt_p) = { "dout_aud_audif", "fout_aud1_pll" };
@@ -2738,6 +2747,8 @@ static const struct samsung_mux_clock aud_mux_clks[] __initconst = {
 	    PLL_CON0_MUX_CLKCMU_AUD_CPU_USER, 4, 1),
 	MUX(CLK_MOUT_AUD_CPU, "mout_aud_cpu", mout_aud_cpu_p,
 	    CLK_CON_MUX_MUX_CLK_AUD_CPU, 0, 1),
+	MUX(CLK_MOUT_AUD_UAIF2, "mout_aud_uaif2", mout_aud_uaif2_p,
+	    CLK_CON_MUX_MUX_CLK_AUD_UAIF2, 0, 2),
 	MUX(CLK_MOUT_AUD_UAIF3, "mout_aud_uaif3", mout_aud_uaif3_p,
 	    CLK_CON_MUX_MUX_CLK_AUD_UAIF3, 0, 2),
 	MUX(CLK_MOUT_AUD_CNT, "mout_aud_cnt", mout_aud_cnt_p,
@@ -2755,6 +2766,8 @@ static const struct samsung_div_clock aud_div_clks[] __initconst = {
 	    CLK_CON_DIV_DIV_CLK_AUD_BUSP, 0, 2),
 	DIV(CLK_DOUT_AUD_CNT, "dout_aud_cnt", "mout_aud_cnt",
 	    CLK_CON_DIV_DIV_CLK_AUD_CNT, 0, 9),
+	DIV(CLK_DOUT_AUD_UAIF2, "dout_aud_uaif2", "mout_aud_uaif2",
+	    CLK_CON_DIV_DIV_CLK_AUD_UAIF2, 0, 9),
 	DIV(CLK_DOUT_AUD_UAIF3, "dout_aud_uaif3", "mout_aud_uaif3",
 	    CLK_CON_DIV_DIV_CLK_AUD_UAIF3, 0, 9),
 };
@@ -2766,6 +2779,9 @@ static const struct samsung_gate_clock aud_gate_clks[] __initconst = {
 	     CLK_CON_GAT_ABOX_ACLK, 21, CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_AUD_ABOX_BCLK_CNT, "gout_aud_abox_bclk_cnt", "dout_aud_cnt",
 	     CLK_CON_GAT_ABOX_BCLK_CNT, 21, CLK_IGNORE_UNUSED, 0),
+	GATE(CLK_GOUT_AUD_ABOX_BCLK_UAIF2, "gout_aud_abox_bclk_uaif2",
+	     "dout_aud_uaif2", CLK_CON_GAT_ABOX_BCLK_UAIF2, 21,
+	     CLK_IGNORE_UNUSED, 0),
 	GATE(CLK_GOUT_AUD_ABOX_BCLK_UAIF3, "gout_aud_abox_bclk_uaif3",
 	     "dout_aud_uaif3", CLK_CON_GAT_ABOX_BCLK_UAIF3, 21,
 	     CLK_IGNORE_UNUSED, 0),
