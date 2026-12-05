@@ -910,6 +910,7 @@
 			clocks = <&gpu_clk>;
 			clock-names = "core";
 			power-domains = <&pd_g3d>;
+			#cooling-cells = <2>;
 			status = "okay";
 		};
 
