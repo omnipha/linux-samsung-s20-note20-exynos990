@@ -1440,7 +1440,8 @@
 
 	/*
 	 * Issue #41: Rear tele (S5K3M5 @0x2d) + front (S5K3J1 @0x10) sensor bus
-	 * (hsi2c_1 @0x10560000, gpp0-2/3) behind USI00_I2C (PERIC0 TOP0 6).
+	 * (hsi2c_1 @0x10560000, gpp0-2/3) behind USI00_I2C (sysreg_peric0 0x1008,
+	 * PERIC0 TOP0 6).
 	 */
 	usi_cam1: usi@105600c0 {
 		compatible = "samsung,exynos850-usi";
@@ -1451,6 +1452,7 @@
 		clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_6>,
 			 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_6>;
 		clock-names = "pclk", "ipclk";
+		samsung,sysreg = <&sysreg_peric0 0x1008>;
 		samsung,mode = <3>; /* USI_V2_I2C */
 		samsung,clkreq-on;
 		status = "okay";
@@ -1493,7 +1495,7 @@
 
 	/*
 	 * Issue #41: Rear main 108MP (S5KHM1 @0x10) bus (hsi2c_13 @0x108b0000,
-	 * gpp5-2/3) behind USI06_I2C (PERIC1 TOP0 11).
+	 * gpp5-2/3) behind USI06_I2C (sysreg_peric1 0x101c, PERIC1 TOP0 11).
 	 */
 	usi_cam13: usi@108b00c0 {
 		compatible = "samsung,exynos850-usi";
@@ -1504,6 +1506,7 @@
 		clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_PCLK_11>,
 			 <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_IPCLK_11>;
 		clock-names = "pclk", "ipclk";
+		samsung,sysreg = <&sysreg_peric1 0x101c>;
 		samsung,mode = <3>; /* USI_V2_I2C */
 		samsung,clkreq-on;
 		status = "okay";
