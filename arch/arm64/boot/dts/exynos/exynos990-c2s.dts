@@ -441,6 +441,20 @@
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
 	};
+
+	epen_irq: epen-irq-pins {
+		samsung,pins = "gpa2-2";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+	};
+
+	epen_pdct: epen-pdct-pins {
+		samsung,pins = "gpa3-2";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+	};
 };
 
 &usbdrd {
@@ -544,6 +558,14 @@
 };
 
 &hsi2c_31 {
+	/delete-property/ compatible;
+};
+
+&hsi2c_44 {
+	/delete-property/ compatible;
+};
+
+&usi_03_cmgp {
 	/delete-property/ compatible;
 };
 
@@ -881,6 +903,33 @@
 					type = "critical";
 				};
 			};
+		};
+	};
+
+	/*
+	 * USI_CMGP3 (hsi2c_44 @ 0x15d60000) has no Linux CMU_CMGP/CMU_APM
+	 * clock driver (IPCLK stays gated under EL3/APM ownership), so drive
+	 * gpm12-0 (SCL) and gpm13-0 (SDA) via i2c-gpio.
+	 */
+	i2c_wacom: i2c-gpio-wacom {
+		compatible = "i2c-gpio";
+		sda-gpios = <&gpm13 0 GPIO_ACTIVE_HIGH>;
+		scl-gpios = <&gpm12 0 GPIO_ACTIVE_HIGH>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		wacom@56 {
+			compatible = "wacom,w90xx";
+			reg = <0x56>;
+			interrupt-parent = <&gpa2>;
+			interrupts = <2 IRQ_TYPE_LEVEL_LOW>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&epen_irq &epen_pdct>;
+			avdd-supply = <&ldo27>;
+			fwe-gpios = <&gpm8 0 GPIO_ACTIVE_HIGH>;
+			touchscreen-inverted-x;
+			touchscreen-swapped-x-y;
 		};
 	};
 };
