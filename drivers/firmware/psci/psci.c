@@ -49,6 +49,8 @@
  */
 static int resident_cpu = -1;
 struct psci_operations psci_ops;
+/* Platform CPU_SUSPEND power_state for SoC sleep (Samsung EL3); 0 = SYSTEM_SUSPEND */
+static u32 psci_system_sleep_power_state;
 static enum arm_smccc_conduit psci_conduit = SMCCC_CONDUIT_NONE;
 
 bool psci_tos_resident_on(int cpu)
@@ -532,6 +534,10 @@ static int psci_system_suspend(unsigned long unused)
 	int err;
 	phys_addr_t pa_cpu_resume = __pa_symbol(cpu_resume);
 
+	if (psci_system_sleep_power_state)
+		return psci_ops.cpu_suspend(psci_system_sleep_power_state,
+					    pa_cpu_resume);
+
 	err = invoke_psci_fn(PSCI_FN_NATIVE(1_0, SYSTEM_SUSPEND),
 			      pa_cpu_resume, 0, 0);
 	return psci_to_linux_errno(err);
@@ -578,7 +584,7 @@ static void __init psci_init_system_suspend(void)
 
 	ret = psci_features(PSCI_FN_NATIVE(1_0, SYSTEM_SUSPEND));
 
-	if (ret != PSCI_RET_NOT_SUPPORTED)
+	if (ret != PSCI_RET_NOT_SUPPORTED || psci_system_sleep_power_state)
 		suspend_set_ops(&psci_suspend_ops);
 }
 
@@ -721,6 +727,11 @@ static int __init psci_0_2_init(const struct device_node *np)
 	if (err)
 		return err;
 
+	if (!of_property_read_u32(np, "samsung,system-sleep-power-state",
+				  &psci_system_sleep_power_state))
+		pr_info("psci: system sleep via CPU_SUSPEND power_state 0x%08x\n",
+			psci_system_sleep_power_state);
+
 	/*
 	 * Starting with v0.2, the PSCI specification introduced a call
 	 * (PSCI_VERSION) that allows probing the firmware version, so
@@ -742,6 +753,11 @@ static int __init psci_0_1_init(const struct device_node *np)
 	err = get_set_conduit_method(np);
 	if (err)
 		return err;
+
+	if (!of_property_read_u32(np, "samsung,system-sleep-power-state",
+				  &psci_system_sleep_power_state))
+		pr_info("psci: system sleep via CPU_SUSPEND power_state 0x%08x\n",
+			psci_system_sleep_power_state);
 
 	pr_info("Using PSCI v0.1 Function IDs from DT\n");
 

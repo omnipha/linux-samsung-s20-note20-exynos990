@@ -184,6 +184,8 @@ CONFIG_SND_SOC=y
 CONFIG_SND_SOC_CS35L41_I2C=y
 CONFIG_BACKLIGHT_CLASS_DEVICE=y
 CONFIG_BACKLIGHT_EXYNOS990_DSIM=y
+CONFIG_PM_DEBUG=y
+CONFIG_PM_SLEEP_DEBUG=y
 
 # Minimal USB baseline: CONFIG_C2S_DIAG is deliberately NOT enabled here.
 # The diagnostic candidate writes milestone markers (M1/MMU-off, M2/MMU-on)
