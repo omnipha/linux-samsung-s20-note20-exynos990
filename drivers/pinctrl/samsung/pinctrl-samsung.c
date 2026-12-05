@@ -410,6 +410,15 @@ static int samsung_pinmux_setup(struct pinctrl_dev *pctldev, unsigned selector,
 	data |= func->val << shift;
 	writel(data, reg + type->reg_offset[PINCFG_TYPE_FUNC]);
 
+	if (!strcmp(bank->name, "gpc0") || !strcmp(bank->name, "gpp0") ||
+	    !strcmp(bank->name, "gpm32"))
+		pr_info("samsung-pinctrl: mux %s-%u func=%u CON=%#x DAT=%#x PUD=%#x DRV=%#x\n",
+			bank->name, pin_offset, func->val,
+			readl(reg + type->reg_offset[PINCFG_TYPE_FUNC]),
+			readl(reg + type->reg_offset[PINCFG_TYPE_DAT]),
+			readl(reg + type->reg_offset[PINCFG_TYPE_PUD]),
+			readl(reg + type->reg_offset[PINCFG_TYPE_DRV]));
+
 	raw_spin_unlock_irqrestore(&bank->slock, flags);
 
 	clk_disable(drvdata->pclk);
@@ -474,6 +483,11 @@ static int samsung_pinconf_rw(struct pinctrl_dev *pctldev, unsigned int pin,
 		data &= ~(mask << shift);
 		data |= (cfg_value << shift);
 		writel(data, reg_base + cfg_reg);
+		if (!strcmp(bank->name, "gpc0") || !strcmp(bank->name, "gpp0") ||
+		    !strcmp(bank->name, "gpm32"))
+			pr_info("samsung-pinctrl: conf %s-%u type=%d val=%#x reg[%#x]=%#x\n",
+				bank->name, pin_offset, cfg_type, cfg_value,
+				cfg_reg, readl(reg_base + cfg_reg));
 	} else {
 		data >>= shift;
 		data &= mask;
@@ -586,6 +600,17 @@ static int samsung_gpio_set(struct gpio_chip *gc, unsigned int offset,
 
 	raw_spin_lock_irqsave(&bank->slock, flags);
 	samsung_gpio_set_value(gc, offset, value);
+	if (!strcmp(bank->name, "gpm32") || !strcmp(bank->name, "gpm1") ||
+	    !strcmp(bank->name, "gpm0") ||
+	    (!strcmp(bank->name, "gpb0") && offset == 6)) {
+		void __iomem *breg = bank->pctl_base + bank->pctl_offset;
+		const struct samsung_pin_bank_type *btype = bank->type;
+
+		pr_info("samsung-gpio: set %s-%u val=%d CON=%#x DAT=%#x\n",
+			bank->name, offset, value,
+			readl(breg + btype->reg_offset[PINCFG_TYPE_FUNC]),
+			readl(breg + btype->reg_offset[PINCFG_TYPE_DAT]));
+	}
 	raw_spin_unlock_irqrestore(&bank->slock, flags);
 
 	clk_disable(drvdata->pclk);
