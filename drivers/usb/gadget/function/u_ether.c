@@ -84,6 +84,8 @@ struct eth_dev {
 	bool			zlp;
 	bool			no_skb_reserve;
 	bool			ifname_set;
+	char			gadget_name[32];
+	char			gadget_bus[32];
 	u8			host_mac[ETH_ALEN];
 	u8			dev_mac[ETH_ALEN];
 };
@@ -107,16 +109,23 @@ static inline int qlen(struct usb_gadget *gadget, unsigned qmult)
 
 /* NETWORK DRIVER HOOKUP (to the layer above this driver) */
 
+static void eth_note_gadget(struct eth_dev *dev, struct usb_gadget *g)
+{
+	const char *name = g && g->name ? g->name : "unknown";
+	const char *bus = g ? dev_name(&g->dev) : NULL;
+
+	strscpy(dev->gadget_name, name, sizeof(dev->gadget_name));
+	strscpy(dev->gadget_bus, bus ? bus : "unknown", sizeof(dev->gadget_bus));
+}
+
 static void eth_get_drvinfo(struct net_device *net, struct ethtool_drvinfo *p)
 {
 	struct eth_dev *dev = netdev_priv(net);
 
 	strscpy(p->driver, "g_ether", sizeof(p->driver));
 	strscpy(p->version, UETH__VERSION, sizeof(p->version));
-	if (dev->gadget) {
-		strscpy(p->fw_version, dev->gadget->name, sizeof(p->fw_version));
-		strscpy(p->bus_info, dev_name(&dev->gadget->dev), sizeof(p->bus_info));
-	}
+	strscpy(p->fw_version, dev->gadget_name, sizeof(p->fw_version));
+	strscpy(p->bus_info, dev->gadget_bus, sizeof(p->bus_info));
 }
 
 /* REVISIT can also support:
@@ -790,6 +799,7 @@ struct eth_dev *gether_setup_name(struct usb_gadget *g,
 	net->max_mtu = GETHER_MAX_MTU_SIZE;
 
 	dev->gadget = g;
+	eth_note_gadget(dev, g);
 	SET_NETDEV_DEV(net, &g->dev);
 	SET_NETDEV_DEVTYPE(net, &gadget_type);
 
@@ -895,6 +905,7 @@ void gether_set_gadget(struct net_device *net, struct usb_gadget *g)
 
 	dev = netdev_priv(net);
 	dev->gadget = g;
+	eth_note_gadget(dev, g);
 	SET_NETDEV_DEV(net, &g->dev);
 }
 EXPORT_SYMBOL_GPL(gether_set_gadget);

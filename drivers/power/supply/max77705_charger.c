@@ -17,6 +17,8 @@
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
 #include <linux/regmap.h>
+#include <linux/regulator/driver.h>
+#include <linux/regulator/of_regulator.h>
 
 static const char *max77705_charger_model		= "max77705";
 static const char *max77705_charger_manufacturer	= "Maxim Integrated";
@@ -626,6 +628,54 @@ static void max77705_poll_work(struct work_struct *work)
 			      msecs_to_jiffies(MAX77705_POLL_INTERVAL_MS));
 }
 
+/* OTG VBUS boost as a fixed 5 V regulator (consumed by the Type-C driver) */
+static int max77705_otg_enable(struct regulator_dev *rdev)
+{
+	struct max77705_charger_data *chg = rdev_get_drvdata(rdev);
+	int ret;
+
+	ret = regmap_field_write(chg->rfield[MAX77705_OTG_ILIM], MAX77705_OTG_ILIM_900);
+	if (ret)
+		return ret;
+	return regmap_field_write(chg->rfield[MAX77705_MODE], MAX77705_OTG_CTRL);
+}
+
+static int max77705_otg_disable(struct regulator_dev *rdev)
+{
+	struct max77705_charger_data *chg = rdev_get_drvdata(rdev);
+
+	return regmap_field_write(chg->rfield[MAX77705_MODE],
+				  MAX77705_CHG_MASK | MAX77705_BUCK_MASK);
+}
+
+static int max77705_otg_is_enabled(struct regulator_dev *rdev)
+{
+	struct max77705_charger_data *chg = rdev_get_drvdata(rdev);
+	unsigned int mode;
+	int ret;
+
+	ret = regmap_field_read(chg->rfield[MAX77705_MODE], &mode);
+	if (ret)
+		return ret;
+	return mode == MAX77705_OTG_CTRL;
+}
+
+static const struct regulator_ops max77705_otg_ops = {
+	.enable = max77705_otg_enable,
+	.disable = max77705_otg_disable,
+	.is_enabled = max77705_otg_is_enabled,
+};
+
+static const struct regulator_desc max77705_otg_desc = {
+	.name = "usb-otg-vbus",
+	.of_match = of_match_ptr("usb-otg-vbus"),
+	.ops = &max77705_otg_ops,
+	.type = REGULATOR_VOLTAGE,
+	.owner = THIS_MODULE,
+	.n_voltages = 1,
+	.fixed_uV = 5000000,
+};
+
 static int max77705_charger_probe(struct i2c_client *i2c)
 {
 	struct power_supply_config pscfg = {};
@@ -704,6 +754,14 @@ static int max77705_charger_probe(struct i2c_client *i2c)
 						"aicl-irq", chg);
 		if (ret)
 			return ret;
+	}
+
+	{
+		struct regulator_config rcfg = { .dev = dev, .driver_data = chg, .of_node = dev->of_node };
+		struct regulator_dev *rdev = devm_regulator_register(dev, &max77705_otg_desc, &rcfg);
+
+		if (IS_ERR(rdev))
+			return dev_err_probe(dev, PTR_ERR(rdev), "failed to register OTG regulator\n");
 	}
 
 	ret = max77705_charger_enable(chg);

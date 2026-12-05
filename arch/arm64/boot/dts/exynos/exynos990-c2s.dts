@@ -428,6 +428,14 @@
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
 	};
+
+	/* MAX77705 IRQB: open-drain with external pull-up (reset default is pull-down -> IRQ storm). */
+	max77705_irq: max77705-irq-pins {
+		samsung,pins = "gpa1-6";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+	};
 };
 
 &usbdrd {
@@ -445,7 +453,9 @@
  * See the note in exynos990.dtsi.
  */
 &usbdrd_dwc3_live {
-	dr_mode = "peripheral";
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
 	/*
 	 * Issue #5 change C - pin the gadget to high-speed, one variable.
 	 *
@@ -594,6 +604,20 @@
 		compatible = "maxim,max77705-charger";
 		reg = <0x69>;
 		monitored-battery = <&c2s_battery>;
+
+		otg_vbus: usb-otg-vbus {
+		};
+	};
+
+	typec@66 {
+		compatible = "maxim,max77705-typec-c2s";
+		reg = <0x66>;
+		interrupt-parent = <&gpa1>;
+		interrupts = <6 IRQ_TYPE_LEVEL_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&max77705_irq>;
+		usb-role-switch = <&usbdrd_dwc3_live>;
+		vbus-supply = <&otg_vbus>;
 	};
 };
 
