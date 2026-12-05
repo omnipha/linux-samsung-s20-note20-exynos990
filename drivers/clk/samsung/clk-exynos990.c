@@ -6,9 +6,13 @@
  */
 
 #include <linux/clk-provider.h>
+#include <linux/debugfs.h>
+#include <linux/io.h>
 #include <linux/mod_devicetable.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
 #include <linux/platform_device.h>
+#include <linux/seq_file.h>
 
 #include <dt-bindings/clock/samsung,exynos990.h>
 
@@ -1174,9 +1178,70 @@ static const struct samsung_cmu_info top_cmu_info __initconst = {
 	.nr_clk_regs = ARRAY_SIZE(top_clk_regs),
 };
 
+static void __iomem *exynos990_cmu_top_base;
+
+static void exynos990_log_cmu_top_cis(const char *tag)
+{
+	void __iomem *base = exynos990_cmu_top_base;
+
+	if (!base)
+		return;
+
+	pr_info("cmu_top[%s]: cis0(mux=%#x div=%#x gat=%#x) cis1(mux=%#x div=%#x gat=%#x)\n",
+		tag,
+		readl(base + CLK_CON_MUX_MUX_CLKCMU_CIS_CLK0),
+		readl(base + CLK_CON_DIV_CLKCMU_CIS_CLK0),
+		readl(base + CLK_CON_GAT_GATE_CLKCMU_CIS_CLK0),
+		readl(base + CLK_CON_MUX_MUX_CLKCMU_CIS_CLK1),
+		readl(base + CLK_CON_DIV_CLKCMU_CIS_CLK1),
+		readl(base + CLK_CON_GAT_GATE_CLKCMU_CIS_CLK1));
+	pr_info("cmu_top[%s]: qch 0x3000..0x3024: %#x %#x %#x %#x %#x %#x %#x %#x %#x %#x\n",
+		tag,
+		readl(base + 0x3000), readl(base + 0x3004),
+		readl(base + 0x3008), readl(base + 0x300c),
+		readl(base + 0x3010), readl(base + 0x3014),
+		readl(base + 0x3018), readl(base + 0x301c),
+		readl(base + 0x3020), readl(base + 0x3024));
+}
+
+static int exynos990_cmu_top_cis_show(struct seq_file *s, void *unused)
+{
+	void __iomem *base = exynos990_cmu_top_base;
+	unsigned int off;
+
+	if (!base)
+		return -ENODEV;
+
+	seq_printf(s, "cis0: mux=%#010x div=%#010x gat=%#010x\n",
+		   readl(base + CLK_CON_MUX_MUX_CLKCMU_CIS_CLK0),
+		   readl(base + CLK_CON_DIV_CLKCMU_CIS_CLK0),
+		   readl(base + CLK_CON_GAT_GATE_CLKCMU_CIS_CLK0));
+	seq_printf(s, "cis1: mux=%#010x div=%#010x gat=%#010x\n",
+		   readl(base + CLK_CON_MUX_MUX_CLKCMU_CIS_CLK1),
+		   readl(base + CLK_CON_DIV_CLKCMU_CIS_CLK1),
+		   readl(base + CLK_CON_GAT_GATE_CLKCMU_CIS_CLK1));
+	for (off = 0x3000; off <= 0x3024; off += 4)
+		seq_printf(s, "0x%04x: %#010x\n", off, readl(base + off));
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(exynos990_cmu_top_cis);
+
+static int __init exynos990_cmu_top_cis_debugfs(void)
+{
+	if (exynos990_cmu_top_base)
+		debugfs_create_file("exynos990_cmu_top_cis", 0444, NULL, NULL,
+				    &exynos990_cmu_top_cis_fops);
+	return 0;
+}
+late_initcall(exynos990_cmu_top_cis_debugfs);
+
 static void __init exynos990_cmu_top_init(struct device_node *np)
 {
+	exynos990_cmu_top_base = of_iomap(np, 0);
+	exynos990_log_cmu_top_cis("pre");
 	exynos_arm64_register_cmu(NULL, np, &top_cmu_info);
+	exynos990_log_cmu_top_cis("post");
 }
 
 /* Register CMU_TOP early, as it's a dependency for other early domains */

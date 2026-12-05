@@ -1557,7 +1557,7 @@
 			s5k3m5: camera@2d {
 				compatible = "samsung,s5k3m5";
 				reg = <0x2d>;
-				clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK0>;
+				clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK0>;
 				pinctrl-names = "default";
 				pinctrl-0 = <&sensor_mclk0_fn>;
 				reset-gpios = <&gpm32 0 GPIO_ACTIVE_LOW>;
