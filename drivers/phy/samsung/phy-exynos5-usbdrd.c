@@ -1697,9 +1697,54 @@ static int exynos850_usbdrd_phy_exit(struct phy *phy)
 	return 0;
 }
 
+/*
+ * Host/device UTMI configuration. The init path programs the PHY for device
+ * operation (B-valid and VBUS-valid forced, D+/D- pull-downs off); a host port
+ * needs the opposite (the vendor dwc3 applies this on every host switch via
+ * phy_exynos_usb_v3p1_config_host_mode()). Without it a host-mode dwc3 never
+ * sees a device connect.
+ */
+static int exynos850_usbdrd_phy_set_mode(struct phy *phy, enum phy_mode mode, int submode)
+{
+	struct phy_usb_instance *inst = phy_get_drvdata(phy);
+	struct exynos5_usbdrd_phy *phy_drd = to_usbdrd_phy(inst);
+	void __iomem *regs_base = phy_drd->reg_phy;
+	u32 utmi, hsp;
+	int ret;
+
+	/* the register block is only clocked while we hold the PHY clocks */
+	ret = clk_bulk_prepare_enable(phy_drd->drv_data->n_clks, phy_drd->clks);
+	if (ret)
+		return ret;
+	utmi = readl(regs_base + EXYNOS850_DRD_UTMI);
+	hsp = readl(regs_base + EXYNOS850_DRD_HSP);
+	switch (mode) {
+	case PHY_MODE_USB_HOST:
+		utmi |= UTMI_DP_PULLDOWN | UTMI_DM_PULLDOWN;
+		utmi &= ~(UTMI_FORCE_BVALID | UTMI_FORCE_VBUSVALID);
+		hsp &= ~(HSP_VBUSVLDEXTSEL | HSP_VBUSVLDEXT);
+		break;
+	case PHY_MODE_USB_DEVICE:
+	case PHY_MODE_USB_OTG:
+		utmi &= ~(UTMI_DP_PULLDOWN | UTMI_DM_PULLDOWN);
+		utmi |= UTMI_FORCE_BVALID | UTMI_FORCE_VBUSVALID;
+		hsp |= HSP_VBUSVLDEXTSEL | HSP_VBUSVLDEXT;
+		break;
+	default:
+		clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks, phy_drd->clks);
+		return -EINVAL;
+	}
+	writel(utmi, regs_base + EXYNOS850_DRD_UTMI);
+	writel(hsp, regs_base + EXYNOS850_DRD_HSP);
+	clk_bulk_disable_unprepare(phy_drd->drv_data->n_clks, phy_drd->clks);
+	dev_info(phy_drd->dev, "set_mode %d: UTMI %08x HSP %08x\n", mode, utmi, hsp);
+	return 0;
+}
+
 static const struct phy_ops exynos850_usbdrd_phy_ops = {
 	.init		= exynos850_usbdrd_phy_init,
 	.exit		= exynos850_usbdrd_phy_exit,
+	.set_mode	= exynos850_usbdrd_phy_set_mode,
 	.power_on	= exynos5_usbdrd_phy_power_on,
 	.power_off	= exynos5_usbdrd_phy_power_off,
 	.owner		= THIS_MODULE,
