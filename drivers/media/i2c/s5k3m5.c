@@ -16,6 +16,7 @@
 
 #define S5K3M5_LINK_FREQ_602P5MHZ	(602500ULL * HZ_PER_KHZ)
 #define S5K3M5_MCLK_FREQ_24MHZ		(24 * HZ_PER_MHZ)
+#define S5K3M5_MCLK_FREQ_26MHZ		(26 * HZ_PER_MHZ)
 #define S5K3M5_DATA_LANES		4
 
 /* Register map is similar to MIPI CCS compliant camera sensors */
@@ -1124,6 +1125,8 @@ static int s5k3m5_identify_sensor(struct s5k3m5 *s5k3m5)
 		return -ENODEV;
 	}
 
+	dev_info(s5k3m5->dev, "identified S5K3M5 chip_id=0x%04llx\n", val);
+
 	return 0;
 }
 
@@ -1236,7 +1239,7 @@ static int s5k3m5_probe(struct i2c_client *client)
 				     "failed to get MCLK clock\n");
 
 	freq = clk_get_rate(s5k3m5->mclk);
-	if (freq != S5K3M5_MCLK_FREQ_24MHZ)
+	if (freq != S5K3M5_MCLK_FREQ_24MHZ && freq != S5K3M5_MCLK_FREQ_26MHZ)
 		return dev_err_probe(s5k3m5->dev, -EINVAL,
 				     "MCLK clock frequency %lu is not supported\n",
 				     freq);
