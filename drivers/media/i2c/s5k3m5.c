@@ -1185,16 +1185,25 @@ static int s5k3m5_power_on(struct device *dev)
 	if (ret)
 		return ret;
 
+	/* Allow cascaded main_cam_en -> tele_cam_2p8 and sub-PMIC LDOs to settle */
+	usleep_range(3000, 4000);
+
 	ret = clk_prepare_enable(s5k3m5->mclk);
 	if (ret)
 		goto disable_regulators;
 
+	usleep_range(1000, 1500);
+
 	gpiod_set_value_cansleep(s5k3m5->reset_gpio, 0);
 	usleep_range(10 * USEC_PER_MSEC, 15 * USEC_PER_MSEC);
 
-	dev_info(dev, "power_on: mclk=%lu Hz rst_phys=%d\n",
+	dev_info(dev, "power_on: mclk=%lu Hz rst_phys=%d sup_en=%d,%d,%d,%d\n",
 		 clk_get_rate(s5k3m5->mclk),
-		 s5k3m5->reset_gpio ? gpiod_get_raw_value_cansleep(s5k3m5->reset_gpio) : -1);
+		 s5k3m5->reset_gpio ? gpiod_get_raw_value_cansleep(s5k3m5->reset_gpio) : -1,
+		 regulator_is_enabled(s5k3m5->supplies[0].consumer),
+		 regulator_is_enabled(s5k3m5->supplies[1].consumer),
+		 regulator_is_enabled(s5k3m5->supplies[2].consumer),
+		 regulator_is_enabled(s5k3m5->supplies[3].consumer));
 
 	return 0;
 
