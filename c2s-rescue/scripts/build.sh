@@ -66,6 +66,20 @@ LIBNL3_APK="${C2S_LIBNL3_APK:-${IW_APK_CACHE}/libnl3-3.12.0-r0.apk}"
 IW_APK_SHA256="${C2S_IW_APK_SHA256:-28b12964ec10553bb853cc93fea0b6add20b29fb11573ee4e44e1392837241ce}"
 LIBNL3_APK_SHA256="${C2S_LIBNL3_APK_SHA256:-462da328a92f1f5bd9089b8055e542afba3d91015a820191e36ad3a1fb2011a9}"
 
+# Offline ext4 rootfs check/repair before switch_root (issue #52).
+E2FSPROGS_APK="${C2S_E2FSPROGS_APK:-${APK_CACHE}/e2fsprogs-1.47.4-r0.abc9f07a.apk}"
+E2FSPROGS_LIBS_APK="${C2S_E2FSPROGS_LIBS_APK:-${APK_CACHE}/e2fsprogs-libs-1.47.4-r0.130947ad.apk}"
+LIBCOM_ERR_APK="${C2S_LIBCOM_ERR_APK:-${APK_CACHE}/libcom_err-1.47.4-r0.7c16c932.apk}"
+LIBBLKID_APK="${C2S_LIBBLKID_APK:-${APK_CACHE}/libblkid-2.42.4-r3.4400483b.apk}"
+LIBUUID_APK="${C2S_LIBUUID_APK:-${APK_CACHE}/libuuid-2.42.4-r3.4e790bba.apk}"
+LIBECONF_APK="${C2S_LIBECONF_APK:-${APK_CACHE}/libeconf-0.8.4-r0.aa5471ad.apk}"
+E2FSPROGS_APK_SHA256="${C2S_E2FSPROGS_APK_SHA256:-7071d075262b1fdd3996e86c7955f219e00ce55e0774e54a62566c2bd11c493f}"
+E2FSPROGS_LIBS_APK_SHA256="${C2S_E2FSPROGS_LIBS_APK_SHA256:-476555b7a8178a8acf7cd94e0b3d10deb12ac236b9e78e04fc1648f0a29e3ea5}"
+LIBCOM_ERR_APK_SHA256="${C2S_LIBCOM_ERR_APK_SHA256:-b8d23585a851bfc732cfb39638b5d92c88a309ba1eb52243796c69c18a978b10}"
+LIBBLKID_APK_SHA256="${C2S_LIBBLKID_APK_SHA256:-0a01844c07c3ae1ba0388a83316466ef2b41c6ccd46efff19bbcfdfbcaac78a5}"
+LIBUUID_APK_SHA256="${C2S_LIBUUID_APK_SHA256:-61844afc7b573f6b21cb6c644ba485ea1597c9969219b5ad8c8e9f5f0dc2590b}"
+LIBECONF_APK_SHA256="${C2S_LIBECONF_APK_SHA256:-dd863710179743e49a6f2d446576aec31dbc5ab61f88da254e054f530b99cdb1}"
+
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--outdir) OUTDIR="$2"; shift 2 ;;
@@ -133,7 +147,9 @@ step "environment"
 step "verifying external dependencies"
 for f in "${DROPBEAR_TARBALL}" "${BUSYBOX_DEB}" \
          "${SUDO_APK}" "${MUSL_APK}" "${PAM_APK}" "${LIBGCC_APK}" \
-         "${IW_APK}" "${LIBNL3_APK}"; do
+         "${IW_APK}" "${LIBNL3_APK}" \
+         "${E2FSPROGS_APK}" "${E2FSPROGS_LIBS_APK}" "${LIBCOM_ERR_APK}" \
+         "${LIBBLKID_APK}" "${LIBUUID_APK}" "${LIBECONF_APK}"; do
 	if [ ! -f "$f" ]; then
 		echo "missing external dependency: $f" >&2
 		exit 1
@@ -147,6 +163,12 @@ echo "${PAM_APK_SHA256}  ${PAM_APK}" | sha256sum -c - | tee -a "${LOG}"
 echo "${LIBGCC_APK_SHA256}  ${LIBGCC_APK}" | sha256sum -c - | tee -a "${LOG}"
 echo "${IW_APK_SHA256}  ${IW_APK}" | sha256sum -c - | tee -a "${LOG}"
 echo "${LIBNL3_APK_SHA256}  ${LIBNL3_APK}" | sha256sum -c - | tee -a "${LOG}"
+echo "${E2FSPROGS_APK_SHA256}  ${E2FSPROGS_APK}" | sha256sum -c - | tee -a "${LOG}"
+echo "${E2FSPROGS_LIBS_APK_SHA256}  ${E2FSPROGS_LIBS_APK}" | sha256sum -c - | tee -a "${LOG}"
+echo "${LIBCOM_ERR_APK_SHA256}  ${LIBCOM_ERR_APK}" | sha256sum -c - | tee -a "${LOG}"
+echo "${LIBBLKID_APK_SHA256}  ${LIBBLKID_APK}" | sha256sum -c - | tee -a "${LOG}"
+echo "${LIBUUID_APK_SHA256}  ${LIBUUID_APK}" | sha256sum -c - | tee -a "${LOG}"
+echo "${LIBECONF_APK_SHA256}  ${LIBECONF_APK}" | sha256sum -c - | tee -a "${LOG}"
 
 WORK="${OUTDIR}/work"
 rm -rf "${WORK}"
@@ -171,7 +193,9 @@ step "extracting sudo-rs and its runtime libraries"
 APKROOT="${WORK}/apkroot"
 mkdir -p "${APKROOT}"
 for apk in "${SUDO_APK}" "${MUSL_APK}" "${PAM_APK}" "${LIBGCC_APK}" \
-           "${IW_APK}" "${LIBNL3_APK}"; do
+           "${IW_APK}" "${LIBNL3_APK}" \
+           "${E2FSPROGS_APK}" "${E2FSPROGS_LIBS_APK}" "${LIBCOM_ERR_APK}" \
+           "${LIBBLKID_APK}" "${LIBUUID_APK}" "${LIBECONF_APK}"; do
 	run "extract ${apk##*/}" tar -xzf "${apk}" -C "${APKROOT}"
 done
 # Payload files are copied out individually below; the staged tree keeps the
@@ -187,9 +211,18 @@ LIBGCC_S="${APKROOT}/usr/lib/libgcc_s.so.1"
 IW_BIN="${APKROOT}/usr/sbin/iw"
 LIBNL3_LIB="${APKROOT}/usr/lib/libnl-3.so.200.26.0"
 LIBNL_GENL3_LIB="${APKROOT}/usr/lib/libnl-genl-3.so.200.26.0"
+E2FSCK_BIN="${APKROOT}/sbin/e2fsck"
+LIBEXT2FS_LIB="${APKROOT}/usr/lib/libext2fs.so.2.4"
+LIBE2P_LIB="${APKROOT}/usr/lib/libe2p.so.2.3"
+LIBCOM_ERR_LIB="${APKROOT}/usr/lib/libcom_err.so.2.1"
+LIBBLKID_LIB="${APKROOT}/usr/lib/libblkid.so.1.1.0"
+LIBUUID_LIB="${APKROOT}/usr/lib/libuuid.so.1.3.0"
+LIBECONF_LIB="${APKROOT}/usr/lib/libeconf.so.0.8.4"
 for f in "${SUDO_BIN}" "${MUSL_LOADER}" "${MUSL_LIBC}" "${PAM_LIB}" \
          "${PAM_PERMIT}" "${LIBGCC_S}" "${IW_BIN}" "${LIBNL3_LIB}" \
-         "${LIBNL_GENL3_LIB}"; do
+         "${LIBNL_GENL3_LIB}" "${E2FSCK_BIN}" "${LIBEXT2FS_LIB}" \
+         "${LIBE2P_LIB}" "${LIBCOM_ERR_LIB}" "${LIBBLKID_LIB}" \
+         "${LIBUUID_LIB}" "${LIBECONF_LIB}"; do
 	if [ ! -e "$f" ]; then
 		echo "apk payload missing: $f" >&2
 		exit 1
@@ -271,6 +304,7 @@ cp "${RESCUE_DIR}/initramfs/etc/group" "${ROOT}/etc/group"
 cp "${RESCUE_DIR}/initramfs/etc/shells" "${ROOT}/etc/shells"
 cp "${RESCUE_DIR}/initramfs/etc/issue" "${ROOT}/etc/issue"
 cp "${RESCUE_DIR}/initramfs/etc/rescue.conf" "${ROOT}/etc/rescue.conf"
+cp "${RESCUE_DIR}/initramfs/etc/e2fsck.conf" "${ROOT}/etc/e2fsck.conf"
 mkdir -p "${ROOT}/usr/bin"
 mkdir -p "${ROOT}/usr/lib"
 cp "${RESCUE_DIR}/initramfs/usr/lib/c2s-gadget.sh" "${ROOT}/usr/lib/c2s-gadget.sh"
@@ -304,7 +338,7 @@ chmod 0755 "${ROOT}/usr/sbin/c2s-gadget-init"
 mkdir -p "${ROOT}/etc/systemd/network"
 cp "${RESCUE_DIR}/initramfs/etc/systemd/network/10-gadget.link" "${ROOT}/etc/systemd/network/10-gadget.link"
 chmod 0644 "${ROOT}/etc/systemd/network/10-gadget.link"
-chmod 0644 "${ROOT}/etc/rescue.conf" "${ROOT}/etc/issue" "${ROOT}/etc/shells"
+chmod 0644 "${ROOT}/etc/rescue.conf" "${ROOT}/etc/e2fsck.conf" "${ROOT}/etc/issue" "${ROOT}/etc/shells"
 
 # sudo-rs and its runtime libraries (passwordless sudo for the SSH login
 # user).  sudo itself must be setuid root for sudo-rs to even load it: it
@@ -335,6 +369,29 @@ ln -sf libnl-3.so.200.26.0 "${ROOT}/usr/lib/libnl-3.so.200"
 cp "${LIBNL_GENL3_LIB}" "${ROOT}/usr/lib/libnl-genl-3.so.200.26.0"
 chmod 0755 "${ROOT}/usr/lib/libnl-genl-3.so.200.26.0"
 ln -sf libnl-genl-3.so.200.26.0 "${ROOT}/usr/lib/libnl-genl-3.so.200"
+
+# Offline e2fsck + runtime libs (issue #52).
+cp "${E2FSCK_BIN}" "${ROOT}/sbin/e2fsck"
+chmod 0755 "${ROOT}/sbin/e2fsck"
+ln -sf e2fsck "${ROOT}/sbin/fsck.ext4"
+cp "${LIBEXT2FS_LIB}" "${ROOT}/usr/lib/libext2fs.so.2.4"
+chmod 0755 "${ROOT}/usr/lib/libext2fs.so.2.4"
+ln -sf libext2fs.so.2.4 "${ROOT}/usr/lib/libext2fs.so.2"
+cp "${LIBE2P_LIB}" "${ROOT}/usr/lib/libe2p.so.2.3"
+chmod 0755 "${ROOT}/usr/lib/libe2p.so.2.3"
+ln -sf libe2p.so.2.3 "${ROOT}/usr/lib/libe2p.so.2"
+cp "${LIBCOM_ERR_LIB}" "${ROOT}/usr/lib/libcom_err.so.2.1"
+chmod 0755 "${ROOT}/usr/lib/libcom_err.so.2.1"
+ln -sf libcom_err.so.2.1 "${ROOT}/usr/lib/libcom_err.so.2"
+cp "${LIBBLKID_LIB}" "${ROOT}/usr/lib/libblkid.so.1.1.0"
+chmod 0755 "${ROOT}/usr/lib/libblkid.so.1.1.0"
+ln -sf libblkid.so.1.1.0 "${ROOT}/usr/lib/libblkid.so.1"
+cp "${LIBUUID_LIB}" "${ROOT}/usr/lib/libuuid.so.1.3.0"
+chmod 0755 "${ROOT}/usr/lib/libuuid.so.1.3.0"
+ln -sf libuuid.so.1.3.0 "${ROOT}/usr/lib/libuuid.so.1"
+cp "${LIBECONF_LIB}" "${ROOT}/usr/lib/libeconf.so.0.8.4"
+chmod 0755 "${ROOT}/usr/lib/libeconf.so.0.8.4"
+ln -sf libeconf.so.0.8.4 "${ROOT}/usr/lib/libeconf.so.0"
 
 # sudoers + PAM configuration.  Both must be root-owned and (for the
 # sudoers files) mode 0440 or sudo-rs refuses to load them; the modes are
@@ -474,6 +531,7 @@ LIST="${WORK}/cpio.list"
 	echo "file /etc/shells ${ROOT}/etc/shells 0644 0 0"
 	echo "file /etc/issue ${ROOT}/etc/issue 0644 0 0"
 	echo "file /etc/rescue.conf ${ROOT}/etc/rescue.conf 0644 0 0"
+	echo "file /etc/e2fsck.conf ${ROOT}/etc/e2fsck.conf 0644 0 0"
 	echo "file /usr/bin/rescue-telnet ${ROOT}/usr/bin/rescue-telnet 0755 0 0"
 	echo "file /usr/bin/rescue-menu ${ROOT}/usr/bin/rescue-menu 0755 0 0"
 	echo "file /usr/bin/rescue-menu-keys ${ROOT}/usr/bin/rescue-menu-keys 0755 0 0"
@@ -505,6 +563,21 @@ LIST="${WORK}/cpio.list"
 	echo "slink /usr/lib/libnl-3.so.200 libnl-3.so.200.26.0 0755 0 0"
 	echo "file /usr/lib/libnl-genl-3.so.200.26.0 ${ROOT}/usr/lib/libnl-genl-3.so.200.26.0 0755 0 0"
 	echo "slink /usr/lib/libnl-genl-3.so.200 libnl-genl-3.so.200.26.0 0755 0 0"
+	# Offline e2fsck + runtime libs (issue #52).
+	echo "file /sbin/e2fsck ${ROOT}/sbin/e2fsck 0755 0 0"
+	echo "slink /sbin/fsck.ext4 e2fsck 0755 0 0"
+	echo "file /usr/lib/libext2fs.so.2.4 ${ROOT}/usr/lib/libext2fs.so.2.4 0755 0 0"
+	echo "slink /usr/lib/libext2fs.so.2 libext2fs.so.2.4 0755 0 0"
+	echo "file /usr/lib/libe2p.so.2.3 ${ROOT}/usr/lib/libe2p.so.2.3 0755 0 0"
+	echo "slink /usr/lib/libe2p.so.2 libe2p.so.2.3 0755 0 0"
+	echo "file /usr/lib/libcom_err.so.2.1 ${ROOT}/usr/lib/libcom_err.so.2.1 0755 0 0"
+	echo "slink /usr/lib/libcom_err.so.2 libcom_err.so.2.1 0755 0 0"
+	echo "file /usr/lib/libblkid.so.1.1.0 ${ROOT}/usr/lib/libblkid.so.1.1.0 0755 0 0"
+	echo "slink /usr/lib/libblkid.so.1 libblkid.so.1.1.0 0755 0 0"
+	echo "file /usr/lib/libuuid.so.1.3.0 ${ROOT}/usr/lib/libuuid.so.1.3.0 0755 0 0"
+	echo "slink /usr/lib/libuuid.so.1 libuuid.so.1.3.0 0755 0 0"
+	echo "file /usr/lib/libeconf.so.0.8.4 ${ROOT}/usr/lib/libeconf.so.0.8.4 0755 0 0"
+	echo "slink /usr/lib/libeconf.so.0 libeconf.so.0.8.4 0755 0 0"
 	# sudoers files: root-owned and 0440, or sudo-rs refuses to load them.
 	echo "file /etc/sudoers ${ROOT}/etc/sudoers 0440 0 0"
 	echo "file /etc/sudoers.d/90-rescue ${ROOT}/etc/sudoers.d/90-rescue 0440 0 0"

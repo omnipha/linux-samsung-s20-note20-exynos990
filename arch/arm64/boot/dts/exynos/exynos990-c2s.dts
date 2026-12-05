@@ -203,6 +203,11 @@
 		 * ion_video_stream, ion_crypto, ion_npu_fw, camera) and TWRP 4.19
 		 * kernel memblock allocations (9f0c00000..9ffffffff) are omitted (~1.0 GiB).
 		 */
+		sec_debug_magic: sec_debug_magic@80000000 {
+			reg = <0x0 0x80000000 0x1000>;
+			no-map;
+		};
+
 		ect@90000000 {
 			reg = <0x0 0x90000000 0x4b000>;
 			no-map;
