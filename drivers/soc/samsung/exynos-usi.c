@@ -172,7 +172,8 @@ static int exynos_usi_set_sw_conf(struct exynos_usi *usi, size_t mode)
  */
 static int exynos_usi_enable(const struct exynos_usi *usi)
 {
-	u32 val;
+	u32 val, con, opt;
+	unsigned int sw = 0;
 	int ret;
 
 	ret = clk_bulk_prepare_enable(usi->data->num_clks, usi->clks);
@@ -192,6 +193,13 @@ static int exynos_usi_enable(const struct exynos_usi *usi)
 		val |= USI_OPTION_CLKREQ_ON;
 		writel(val, usi->regs + USI_OPTION);
 	}
+
+	con = readl(usi->regs + USI_CON);
+	opt = readl(usi->regs + USI_OPTION);
+	if (usi->sysreg)
+		regmap_read(usi->sysreg, usi->sw_conf, &sw);
+	dev_info(usi->dev, "mode=%zu sw_conf=0x%x con=0x%x opt=0x%x\n",
+		 usi->mode, sw, con, opt);
 
 	clk_bulk_disable_unprepare(usi->data->num_clks, usi->clks);
 
