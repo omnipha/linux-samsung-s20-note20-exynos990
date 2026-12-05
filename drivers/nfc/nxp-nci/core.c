@@ -42,13 +42,21 @@ static int nxp_nci_open(struct nci_dev *ndev)
 		goto open_exit;
 	}
 
+	info->mode = NXP_NCI_MODE_NCI;
 	if (info->phy_ops->set_mode)
 		r = info->phy_ops->set_mode(info->phy_id, NXP_NCI_MODE_NCI);
-
-	info->mode = NXP_NCI_MODE_NCI;
+	if (r < 0)
+		info->mode = NXP_NCI_MODE_COLD;
 
 open_exit:
 	mutex_unlock(&info->info_lock);
+	/*
+	 * NXP NCI 2.0 controllers emit an unsolicited power-on CORE_RESET_NTF
+	 * ~30-45 ms after VEN goes high; let the IRQ thread drain it before
+	 * nci_open_device() sets NCI_INIT and sends CORE_RESET_CMD.
+	 */
+	if (!r)
+		msleep(80);
 	return r;
 }
 

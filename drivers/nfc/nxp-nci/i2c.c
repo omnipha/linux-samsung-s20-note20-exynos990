@@ -351,10 +351,13 @@ static int nxp_nci_i2c_probe(struct i2c_client *client)
 				 nxp_nci_i2c_irq_thread_fn,
 				 IRQF_ONESHOT,
 				 NXP_NCI_I2C_DRIVER_NAME, phy);
-	if (r < 0)
+	if (r < 0) {
 		nfc_err(&client->dev, "Unable to register IRQ handler\n");
+		return r;
+	}
 
-	return r;
+	dev_info(&client->dev, "probed (irq=%d)\n", client->irq);
+	return 0;
 }
 
 static void nxp_nci_i2c_remove(struct i2c_client *client)
