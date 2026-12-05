@@ -1044,7 +1044,7 @@ config LEDS_ACER_A500
 
 config LEDS_S2MPB02
 	tristate "Samsung S2MPB02 Flash/Torch LED support"
-	depends on LEDS_CLASS && I2C
+	depends on LEDS_CLASS && I2C && REGULATOR
 	select REGMAP_I2C
 	help
 	  Say Y here to enable I2C probe and torch LED support for the
