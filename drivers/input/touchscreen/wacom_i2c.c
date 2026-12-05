@@ -104,7 +104,9 @@ static struct attribute *wacom_i2c_attrs[] = {
 	&dev_attr_pdct.attr,
 	NULL
 };
-ATTRIBUTE_GROUPS(wacom_i2c);
+static const struct attribute_group wacom_i2c_group = {
+	.attrs = wacom_i2c_attrs,
+};
 
 static int wacom_query_device(struct i2c_client *client,
 			      struct wacom_features *features)
