@@ -145,6 +145,7 @@ static void r8s_typec_fw_init(struct r8s_typec *d)
 		{ OPCODE_SAMSUNG_FACTORY_TEST, 0x00 },
 		{ OPCODE_SAMSUNG_FW_AUTOIBUS, 0x01 },
 		{ OPCODE_SET_ALTERNATEMODE, 0x03 },
+		{ OPCODE_CTRL1_W, CTRL1_COM_USB },
 	};
 	int i, ret;
 
@@ -226,8 +227,10 @@ static void r8s_typec_apply(struct r8s_typec *d)
 		role = USB_ROLE_NONE;
 	else if (d->ccstat == CC_AUDIO_ACCESSORY || d->ccstat == CC_DEBUG_ACCESSORY)
 		role = USB_ROLE_NONE;
-	else
+	else if (d->pd1 & PD_PSRDY)
 		role = (d->pd1 & PD_DATAROLE_DFP) ? USB_ROLE_HOST : USB_ROLE_DEVICE;
+	else
+		role = source ? USB_ROLE_HOST : USB_ROLE_DEVICE;
 
 	/* VBUS before host mode on attach, after device mode on detach */
 	if (source)
