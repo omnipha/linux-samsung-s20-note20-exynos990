@@ -1003,4 +1003,13 @@ config INPUT_STPMIC1_ONKEY
 	  To compile this driver as a module, choose M here: the
 	  module will be called stpmic1_onkey.
 
+config INPUT_CS40L25A
+	tristate "Cirrus Logic CS40L25A haptic driver"
+	depends on I2C
+	select INPUT_FF_MEMLESS
+	select REGMAP_I2C
+	help
+	  Say Y here to enable I2C probe and force-feedback support for the
+	  Cirrus Logic CS40L25A haptic actuator controller.
+
 endif
