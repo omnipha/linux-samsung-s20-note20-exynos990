@@ -455,6 +455,13 @@
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
 	};
+
+	grip_irq: grip-irq-pins {
+		samsung,pins = "gpa3-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+	};
 };
 
 &usbdrd {
@@ -577,6 +584,18 @@
 	/delete-property/ compatible;
 };
 
+&hsi2c_39 {
+	/delete-property/ compatible;
+};
+
+&usi_00_cmgp {
+	/delete-property/ compatible;
+};
+
+&usi_00_cmgp_i2c {
+	/delete-property/ compatible;
+};
+
 &hsi2c_44 {
 	/delete-property/ compatible;
 };
@@ -668,6 +687,12 @@
 	regulators {
 		/* BUCK4M is QCA6390 WiFi on S20; c2s uses BCM4375 + wlan_power GPIO. */
 		/delete-node/ buck4m;
+
+		ldo24: ldo24 {
+			regulator-name = "VDD_GRIP_3P3";
+			regulator-min-microvolt = <3300000>;
+			regulator-max-microvolt = <3300000>;
+		};
 	};
 };
 
@@ -946,6 +971,31 @@
 			fwe-gpios = <&gpm8 0 GPIO_ACTIVE_HIGH>;
 			touchscreen-inverted-x;
 			touchscreen-swapped-x-y;
+		};
+	};
+
+	/*
+	 * USI_CMGP0 (hsi2c_39 @ 0x15d10000) has no Linux CMU_CMGP/CMU_APM
+	 * clock driver (IPCLK stays gated under EL3/APM ownership), so drive
+	 * gpm2-0 (SCL) and gpm3-0 (SDA) via i2c-gpio (issue #44).
+	 */
+	i2c_grip: i2c-gpio-grip {
+		compatible = "i2c-gpio";
+		sda-gpios = <&gpm3 0 GPIO_ACTIVE_HIGH>;
+		scl-gpios = <&gpm2 0 GPIO_ACTIVE_HIGH>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		sx9360@28 {
+			compatible = "semtech,sx9360";
+			reg = <0x28>;
+			interrupt-parent = <&gpa3>;
+			interrupts = <0 IRQ_TYPE_EDGE_FALLING>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&grip_irq>;
+			vdd-supply = <&ldo24>;
+			svdd-supply = <&reg_dummy>;
 		};
 	};
 };
