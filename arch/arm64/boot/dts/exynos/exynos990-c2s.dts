@@ -337,6 +337,32 @@
 	};
 
 	/*
+	 * WIP issue #44: Hall switches from stock DTBO entry[7] (gpa3-6 / gpa0-2).
+	 * Note: sx9360@28 (hsi2c_39 @15d10000) needs cmu_cmgp + S2MPS19 LDO24M;
+	 * accel/gyro/mag/baro/prox behind BCM4773 (spi_14), rear tcs3407, and
+	 * vl53l5 ToF lack mainline drivers. Untested on hardware.
+	 */
+	hall-sensors {
+		compatible = "gpio-keys";
+		pinctrl-0 = <&hall_irq &certify_hall_irq>;
+		pinctrl-names = "default";
+
+		hall-sensor {
+			label = "Hall Sensor";
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_LID>;
+			gpios = <&gpa3 6 GPIO_ACTIVE_LOW>;
+		};
+
+		certify-hall-sensor {
+			label = "Certify Hall Sensor";
+			linux,input-type = <EV_SW>;
+			linux,code = <SW_TABLET_MODE>;
+			gpios = <&gpa0 2 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	/*
 	 * S-Boot merges stock DTBO fragment@model onto '/', creating /gpio_keys
 	 * with status = "okay" and compatible = "gpio-keys" alongside our
 	 * mainline /gpio-keys node (same gpa2-4 / gpa0-4 / gpa0-3 GPIOs).
@@ -384,6 +410,20 @@
 
 	nfc_irq: nfc-irq-pins {
 		samsung,pins = "gpa1-2";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+	};
+
+	hall_irq: hall-irq-pins {
+		samsung,pins = "gpa3-6";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+	};
+
+	certify_hall_irq: certify-hall-irq-pins {
+		samsung,pins = "gpa0-2";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
