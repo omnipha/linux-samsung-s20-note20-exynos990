@@ -5,9 +5,10 @@
 # Note20 Ultra 5G (c2s).
 #
 # Creates an ext4 filesystem image with label 'c2s-root' (<= 8 GB) containing:
-#   - systemd, udev, openssh-server, sudo, ca-certificates
-#   - Phosh, phoc, squeekboard, gnome-session, fonts
-#   - Mesa (Panfrost / KMSRO, EGL/GLES), libinput
+#   - systemd, udev, openssh-server, sudo, ca-certificates, git, xz-utils
+#   - Phosh, phoc, squeekboard, gnome-session, librsvg2-common, wlr-randr, fonts
+#   - Chromium (Wayland + kernel userns/seccomp sandbox) and Node.js v24.23.0
+#   - Mesa (Panfrost / KMSRO, EGL/GLES), libinput, c2s-touch-rotate (s6sy761)
 #   - NetworkManager, wpasupplicant, iw, firmware-brcm80211
 #   - User 'rescue' (uid 1000) autologin via greetd, NO lock screen, NO PIN
 #   - Passwordless sudo for 'rescue' (0440 in /etc/sudoers.d/90-rescue)
@@ -16,7 +17,8 @@
 #   - c2s-flash-boot available at /usr/sbin/c2s-flash-boot
 #
 # Output:
-#   ${OUTDIR}/c2s-root.img (ext4, label c2s-root, default size 6 GiB)
+#   ${OUTDIR}/c2s-root.img (ext4, label c2s-root, default size 6 GiB;
+#   expand on-device after flashing userdata with: resize2fs /dev/block/by-name/userdata)
 
 set -euo pipefail
 export PATH="/usr/sbin:/sbin:/usr/bin:/bin:${PATH}"
@@ -84,15 +86,15 @@ else
     PACKAGES=(
         # Base system
         systemd systemd-sysv udev dbus-broker
-        sudo openssh-server ca-certificates curl nano less procps psmisc iproute2 e2fsprogs python3 libglib2.0-bin
-        # Display & Phosh
-        phosh phoc squeekboard phosh-mobile-tweaks gnome-session-bin gnome-settings-daemon greetd librsvg2-common
+        sudo openssh-server ca-certificates curl git xz-utils nano less procps psmisc iproute2 e2fsprogs python3 libglib2.0-bin
+        # Display, Phosh & Browser
+        phosh phoc squeekboard phosh-mobile-tweaks gnome-session-bin gnome-settings-daemon greetd librsvg2-common wlr-randr chromium
         # Mesa & GPU & Input
         libgl1-mesa-dri libegl-mesa0 libgles2 mesa-utils mesa-utils-bin libinput-bin libinput-tools grim
         # Networking & Wi-Fi & Bluetooth & Time
         network-manager wpasupplicant iw wireless-regdb firmware-brcm80211 bluez rfkill systemd-timesyncd
         # Fonts
-        fonts-dejavu-core fonts-lato
+        fonts-dejavu-core fonts-dejavu-mono fonts-lato fonts-liberation fonts-noto-color-emoji
     )
     PKG_LIST=$(IFS=,; echo "${PACKAGES[*]}")
 
@@ -281,6 +283,37 @@ if [ -n "${C2S_MESA_G77_DIR:-}" ] && [ -d "${C2S_MESA_G77_DIR}" ]; then
     sudo -n cp -a "${C2S_MESA_G77_DIR}/." "${MNT}/opt/mesa-g77/"
 fi
 
+# 9b. Chromium Wayland configuration (uses kernel userns + seccomp-bpf sandbox, issue #51)
+sudo -n mkdir -p "${MNT}/etc/chromium.d"
+sudo -n tee "${MNT}/etc/chromium.d/c2s-wayland" > /dev/null <<'EOF'
+export CHROMIUM_FLAGS="$CHROMIUM_FLAGS --ozone-platform=wayland --force-device-scale-factor=2"
+EOF
+sudo -n chmod 0644 "${MNT}/etc/chromium.d/c2s-wayland"
+
+# 9c. Node.js runtime in /usr/local (set C2S_NODE_TARBALL or C2S_INSTALL_NODE=1; C2S_INSTALL_NODE=0 skips)
+NODE_VERSION="${C2S_NODE_VERSION:-v24.23.0}"
+NODE_TARBALL_NAME="node-${NODE_VERSION}-linux-arm64.tar.xz"
+if [ -n "${C2S_NODE_TARBALL:-}" ] && [ -f "${C2S_NODE_TARBALL}" ]; then
+    step "Installing Node.js ${NODE_VERSION} from ${C2S_NODE_TARBALL} into /usr/local"
+    sudo -n tar -xJf "${C2S_NODE_TARBALL}" -C "${MNT}/usr/local" --strip-components=1 --no-same-owner >> "${LOG}" 2>&1
+elif [ "${C2S_INSTALL_NODE:-1}" = "1" ]; then
+    step "Downloading and installing Node.js ${NODE_VERSION} (linux-arm64) into /usr/local"
+    NODE_TMP=$(mktemp -d /tmp/c2s-node.XXXXXX)
+    NODE_URL_BASE="https://nodejs.org/dist/${NODE_VERSION}"
+    if curl -fsSL "${NODE_URL_BASE}/SHASUMS256.txt" -o "${NODE_TMP}/SHASUMS256.txt" \
+       && curl -fsSL "${NODE_URL_BASE}/${NODE_TARBALL_NAME}" -o "${NODE_TMP}/${NODE_TARBALL_NAME}" \
+       && (cd "${NODE_TMP}" && grep " ${NODE_TARBALL_NAME}\$" SHASUMS256.txt | sha256sum -c -) >> "${LOG}" 2>&1; then
+        sudo -n tar -xJf "${NODE_TMP}/${NODE_TARBALL_NAME}" -C "${MNT}/usr/local" --strip-components=1 --no-same-owner >> "${LOG}" 2>&1
+    else
+        echo "ERROR: failed to download or verify ${NODE_TARBALL_NAME}" >&2
+        rm -rf "${NODE_TMP}"
+        exit 1
+    fi
+    rm -rf "${NODE_TMP}"
+else
+    echo "NOTE: Node.js ${NODE_VERSION} skipped (C2S_INSTALL_NODE=${C2S_INSTALL_NODE:-0})" >> "${LOG}"
+fi
+
 sudo -n mkdir -p "${MNT}/etc/greetd"
 sudo -n tee "${MNT}/etc/greetd/config.toml" > /dev/null <<'EOF'
 [terminal]
@@ -427,13 +460,59 @@ HandleSuspendKey=ignore
 IdleAction=ignore
 EOF
 
-# Touch s6sy761: keep awake, map raw 4096x4096 coordinates to the 1440x3088 axes
+# Touch s6sy761: keep awake, map raw 4096x4096 coordinates to the 1440x3088 axes,
+# and update the calibration matrix dynamically via c2s-touch-rotate user service.
 sudo -n tee "${MNT}/etc/udev/rules.d/90-s6sy761-nopm.rules" > /dev/null <<'EOF'
 ACTION=="add", SUBSYSTEM=="i2c", DRIVER=="s6sy761", ATTR{power/control}="on"
 EOF
 sudo -n tee "${MNT}/etc/udev/rules.d/91-s6sy761-calib.rules" > /dev/null <<'EOF'
+# s6sy761: Matrix passend zur Ausgabedrehung, geschrieben von c2s-touch-rotate
 ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="s6sy761", ENV{LIBINPUT_CALIBRATION_MATRIX}="0.3514 0 0 0 0.7539 0"
 EOF
+sudo -n tee "${MNT}/usr/local/bin/c2s-touch-rotate" > /dev/null <<'EOF'
+#!/usr/bin/env python3
+# Passt die Touch-Kalibriermatrix des s6sy761 an die Phosh-Ausgabedrehung an (Wayland-Transform 0..3).
+import json, subprocess, time
+M = {0: "0.3514 0 0 0 0.7539 0", 1: "0 -0.7539 1 0.3514 0 0",
+     2: "-0.3514 0 1 0 -0.7539 1", 3: "0 0.7539 0 -0.3514 0 1"}
+RULE = ('# s6sy761: Matrix passend zur Ausgabedrehung, geschrieben von c2s-touch-rotate\n'
+        'ACTION=="add|change", KERNEL=="event*", ATTRS{name}=="s6sy761", ENV{LIBINPUT_CALIBRATION_MATRIX}="%s"\n')
+def transform():
+    try:
+        o = subprocess.run(["busctl", "--user", "--json=short", "call", "org.gnome.Mutter.DisplayConfig",
+                            "/org/gnome/Mutter/DisplayConfig", "org.gnome.Mutter.DisplayConfig",
+                            "GetCurrentState"], capture_output=True, text=True, timeout=5).stdout
+        return json.loads(o)["data"][2][0][3] & 3
+    except Exception:
+        return None
+def apply(t):
+    subprocess.run(["sudo", "-n", "tee", "/etc/udev/rules.d/91-s6sy761-calib.rules"],
+                   input=RULE % M[t], text=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["sudo", "-n", "udevadm", "control", "--reload"])
+    subprocess.run(["sudo", "-n", "sh", "-c",
+        "cd /sys/bus/i2c/drivers/s6sy761 && echo 1-0048 > unbind; sleep 1; echo 1-0048 > bind"])
+last = None
+while True:
+    t = transform()
+    if t is not None and t != last:
+        apply(t); last = t
+    time.sleep(2)
+EOF
+sudo -n chmod 0755 "${MNT}/usr/local/bin/c2s-touch-rotate"
+sudo -n mkdir -p "${MNT}/etc/systemd/user/default.target.wants"
+sudo -n tee "${MNT}/etc/systemd/user/c2s-touch-rotate.service" > /dev/null <<'EOF'
+[Unit]
+Description=Touch-Kalibriermatrix an Bildschirmdrehung anpassen
+After=graphical-session.target
+[Service]
+ExecStart=/usr/local/bin/c2s-touch-rotate
+Restart=always
+RestartSec=3
+[Install]
+WantedBy=default.target
+EOF
+sudo -n chmod 0644 "${MNT}/etc/systemd/user/c2s-touch-rotate.service"
+sudo -n ln -sf /etc/systemd/user/c2s-touch-rotate.service "${MNT}/etc/systemd/user/default.target.wants/c2s-touch-rotate.service"
 
 # No lock screen, no PIN, no idle blanking (Debian phosh schema is sm.puri.phosh.lockscreen)
 sudo -n tee "${MNT}/usr/share/glib-2.0/schemas/99_c2s_no_lockscreen.gschema.override" > /dev/null <<'EOF'
