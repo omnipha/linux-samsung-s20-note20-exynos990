@@ -26,6 +26,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/seq_file.h>
+#include <linux/uaccess.h>
 #include <sound/cs35l41.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
@@ -490,6 +491,153 @@ static int abox_state_show(struct seq_file *s, void *unused)
 }
 DEFINE_SHOW_ATTRIBUTE(abox_state);
 
+static int abox_regs_show(struct seq_file *s, void *unused)
+{
+	struct exynos990_abox *a = s->private;
+	static const u16 cmu_offs[] = {
+		0x0100, 0x010c, 0x0140, 0x014c, 0x0600,
+		0x1000, 0x1004, 0x1008, 0x100c, 0x1010, 0x1014, 0x1018, 0x101c, 0x1020,
+		0x1800, 0x1804, 0x1808, 0x180c, 0x1824, 0x1828, 0x182c, 0x1830, 0x1834, 0x1838, 0x183c,
+		0x2008, 0x2010, 0x2014, 0x2018, 0x201c, 0x2020, 0x2024, 0x2028, 0x202c, 0x2030,
+	};
+	unsigned int i, o;
+	int ret;
+
+	ret = abox_ensure_hw_up(a);
+	if (ret)
+		return ret;
+
+	seq_puts(s, "=== ABOX 0x0000..0x007c ===\n");
+	for (o = 0; o < 0x80; o += 4)
+		seq_printf(s, "  +%#06x: %#010x\n", o, readl(a->abox + o));
+	seq_puts(s, "=== ABOX SPUS 0x0200..0x0250 ===\n");
+	for (o = 0x200; o < 0x250; o += 4)
+		seq_printf(s, "  +%#06x: %#010x\n", o, readl(a->abox + o));
+	seq_puts(s, "=== ABOX UAIF 0x0500..0x0540 ===\n");
+	for (o = 0x500; o < 0x540; o += 4)
+		seq_printf(s, "  +%#06x: %#010x\n", o, readl(a->abox + o));
+	seq_puts(s, "=== ABOX RDMA0 0x1000..0x1040 ===\n");
+	for (o = 0x1000; o < 0x1040; o += 4)
+		seq_printf(s, "  +%#06x: %#010x\n", o, readl(a->abox + o));
+	seq_puts(s, "=== CMU_AUD ===\n");
+	for (i = 0; i < ARRAY_SIZE(cmu_offs); i++)
+		seq_printf(s, "  +%#06x: %#010x\n", cmu_offs[i], readl(a->cmu + cmu_offs[i]));
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(abox_regs);
+
+static ssize_t abox_poke_write(struct file *file, const char __user *ubuf,
+			       size_t count, loff_t *ppos)
+{
+	struct exynos990_abox *a = file_inode(file)->i_private;
+	char buf[64], blk[8];
+	unsigned int off, val;
+	int n, ret;
+
+	if (count >= sizeof(buf))
+		return -EINVAL;
+	if (copy_from_user(buf, ubuf, count))
+		return -EFAULT;
+	buf[count] = '\0';
+
+	n = sscanf(buf, "%7s %x %x", blk, &off, &val);
+	if (n != 3 || (off & 3))
+		return -EINVAL;
+	ret = abox_ensure_hw_up(a);
+	if (ret)
+		return ret;
+
+	if (!strcmp(blk, "abox") && off < 0x4000)
+		writel(val, a->abox + off);
+	else if (!strcmp(blk, "cmu") && off < 0x3000)
+		writel(val, a->cmu + off);
+	else
+		return -EINVAL;
+
+	return count;
+}
+
+static const struct file_operations abox_poke_fops = {
+	.write = abox_poke_write,
+	.llseek = noop_llseek,
+};
+
+static int abox_dma_probe_show(struct seq_file *s, void *unused)
+{
+	struct exynos990_abox *a = s->private;
+	void __iomem *r = a->abox + RDMA0_BASE;
+	dma_addr_t dma;
+	s16 *buf;
+	u32 c0, c1, ctrl0, r0, r50, u50, val, mask;
+	unsigned long audif_hz = clk_get_rate(a->audif);
+	unsigned int div, i;
+	int ret;
+
+	ret = abox_ensure_hw_up(a);
+	if (ret)
+		return ret;
+
+	buf = dma_alloc_coherent(a->dev, SZ_16K, &dma, GFP_KERNEL);
+	if (!buf)
+		return -ENOMEM;
+
+	for (i = 0; i < SZ_16K / 4; i++) {
+		s16 v = (i % 48) < 24 ? 1024 : -1024;
+		buf[2 * i] = v;
+		buf[2 * i + 1] = v;
+	}
+
+	writel(readl(a->cmu + CMU_MUX_UAIF2) & ~0x3, a->cmu + CMU_MUX_UAIF2);
+	writel(readl(a->cmu + CMU_GAT_UAIF2) | BIT(21), a->cmu + CMU_GAT_UAIF2);
+	div = max(1UL, DIV_ROUND_CLOSEST_ULL(audif_hz, 48000 * 32));
+	cmu_div_set(a->cmu + CMU_DIV_UAIF2, div - 1);
+
+	c1 = (0x09 << 24) | (1 << 18) | (15 << 12) | BIT(22) | (15 << 6) | 15;
+	writel(c1, a->abox + ABOX_UAIF2_CTRL1);
+	c0 = (readl(a->abox + ABOX_UAIF2_CTRL0) & ~0x7) | UAIF_MODE_MASTER;
+	writel(c0, a->abox + ABOX_UAIF2_CTRL0);
+
+	writel(readl(r + RDMA_CTRL0) & ~RDMA_ENABLE, r + RDMA_CTRL0);
+	readl_poll_timeout(r + RDMA_STATUS, val, !(val & RDMA_PROGRESS), 100, 20000);
+	writel((readl(a->abox + ABOX_SPUS_SBANK_RDMA0) & ~GENMASK(29, 20)) | (512 << 16),
+	       a->abox + ABOX_SPUS_SBANK_RDMA0);
+	writel(min(vol_factor, 0x800000u), r + RDMA_VOL_FACTOR);
+	writel((u32)dma, r + RDMA_BUF_STR);
+	writel((u32)dma + SZ_16K, r + RDMA_BUF_END);
+	writel((u32)dma, r + RDMA_STR_POINT);
+	writel(SZ_4K, r + RDMA_BUF_OFFSET);
+	ctrl0 = (8 << 19) | BIT(5) | (0x09 << 8);
+	writel(ctrl0, r + RDMA_CTRL0);
+
+	mask = 0xfU << route_shift;
+	val = readl(a->abox + ABOX_ROUTE_CTRL0);
+	writel((val & ~mask) | ((route_val & 0xfU) << route_shift),
+	       a->abox + ABOX_ROUTE_CTRL0);
+
+	writel(ctrl0 | RDMA_ENABLE, r + RDMA_CTRL0);
+	r0 = readl(r + RDMA_STATUS);
+	writel(c0 | UAIF_SPK_ENABLE, a->abox + ABOX_UAIF2_CTRL0);
+	msleep(50);
+	r50 = readl(r + RDMA_STATUS);
+	u50 = readl(a->abox + ABOX_UAIF2_STATUS);
+
+	writel(c0, a->abox + ABOX_UAIF2_CTRL0);
+	usleep_range(500, 1000);
+	writel(ctrl0, r + RDMA_CTRL0);
+
+	seq_printf(s, "dma=%pad audif=%lu div=%u route0=%#010x sbank=%#010x\n",
+		   &dma, audif_hz, div, readl(a->abox + ABOX_ROUTE_CTRL0),
+		   readl(a->abox + ABOX_SPUS_SBANK_RDMA0));
+	seq_printf(s, "UAIF2_C0=%#010x UAIF2_C1=%#010x UAIF2_ST=%#010x\n",
+		   c0 | UAIF_SPK_ENABLE, c1, u50);
+	seq_printf(s, "RDMA0_C0=%#010x st0=%#010x st50=%#010x\n",
+		   ctrl0 | RDMA_ENABLE, r0, r50);
+
+	dma_free_coherent(a->dev, SZ_16K, buf, dma);
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(abox_dma_probe);
+
 static int exynos990_abox_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -583,6 +731,9 @@ err_codecs:
 
 	a->dbg = debugfs_create_dir("exynos990-abox", NULL);
 	debugfs_create_file("state", 0444, a->dbg, a, &abox_state_fops);
+	debugfs_create_file("regs", 0444, a->dbg, a, &abox_regs_fops);
+	debugfs_create_file("poke", 0200, a->dbg, a, &abox_poke_fops);
+	debugfs_create_file("dma_probe", 0444, a->dbg, a, &abox_dma_probe_fops);
 	dev_info(dev, "c2s speaker card registered (boot-safe; dma=%s)\n",
 		 a->dma_resv_ok ? "abox_reserved@0xf8000000" : "coherent");
 	return 0;
