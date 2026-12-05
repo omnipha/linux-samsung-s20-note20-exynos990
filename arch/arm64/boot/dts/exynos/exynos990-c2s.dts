@@ -585,6 +585,14 @@
 	/delete-property/ compatible;
 };
 
+&spi_14 {
+	/delete-property/ compatible;
+};
+
+&usi_14 {
+	/delete-property/ compatible;
+};
+
 &pcie_0 {
 	/delete-property/ compatible;
 };
@@ -952,6 +960,7 @@
 
 &soc {
 	/*
+<<<<<<< HEAD
 	 * Issue #46: CS40L25A haptics on hsi2c_5 (0x105a0000, gpp1-2/3)
 	 * behind USI_I2C (usi@105a00c0, sysreg_peric0 0x102c, PERIC0 TOP0 10).
 	 */
@@ -1033,6 +1042,53 @@
 					leds1 = "leds-sec1";
 					leds2 = "torch-sec1";
 				};
+			};
+		};
+	};
+
+	/*
+	 * WIP issue #47: BCM4773 GNSS/sensor-hub SPI bus (spi_14 @0x10650000,
+	 * gpp3-4..7) behind USI_SPI (usi@106500c0, sysreg_peric0 0x1044, PERIC0 TOP1 5).
+	 * No mainline BCM4773 SSP driver exists (requires proprietary firmware);
+	 * expose spidev via compatible fallback for bus & hardware verification.
+	 */
+	usi_gnss: usi@106500c0 {
+		compatible = "samsung,exynos850-usi";
+		reg = <0x106500c0 0x20>;
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_PCLK_5>,
+			 <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_IPCLK_5>;
+		clock-names = "pclk", "ipclk";
+		samsung,sysreg = <&sysreg_peric0 0x1044>;
+		samsung,mode = <2>; /* USI_V2_SPI */
+		samsung,clkreq-on;
+		status = "okay";
+
+		spi_gnss: spi@10650000 {
+			compatible = "samsung,exynos850-spi";
+			reg = <0x10650000 0xc0>;
+			interrupts = <GIC_SPI 413 IRQ_TYPE_LEVEL_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_PCLK_5>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_IPCLK_5>;
+			clock-names = "spi", "spi_busclk0";
+			samsung,spi-src-clk = <0>;
+			num-cs = <1>;
+			cs-gpios = <&gpp3 7 GPIO_ACTIVE_LOW>;
+			fifo-depth = <64>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&spi14_bus &spi14_cs>;
+			status = "okay";
+
+			bcm4773@0 {
+				compatible = "ssp,BCM4773", "rohm,dh2228fv";
+				reg = <0>;
+				spi-max-frequency = <25000000>;
+				spi-cpol;
+				spi-cpha;
 			};
 		};
 	};
