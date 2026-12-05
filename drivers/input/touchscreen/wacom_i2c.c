@@ -81,10 +81,30 @@ struct wacom_i2c {
 	const struct wacom_protocol *proto;
 	struct wacom_features features;
 	struct touchscreen_properties prop;
+	struct gpio_desc *pdct_gpio;
 	u8 data[WACOM_QUERY_SIZE];
 	bool prox;
 	int tool;
 };
+
+static ssize_t pdct_show(struct device *dev, struct device_attribute *attr,
+			 char *buf)
+{
+	struct wacom_i2c *wac_i2c = dev_get_drvdata(dev);
+
+	if (!wac_i2c->pdct_gpio)
+		return -ENODEV;
+
+	return sysfs_emit(buf, "%d\n",
+			  gpiod_get_value_cansleep(wac_i2c->pdct_gpio));
+}
+static DEVICE_ATTR_RO(pdct);
+
+static struct attribute *wacom_i2c_attrs[] = {
+	&dev_attr_pdct.attr,
+	NULL
+};
+ATTRIBUTE_GROUPS(wacom_i2c);
 
 static int wacom_query_device(struct i2c_client *client,
 			      struct wacom_features *features)
@@ -383,6 +403,18 @@ static int wacom_i2c_probe(struct i2c_client *client)
 	wac_i2c->client = client;
 	wac_i2c->proto = proto;
 	wac_i2c->features = features;
+	i2c_set_clientdata(client, wac_i2c);
+
+	wac_i2c->pdct_gpio = devm_gpiod_get_optional(dev, "pdct", GPIOD_IN);
+	if (IS_ERR(wac_i2c->pdct_gpio))
+		return PTR_ERR(wac_i2c->pdct_gpio);
+	if (wac_i2c->pdct_gpio) {
+		dev_info(dev, "pdct=%d\n",
+			 gpiod_get_value_cansleep(wac_i2c->pdct_gpio));
+		error = devm_device_add_group(dev, &wacom_i2c_group);
+		if (error)
+			return error;
+	}
 
 	input = devm_input_allocate_device(dev);
 	if (!input)
