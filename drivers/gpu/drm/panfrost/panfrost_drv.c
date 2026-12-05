@@ -1001,9 +1001,19 @@ static int panfrost_probe(struct platform_device *pdev)
 	pm_runtime_get_noresume(pfdev->base.dev);
 	pm_runtime_set_active(pfdev->base.dev);
 	pm_runtime_mark_last_busy(pfdev->base.dev);
-	pm_runtime_enable(pfdev->base.dev);
 	pm_runtime_set_autosuspend_delay(pfdev->base.dev, 50); /* ~3 frames */
 	pm_runtime_use_autosuspend(pfdev->base.dev);
+	/*
+	 * On Exynos 990 (pd_g3d GENPD_FLAG_ALWAYS_ON, no CMU_G3D/PMUCAL),
+	 * panfrost_gpu_power_off() via runtime-PM autosuspend can wedge
+	 * SHADER_PWRTRANS_LO / L2_PWRTRANS_LO on cold boot (TWRP->reboot)
+	 * and cause subsequent soft-reset timeouts. Keep runtime PM active
+	 * (control=on), and configure autosuspend before pm_runtime_enable()
+	 * so set_autosuspend_delay does not synchronously suspend during probe.
+	 */
+	if (pfdev->force_cacheable)
+		pm_runtime_forbid(pfdev->base.dev);
+	pm_runtime_enable(pfdev->base.dev);
 
 	/*
 	 * Register the DRM device with the core and the connectors with
@@ -1020,6 +1030,8 @@ static int panfrost_probe(struct platform_device *pdev)
 err_out1:
 	pm_runtime_dont_use_autosuspend(pfdev->base.dev);
 	pm_runtime_disable(pfdev->base.dev);
+	if (pfdev->force_cacheable)
+		pm_runtime_allow(pfdev->base.dev);
 	panfrost_device_fini(pfdev);
 	pm_runtime_set_suspended(pfdev->base.dev);
 	pm_runtime_put_noidle(pfdev->base.dev);
@@ -1036,6 +1048,8 @@ static void panfrost_remove(struct platform_device *pdev)
 	pm_runtime_get_sync(pfdev->base.dev);
 	pm_runtime_dont_use_autosuspend(pfdev->base.dev);
 	pm_runtime_disable(pfdev->base.dev);
+	if (pfdev->force_cacheable)
+		pm_runtime_allow(pfdev->base.dev);
 	panfrost_device_fini(pfdev);
 	pm_runtime_set_suspended(pfdev->base.dev);
 	pm_runtime_put_noidle(pfdev->base.dev);
