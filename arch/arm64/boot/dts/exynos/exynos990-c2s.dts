@@ -545,6 +545,14 @@
 	/delete-property/ compatible;
 };
 
+&hsi2c_5 {
+	/delete-property/ compatible;
+};
+
+&usi_5 {
+	/delete-property/ compatible;
+};
+
 &hsi2c_7 {
 	/delete-property/ compatible;
 };
@@ -554,6 +562,14 @@
 };
 
 &hsi2c_25 {
+	/delete-property/ compatible;
+};
+
+&hsi2c_27 {
+	/delete-property/ compatible;
+};
+
+&usi_13 {
 	/delete-property/ compatible;
 };
 
@@ -935,6 +951,92 @@
 };
 
 &soc {
+	/*
+	 * Issue #46: CS40L25A haptics on hsi2c_5 (0x105a0000, gpp1-2/3)
+	 * behind USI_I2C (usi@105a00c0, sysreg_peric0 0x102c, PERIC0 TOP0 10).
+	 */
+	usi_haptics: usi@105a00c0 {
+		compatible = "samsung,exynos850-usi";
+		reg = <0x105a00c0 0x20>;
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_10>,
+			 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_10>;
+		clock-names = "pclk", "ipclk";
+		samsung,sysreg = <&sysreg_peric0 0x102c>;
+		samsung,mode = <3>; /* USI_V2_I2C */
+		samsung,clkreq-on;
+		status = "okay";
+
+		hsi2c_haptics: i2c@105a0000 {
+			compatible = "samsung,exynosautov9-hsi2c";
+			reg = <0x105a0000 0xc0>;
+			interrupts = <GIC_SPI 402 IRQ_TYPE_LEVEL_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_10>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_10>;
+			clock-names = "hsi2c", "hsi2c_pclk";
+			pinctrl-names = "default";
+			pinctrl-0 = <&hsi2c5_bus>;
+			status = "okay";
+
+			cs40l25@40 {
+				compatible = "cirrus,cs40l25a";
+				reg = <0x40>;
+				reset-gpios = <&gpp4 5 GPIO_ACTIVE_HIGH>;
+				cirrus,boost-ipk-milliamp = <3100>;
+				boost-ind-nanohenry = <1000>;
+				boost-cap-microfarad = <4>;
+			};
+		};
+	};
+
+	/*
+	 * Issue #46: S2MPB02 sub-PMIC / flash LED on hsi2c_27 (0x10640000,
+	 * gpp3-2/3) behind USI_I2C (usi@106400c0, sysreg_peric0 0x103c, PERIC0 TOP1 4).
+	 */
+	usi_s2mpb02: usi@106400c0 {
+		compatible = "samsung,exynos850-usi";
+		reg = <0x106400c0 0x20>;
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_PCLK_4>,
+			 <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_IPCLK_4>;
+		clock-names = "pclk", "ipclk";
+		samsung,sysreg = <&sysreg_peric0 0x103c>;
+		samsung,mode = <3>; /* USI_V2_I2C */
+		samsung,clkreq-on;
+		status = "okay";
+
+		hsi2c_s2mpb02: i2c@10640000 {
+			compatible = "samsung,exynosautov9-hsi2c";
+			reg = <0x10640000 0xc0>;
+			interrupts = <GIC_SPI 410 IRQ_TYPE_LEVEL_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_IPCLK_4>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_TOP1_PCLK_4>;
+			clock-names = "hsi2c", "hsi2c_pclk";
+			pinctrl-names = "default";
+			pinctrl-0 = <&hsi2c27_bus>;
+			status = "okay";
+
+			s2mpb02_pmic@59 {
+				compatible = "s2mpb02,s2mpb02mfd";
+				reg = <0x59>;
+
+				torch {
+					torch1-gpio = <&gpp4 4 GPIO_ACTIVE_HIGH>;
+					leds1 = "leds-sec1";
+					leds2 = "torch-sec1";
+				};
+			};
+		};
+	};
+
 	dsim0_backlight: backlight@190c0000 {
 		compatible = "samsung,exynos990-dsim-backlight";
 		reg = <0x190c0000 0x1000>, <0x19050000 0x1000>;
