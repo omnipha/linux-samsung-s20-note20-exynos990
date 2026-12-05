@@ -104,6 +104,15 @@
 		regulator-boot-on;
 	};
 
+	tele_cam_2p8_reg: regulator-tele-cam-2p8 {
+		compatible = "regulator-fixed";
+		regulator-name = "VDDA_2.8V_SUB";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&gpm1 0 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
 	gpu_opp_table: opp-table-gpu {
 		compatible = "operating-points-v2";
 
@@ -555,6 +564,22 @@
 	/delete-property/ compatible;
 };
 
+&hsi2c_0 {
+	/delete-property/ compatible;
+};
+
+&usi_0 {
+	/delete-property/ compatible;
+};
+
+&hsi2c_1 {
+	/delete-property/ compatible;
+};
+
+&usi_1 {
+	/delete-property/ compatible;
+};
+
 &hsi2c_4 {
 	/delete-property/ compatible;
 };
@@ -571,7 +596,23 @@
 	/delete-property/ compatible;
 };
 
+&hsi2c_13 {
+	/delete-property/ compatible;
+};
+
+&usi_6 {
+	/delete-property/ compatible;
+};
+
 &hsi2c_15 {
+	/delete-property/ compatible;
+};
+
+&hsi2c_24 {
+	/delete-property/ compatible;
+};
+
+&usi_12 {
 	/delete-property/ compatible;
 };
 
@@ -1255,6 +1296,44 @@
 				compatible = "s2mpb02,s2mpb02mfd";
 				reg = <0x59>;
 
+				regulators {
+					s2mpb02_ldo4: s2mpb02-ldo4 {
+						regulator-name = "VDDD_1.05V_SUB";
+						regulator-min-microvolt = <1050000>;
+						regulator-max-microvolt = <1050000>;
+					};
+
+					s2mpb02_ldo6: s2mpb02-ldo6 {
+						regulator-name = "VDDIO_1.8V_VT";
+						regulator-min-microvolt = <1800000>;
+						regulator-max-microvolt = <1800000>;
+					};
+
+					s2mpb02_ldo7: s2mpb02-ldo7 {
+						regulator-name = "VDDIO_1.8V_CAM";
+						regulator-min-microvolt = <1800000>;
+						regulator-max-microvolt = <1800000>;
+					};
+
+					s2mpb02_ldo10: s2mpb02-ldo10 {
+						regulator-name = "VDD_AF_OIS_IO_1P8_SUB";
+						regulator-min-microvolt = <1800000>;
+						regulator-max-microvolt = <1800000>;
+					};
+
+					s2mpb02_ldo12: s2mpb02-ldo12 {
+						regulator-name = "VDDD_2.8V_OIS_AF_SUB";
+						regulator-min-microvolt = <2800000>;
+						regulator-max-microvolt = <2800000>;
+					};
+
+					s2mpb02_ldo16: s2mpb02-ldo16 {
+						regulator-name = "VDDAF_2.8V_VT";
+						regulator-min-microvolt = <2800000>;
+						regulator-max-microvolt = <2800000>;
+					};
+				};
+
 				torch {
 					torch1-gpio = <&gpp4 4 GPIO_ACTIVE_HIGH>;
 					leds1 = "leds-sec1";
@@ -1317,5 +1396,170 @@
 			 <&cmu_top CLK_GOUT_CMU_DPU_BUS>;
 		max-brightness = <1023>;
 		default-brightness-level = <410>;
+	};
+
+	/*
+	 * Issue #41: Rear camera EEPROM / VCM bus (hsi2c_0 @0x10550000, gpp0-0/1)
+	 * behind USI00 (usi@105500c0, sysreg_peric0 0x1004, PERIC0 TOP0 5).
+	 */
+	usi_cam0: usi@105500c0 {
+		compatible = "samsung,exynos850-usi";
+		reg = <0x105500c0 0x20>;
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_5>,
+			 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_5>;
+		clock-names = "pclk", "ipclk";
+		samsung,sysreg = <&sysreg_peric0 0x1004>;
+		samsung,mode = <3>; /* USI_V2_I2C */
+		samsung,clkreq-on;
+		status = "okay";
+
+		hsi2c_cam0: i2c@10550000 {
+			compatible = "samsung,exynosautov9-hsi2c";
+			reg = <0x10550000 0xc0>;
+			interrupts = <GIC_SPI 399 IRQ_TYPE_LEVEL_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_5>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_5>;
+			clock-names = "hsi2c", "hsi2c_pclk";
+			pinctrl-names = "default";
+			pinctrl-0 = <&hsi2c0_bus>;
+			status = "okay";
+
+			ak7375_rear: lens@c {
+				compatible = "asahi-kasei,ak7375";
+				reg = <0x0c>;
+				vdd-supply = <&s2mpb02_ldo12>;
+				vio-supply = <&s2mpb02_ldo10>;
+			};
+		};
+	};
+
+	/*
+	 * Issue #41: Rear tele (S5K3M5 @0x2d) + front (S5K3J1 @0x10) sensor bus
+	 * (hsi2c_1 @0x10560000, gpp0-2/3) behind USI00_I2C (PERIC0 TOP0 6).
+	 */
+	usi_cam1: usi@105600c0 {
+		compatible = "samsung,exynos850-usi";
+		reg = <0x105600c0 0x20>;
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_6>,
+			 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_6>;
+		clock-names = "pclk", "ipclk";
+		samsung,mode = <3>; /* USI_V2_I2C */
+		samsung,clkreq-on;
+		status = "okay";
+
+		hsi2c_cam1: i2c@10560000 {
+			compatible = "samsung,exynosautov9-hsi2c";
+			reg = <0x10560000 0xc0>;
+			interrupts = <GIC_SPI 398 IRQ_TYPE_LEVEL_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_6>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_6>;
+			clock-names = "hsi2c", "hsi2c_pclk";
+			pinctrl-names = "default";
+			pinctrl-0 = <&hsi2c1_bus>;
+			status = "okay";
+
+			s5k3m5: camera@2d {
+				compatible = "samsung,s5k3m5";
+				reg = <0x2d>;
+				clocks = <&cmu_top CLK_GOUT_CMU_CIS_CLK0>;
+				pinctrl-names = "default";
+				pinctrl-0 = <&sensor_mclk0_fn>;
+				reset-gpios = <&gpm32 0 GPIO_ACTIVE_LOW>;
+				vdda-supply = <&tele_cam_2p8_reg>;
+				vddd-supply = <&s2mpb02_ldo4>;
+				vddio-supply = <&s2mpb02_ldo7>;
+				afvdd-supply = <&s2mpb02_ldo12>;
+				lens-focus = <&ak7375_rear>;
+
+				port {
+					s5k3m5_ep: endpoint {
+						data-lanes = <0 1 2 3>;
+						link-frequencies = /bits/ 64 <602500000>;
+					};
+				};
+			};
+		};
+	};
+
+	/*
+	 * Issue #41: Rear main 108MP (S5KHM1 @0x10) bus (hsi2c_13 @0x108b0000,
+	 * gpp5-2/3) behind USI06_I2C (PERIC1 TOP0 11).
+	 */
+	usi_cam13: usi@108b00c0 {
+		compatible = "samsung,exynos850-usi";
+		reg = <0x108b00c0 0x20>;
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_PCLK_11>,
+			 <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_IPCLK_11>;
+		clock-names = "pclk", "ipclk";
+		samsung,mode = <3>; /* USI_V2_I2C */
+		samsung,clkreq-on;
+		status = "okay";
+
+		hsi2c_cam13: i2c@108b0000 {
+			compatible = "samsung,exynosautov9-hsi2c";
+			reg = <0x108b0000 0xc0>;
+			interrupts = <GIC_SPI 418 IRQ_TYPE_LEVEL_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_IPCLK_11>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_TOP0_PCLK_11>;
+			clock-names = "hsi2c", "hsi2c_pclk";
+			pinctrl-names = "default";
+			pinctrl-0 = <&hsi2c13_bus>;
+			status = "okay";
+		};
+	};
+
+	/*
+	 * Issue #41: Front VCM / EEPROM bus (hsi2c_24 @0x109c0000, gpp8-0/1)
+	 * behind USI12 (usi@109c00c0, sysreg_peric1 0x2000, PERIC1 TOP1 12).
+	 */
+	usi_cam24: usi@109c00c0 {
+		compatible = "samsung,exynos850-usi";
+		reg = <0x109c00c0 0x20>;
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_PCLK_12>,
+			 <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_IPCLK_12>;
+		clock-names = "pclk", "ipclk";
+		samsung,sysreg = <&sysreg_peric1 0x2000>;
+		samsung,mode = <3>; /* USI_V2_I2C */
+		samsung,clkreq-on;
+		status = "okay";
+
+		hsi2c_cam24: i2c@109c0000 {
+			compatible = "samsung,exynosautov9-hsi2c";
+			reg = <0x109c0000 0xc0>;
+			interrupts = <GIC_SPI 431 IRQ_TYPE_LEVEL_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_IPCLK_12>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_PCLK_12>;
+			clock-names = "hsi2c", "hsi2c_pclk";
+			pinctrl-names = "default";
+			pinctrl-0 = <&hsi2c24_bus>;
+			status = "okay";
+
+			ak7375_front: lens@c {
+				compatible = "asahi-kasei,ak7375";
+				reg = <0x0c>;
+				vdd-supply = <&s2mpb02_ldo16>;
+				vio-supply = <&s2mpb02_ldo6>;
+			};
+		};
 	};
 };
