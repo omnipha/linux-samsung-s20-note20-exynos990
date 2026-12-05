@@ -104,6 +104,24 @@
 		regulator-boot-on;
 	};
 
+	main_cam_en_reg: regulator-main-cam-en {
+		compatible = "regulator-fixed";
+		regulator-name = "main_cam_en";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		gpio = <&gpb0 6 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
+	main_cam_2p8_reg: regulator-main-cam-2p8 {
+		compatible = "regulator-fixed";
+		regulator-name = "VDDA_2.8V_MAIN";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&gpm0 0 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+
 	tele_cam_2p8_reg: regulator-tele-cam-2p8 {
 		compatible = "regulator-fixed";
 		regulator-name = "VDDA_2.8V_SUB";
@@ -111,6 +129,7 @@
 		regulator-max-microvolt = <2800000>;
 		gpio = <&gpm1 0 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
+		vin-supply = <&main_cam_en_reg>;
 	};
 
 	gpu_opp_table: opp-table-gpu {
@@ -592,6 +611,10 @@
 	/delete-property/ compatible;
 };
 
+&hsi2c_6 {
+	/delete-property/ compatible;
+};
+
 &hsi2c_7 {
 	/delete-property/ compatible;
 };
@@ -605,6 +628,10 @@
 };
 
 &hsi2c_15 {
+	/delete-property/ compatible;
+};
+
+&hsi2c_22 {
 	/delete-property/ compatible;
 };
 
@@ -743,6 +770,14 @@
 	regulators {
 		/* BUCK4M is QCA6390 WiFi on S20; c2s uses BCM4375 + wlan_power GPIO. */
 		/delete-node/ buck4m;
+
+		ldo20: ldo20 {
+			regulator-name = "VDD_AF_OIS_VM_2P8_SUB";
+			regulator-min-microvolt = <2800000>;
+			regulator-max-microvolt = <2800000>;
+			regulator-boot-on;
+			regulator-always-on;
+		};
 
 		ldo21: ldo21 {
 			regulator-name = "vdd_mcu_1p8";
@@ -1297,8 +1332,20 @@
 				reg = <0x59>;
 
 				regulators {
+					s2mpb02_ldo1: s2mpb02-ldo1 {
+						regulator-name = "VDDPHY_1.05V_CAM";
+						regulator-min-microvolt = <1050000>;
+						regulator-max-microvolt = <1050000>;
+					};
+
 					s2mpb02_ldo4: s2mpb02-ldo4 {
 						regulator-name = "VDDD_1.05V_SUB";
+						regulator-min-microvolt = <1050000>;
+						regulator-max-microvolt = <1050000>;
+					};
+
+					s2mpb02_ldo5: s2mpb02-ldo5 {
+						regulator-name = "VDDD_1.05V_VT";
 						regulator-min-microvolt = <1050000>;
 						regulator-max-microvolt = <1050000>;
 					};
@@ -1307,12 +1354,16 @@
 						regulator-name = "VDDIO_1.8V_VT";
 						regulator-min-microvolt = <1800000>;
 						regulator-max-microvolt = <1800000>;
+						regulator-boot-on;
+						regulator-always-on;
 					};
 
 					s2mpb02_ldo7: s2mpb02-ldo7 {
 						regulator-name = "VDDIO_1.8V_CAM";
 						regulator-min-microvolt = <1800000>;
 						regulator-max-microvolt = <1800000>;
+						regulator-boot-on;
+						regulator-always-on;
 					};
 
 					s2mpb02_ldo10: s2mpb02-ldo10 {
@@ -1327,10 +1378,28 @@
 						regulator-max-microvolt = <2800000>;
 					};
 
+					s2mpb02_ldo14: s2mpb02-ldo14 {
+						regulator-name = "VDDAF_COMMON_CAM";
+						regulator-min-microvolt = <3300000>;
+						regulator-max-microvolt = <3300000>;
+					};
+
+					s2mpb02_ldo15: s2mpb02-ldo15 {
+						regulator-name = "VDDA_2.95V_VT";
+						regulator-min-microvolt = <2950000>;
+						regulator-max-microvolt = <2950000>;
+					};
+
 					s2mpb02_ldo16: s2mpb02-ldo16 {
 						regulator-name = "VDDAF_2.8V_VT";
 						regulator-min-microvolt = <2800000>;
 						regulator-max-microvolt = <2800000>;
+					};
+
+					s2mpb02_ldo18: s2mpb02-ldo18 {
+						regulator-name = "VDD_MAIN_3.3V_OIS";
+						regulator-min-microvolt = <3300000>;
+						regulator-max-microvolt = <3300000>;
 					};
 				};
 

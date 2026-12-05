@@ -1192,6 +1192,10 @@ static int s5k3m5_power_on(struct device *dev)
 	gpiod_set_value_cansleep(s5k3m5->reset_gpio, 0);
 	usleep_range(10 * USEC_PER_MSEC, 15 * USEC_PER_MSEC);
 
+	dev_info(dev, "power_on: mclk=%lu Hz rst_phys=%d\n",
+		 clk_get_rate(s5k3m5->mclk),
+		 s5k3m5->reset_gpio ? gpiod_get_raw_value_cansleep(s5k3m5->reset_gpio) : -1);
+
 	return 0;
 
 disable_regulators:
