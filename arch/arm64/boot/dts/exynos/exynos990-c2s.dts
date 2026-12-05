@@ -381,6 +381,26 @@
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
 		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
 	};
+
+	/*
+	 * WIP issue #45 (S-Pen): Wacom W9020 (wacom@56, wacom,w90xx) on
+	 * hsi2c_44@15D60000 (gpm12-0/gpm13-0, usi_03_cmgp@15C22030), supply
+	 * LDO27M (wacom_avdd 3.2V, already registered in s2mps19), fwe gpm8-0.
+	 * Blocked on CMU_CMGP clocks in clk-exynos990.c before wiring hsi2c_44.
+	 */
+	epen_irq: epen-irq-pins {
+		samsung,pins = "gpa2-2";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+	};
+
+	epen_pdct: epen-pdct-pins {
+		samsung,pins = "gpa3-2";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-drv = <EXYNOS5420_PIN_DRV_LV1>;
+	};
 };
 
 &usbdrd {
