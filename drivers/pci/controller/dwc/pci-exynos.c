@@ -97,7 +97,24 @@ struct exynos_pcie {
 #define EXYNOS990_PCIE_SOFT_CORE_RESET	0x01d0
 #define EXYNOS990_PCIE_QCH_SEL		0x02c8
 
-static void exynos990_hsi1_gate(struct exynos_pcie *ep, u32 reg)
+/* Exynos9830/990 HSI2 CMU/ELBI/PMU registers used by Gen4 x2 (PCIe2). */
+#define HSI2_BUS_MUX_USER		0x0600
+#define HSI2_PCIE_MUX_USER		0x0610
+#define EXYNOS990_PCIE2_PHY_CONTROL	0x0720
+#define HSI2_PCIE_ELBI_RDLH_LINKUP	0x02c8
+#define HSI2_PCIE_SOFT_RESET		0x03a4
+#define HSI2_SOFT_PWR_RESET		BIT(1)
+#define HSI2_PCIE_QCH_SEL		0x03a8
+#define HSI2_PCS_PORT_RESET		0x1400
+#define HSI2_PCS_PHY_INIT_RESET		0x1404
+#define HSI2_PHY_CMN_RESET		0x1408
+
+struct exynos990_phy_reg {
+	u16 reg;
+	u8 val;
+};
+
+static void exynos990_cmu_gate(struct exynos_pcie *ep, u32 reg)
 {
 	u32 val = readl(ep->cmu_base + reg);
 
@@ -106,18 +123,135 @@ static void exynos990_hsi1_gate(struct exynos_pcie *ep, u32 reg)
 
 static void exynos990_pcie_enable_clocks(struct exynos_pcie *ep)
 {
+	static const u32 hsi1_gates[] = {
+		HSI1_PCIE_REF_GATE, HSI1_PCIE_DBI_GATE, HSI1_PCIE_PHY_APB_GATE,
+		HSI1_PCIE_MSTR_GATE, HSI1_PCIE_CTRL_APB_GATE,
+		HSI1_PCIE_PCS_APB_GATE, HSI1_PCIE_SLV_GATE,
+	};
 	u32 val;
+	size_t i;
 
 	/* Select the CLKCMU_HSI1_PCIE parent and ungate every Gen2 path. */
 	val = readl(ep->cmu_base + HSI1_PCIE_MUX_USER);
 	writel(val | BIT(4), ep->cmu_base + HSI1_PCIE_MUX_USER);
-	exynos990_hsi1_gate(ep, HSI1_PCIE_REF_GATE);
-	exynos990_hsi1_gate(ep, HSI1_PCIE_DBI_GATE);
-	exynos990_hsi1_gate(ep, HSI1_PCIE_PHY_APB_GATE);
-	exynos990_hsi1_gate(ep, HSI1_PCIE_MSTR_GATE);
-	exynos990_hsi1_gate(ep, HSI1_PCIE_CTRL_APB_GATE);
-	exynos990_hsi1_gate(ep, HSI1_PCIE_PCS_APB_GATE);
-	exynos990_hsi1_gate(ep, HSI1_PCIE_SLV_GATE);
+	for (i = 0; i < ARRAY_SIZE(hsi1_gates); i++)
+		exynos990_cmu_gate(ep, hsi1_gates[i]);
+}
+
+static void exynos990_hsi2_enable_clocks(struct exynos_pcie *ep)
+{
+	static const u32 hsi2_gates[] = {
+		0x2018, /* PCIE_GEN4_1_DBI_ACLK_UG */
+		0x201c, /* PCIE_GEN4_1_MSTR_ACLK_UG */
+		0x2020, /* PCIE_GEN4_1_SLV_ACLK_UG */
+		0x2024, /* PCIE_GEN4_1_I_DRIVER_APB_CLK */
+		0x2028, /* PCIE_GEN4_1_PHY_REFCLK_IN */
+		0x202c, /* PCIE_GEN4_1_PCS_APB_PCLK */
+		0x2030, /* PCIE_GEN4_1_PMA_APB_PCLK */
+		0x2034, /* PCIE_IA_GEN4_1_I_CLK */
+		0x2048, /* SYSREG_HSI2_PCLK */
+	};
+	u32 val;
+	size_t i;
+
+	val = readl(ep->cmu_base + HSI2_BUS_MUX_USER);
+	writel(val | BIT(4), ep->cmu_base + HSI2_BUS_MUX_USER);
+	val = readl(ep->cmu_base + HSI2_PCIE_MUX_USER);
+	writel(val | BIT(4), ep->cmu_base + HSI2_PCIE_MUX_USER);
+	for (i = 0; i < ARRAY_SIZE(hsi2_gates); i++)
+		exynos990_cmu_gate(ep, hsi2_gates[i]);
+}
+
+static void exynos990_hsi2_pulse_reset(struct exynos_pcie *ep, u32 reg)
+{
+	struct dw_pcie *pci = &ep->pci;
+
+	writel(0x1, pci->elbi_base + reg);
+	udelay(10);
+	writel(0x0, pci->elbi_base + reg);
+	mdelay(1);
+}
+
+static int exynos990_hsi2_phy_init(struct exynos_pcie *ep)
+{
+	static const struct exynos990_phy_reg evt1_cmn[] = {
+		{ 0x0018, 0x50 }, { 0x0048, 0x33 }, { 0x0068, 0x01 },
+		{ 0x0070, 0x12 }, { 0x0078, 0x7f }, { 0x0084, 0x0a },
+		{ 0x0088, 0x58 }, { 0x008c, 0x00 }, { 0x0090, 0x21 },
+		{ 0x0104, 0xb6 }, { 0x0458, 0x06 }, { 0x0550, 0x38 },
+		{ 0x05b0, 0x34 },
+	};
+	/* Per-lane EVT1 Gen4 PHY table (lane 0 base +0x000, lane 1 +0x800). */
+	static const struct exynos990_phy_reg evt1_lane[] = {
+		{ 0x08d0, 0x01 }, { 0x08f4, 0x30 }, { 0x090c, 0x60 },
+		{ 0x09b4, 0x06 }, { 0x09c0, 0x3f }, { 0x09c4, 0xfb },
+		{ 0x0a6c, 0x03 }, { 0x0b40, 0x06 }, { 0x0b44, 0x06 },
+		{ 0x0b48, 0x06 }, { 0x0b4c, 0x06 }, { 0x0b50, 0x00 },
+		{ 0x0b54, 0x00 }, { 0x0b58, 0x00 }, { 0x0b5c, 0x03 },
+		{ 0x0c44, 0x16 }, { 0x0c48, 0x16 }, { 0x0c4c, 0x16 },
+		{ 0x0c50, 0x16 }, { 0x0c54, 0x0a }, { 0x0c58, 0x0a },
+		{ 0x0c5c, 0x0a }, { 0x0c60, 0x0a }, { 0x0c64, 0x08 },
+		{ 0x0c68, 0x08 }, { 0x0c6c, 0x02 }, { 0x0c70, 0x0a },
+		{ 0x0ca8, 0xe7 }, { 0x0cac, 0x00 }, { 0x0cb0, 0x0e },
+		{ 0x0ccc, 0x1c }, { 0x0cd4, 0x05 }, { 0x0cd8, 0x77 },
+		{ 0x0cdc, 0x7a }, { 0x0db4, 0x2f },
+		/* Gen4 0709 tuning overrides */
+		{ 0x0c70, 0x00 }, { 0x0ca8, 0xe7 }, { 0x0cac, 0x00 },
+		{ 0x0cb0, 0x0a }, { 0x09b4, 0xc0 }, { 0x0a6c, 0x01 },
+		{ 0x0ba8, 0x01 }, { 0x0c08, 0x04 }, { 0x0c40, 0x06 },
+		{ 0x0b4c, 0x04 },
+		{ 0x0908, 0x05 }, { 0x0840, 0x10 }, { 0x082c, 0x08 },
+	};
+	struct dw_pcie *pci = &ep->pci;
+	u32 pmu_before, pmu_after;
+	size_t i;
+	int lane, ret;
+
+	ret = regmap_read(ep->pmu, EXYNOS990_PCIE2_PHY_CONTROL, &pmu_before);
+	if (ret)
+		return ret;
+	ret = regmap_update_bits(ep->pmu, EXYNOS990_PCIE2_PHY_CONTROL,
+				 BIT(0), BIT(0));
+	if (ret)
+		return ret;
+	ret = regmap_read(ep->pmu, EXYNOS990_PCIE2_PHY_CONTROL, &pmu_after);
+	if (ret)
+		return ret;
+	dev_info(pci->dev, "Exynos990 PCIe2 PMU+0x720: %08x->%08x\n",
+		 pmu_before, pmu_after);
+
+	/* Clear PHY power-down and force PCS pclk before PHY calibration. */
+	writel(0x0, ep->phy_base + 0x400);
+	writel(0x0d, ep->pcs_base + 0x0180);
+
+	exynos990_hsi2_pulse_reset(ep, HSI2_PCS_PHY_INIT_RESET);
+	exynos990_hsi2_pulse_reset(ep, HSI2_PCS_PORT_RESET);
+	exynos990_hsi2_pulse_reset(ep, HSI2_PHY_CMN_RESET);
+
+	writel(0x28, ep->phy_base + 0x00d8);
+	for (i = 0; i < ARRAY_SIZE(evt1_cmn); i++)
+		writel(evt1_cmn[i].val, ep->phy_base + evt1_cmn[i].reg);
+	for (lane = 0; lane < 2; lane++) {
+		u32 off = lane * 0x800;
+
+		for (i = 0; i < ARRAY_SIZE(evt1_lane); i++)
+			writel(evt1_lane[i].val,
+			       ep->phy_base + evt1_lane[i].reg + off);
+	}
+	writel(0x20, ep->phy_base + 0x0450);
+
+	/* Disable AES and DFE, release PCS port reset, and configure PCS. */
+	writel(0x0, ep->phy_base + 0x0550);
+	writel(0x1, ep->phy_base + 0x0b9c);
+	writel(0x1, ep->phy_base + 0x139c);
+	writel(0x1, pci->elbi_base + HSI2_PCS_PORT_RESET);
+	mdelay(1);
+
+	writel(0x700d5, ep->pcs_base + 0x0154);
+	writel(0x700d5, ep->pcs_base + 0x0954);
+	writel(0x300ff, ep->pcs_base + 0x0150);
+
+	return 0;
 }
 
 static int exynos990_pcie_phy_init(struct exynos_pcie *ep)
@@ -333,7 +467,7 @@ static irqreturn_t exynos_pcie_irq_handler(int irq, void *arg)
 	struct dw_pcie *pci = &ep->pci;
 	u32 val;
 
-	if (ep->is_exynos990 && ep->stage < 2)
+	if (ep->is_exynos990_hsi2 || (ep->is_exynos990 && ep->stage < 2))
 		return IRQ_NONE;
 
 	val = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_PULSE);
@@ -371,6 +505,11 @@ static u32 exynos_pcie_read_dbi(struct dw_pcie *pci, void __iomem *base,
 	struct exynos_pcie *ep = to_exynos_pcie(pci);
 	u32 val;
 
+	if (ep->is_exynos990_hsi2) {
+		dw_pcie_read(base + reg, size, &val);
+		return val;
+	}
+
 	exynos_pcie_sideband_dbi_r_mode(ep, true);
 	dw_pcie_read(base + reg, size, &val);
 	exynos_pcie_sideband_dbi_r_mode(ep, false);
@@ -381,6 +520,11 @@ static void exynos_pcie_write_dbi(struct dw_pcie *pci, void __iomem *base,
 				  u32 reg, size_t size, u32 val)
 {
 	struct exynos_pcie *ep = to_exynos_pcie(pci);
+
+	if (ep->is_exynos990_hsi2) {
+		dw_pcie_write(base + reg, size, val);
+		return;
+	}
 
 	exynos_pcie_sideband_dbi_w_mode(ep, true);
 	dw_pcie_write(base + reg, size, val);
@@ -416,10 +560,18 @@ static struct pci_ops exynos_pci_ops = {
 	.write = exynos_pcie_wr_own_conf,
 };
 
+static u32 exynos990_pcie_read_linkup(struct exynos_pcie *ep)
+{
+	u32 reg = ep->is_exynos990_hsi2 ? HSI2_PCIE_ELBI_RDLH_LINKUP
+					: PCIE_ELBI_RDLH_LINKUP;
+
+	return exynos_pcie_readl(ep->pci.elbi_base, reg);
+}
+
 static bool exynos_pcie_link_up(struct dw_pcie *pci)
 {
 	struct exynos_pcie *ep = to_exynos_pcie(pci);
-	u32 val = exynos_pcie_readl(pci->elbi_base, PCIE_ELBI_RDLH_LINKUP);
+	u32 val = exynos990_pcie_read_linkup(ep);
 
 	if (ep->is_exynos990) {
 		val &= 0x1f;
@@ -437,18 +589,20 @@ static bool exynos_pcie_link_up(struct dw_pcie *pci)
 static int exynos990_pcie_check_dbi(struct exynos_pcie *ep)
 {
 	struct dw_pcie *pci = &ep->pci;
+	const char *tag = ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0";
 	u32 id, iatu_vp;
 
 	id = dw_pcie_readl_dbi(pci, PCI_VENDOR_ID);
 	iatu_vp = dw_pcie_readl_dbi(pci, PCIE_ATU_VIEWPORT);
 	dev_info(pci->dev,
-		 "Exynos990 PCIe0 DBI check: id=0x%08x iatu_vp=0x%08x\n",
-		 id, iatu_vp);
+		 "Exynos990 %s DBI check: id=0x%08x iatu_vp=0x%08x\n",
+		 tag, id, iatu_vp);
 
-	if (id == 0xffffffff || id == 0 || iatu_vp == 0xffffffff) {
+	if (id == 0xffffffff || id == 0 ||
+	    (!ep->is_exynos990_hsi2 && iatu_vp == 0xffffffff)) {
 		dev_err(pci->dev,
-			"Exynos990 PCIe0 DBI unresponsive (id=0x%08x iatu_vp=0x%08x); aborting before iATU detect\n",
-			id, iatu_vp);
+			"Exynos990 %s DBI unresponsive (id=0x%08x iatu_vp=0x%08x); aborting before iATU detect\n",
+			tag, id, iatu_vp);
 		return -EIO;
 	}
 
@@ -790,8 +944,34 @@ err_stage2_clks:
 
 	case 3:
 		if (ep->is_exynos990_hsi2) {
-			dev_warn(dev, "Exynos990 PCIe2 stage 3+ blocked: HSI2 local CMU/PHY init not yet implemented\n");
-			return -EOPNOTSUPP;
+			u32 srst;
+
+			exynos990_hsi2_enable_clocks(ep);
+			ret = exynos990_hsi2_phy_init(ep);
+			if (ret) {
+				dev_err(dev, "Exynos990 PCIe2 stage 3 PHY init failed: %d\n", ret);
+				return ret;
+			}
+			srst = readl(pci->elbi_base + HSI2_PCIE_SOFT_RESET);
+			srst &= ~HSI2_SOFT_PWR_RESET;
+			writel(srst, pci->elbi_base + HSI2_PCIE_SOFT_RESET);
+			udelay(20);
+			srst |= HSI2_SOFT_PWR_RESET;
+			writel(srst, pci->elbi_base + HSI2_PCIE_SOFT_RESET);
+			mdelay(1);
+			writel(0x1, pci->elbi_base + HSI2_PCS_PHY_INIT_RESET);
+			mdelay(1);
+			writel(0x1, pci->elbi_base + HSI2_PHY_CMN_RESET);
+			mdelay(1);
+			writel(readl(pci->elbi_base + HSI2_PCIE_QCH_SEL) &
+			       ~GENMASK(11, 0),
+			       pci->elbi_base + HSI2_PCIE_QCH_SEL);
+			ret = exynos990_pcie_check_dbi(ep);
+			if (ret)
+				return ret;
+			ep->stage = 3;
+			dev_info(dev, "Exynos990 PCIe2 stage 3: HSI2 local clocks, Gen4 PHY, DWC reset, DBI live\n");
+			return 0;
 		}
 		ret = exynos990_pcie_phy_init(ep);
 		if (ret) {
@@ -814,6 +994,10 @@ err_stage2_clks:
 		return 0;
 
 	case 4:
+		if (ep->is_exynos990_hsi2) {
+			dev_warn(dev, "Exynos990 PCIe2 stage 4+ not yet enabled (stage 3 DBI isolation candidate)\n");
+			return -EOPNOTSUPP;
+		}
 		if (ep->host_attempted) {
 			dev_warn(dev, "Exynos990 PCIe0 stage 4 already attempted; reboot to retry cleanly\n");
 			return -EBUSY;
@@ -928,8 +1112,9 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 	ssize_t n;
 
 	mutex_lock(&ep->stage_lock);
-	if (ep->stage >= 2 && !ep->is_exynos990_hsi2) {
-		linkup = exynos_pcie_readl(pci->elbi_base, PCIE_ELBI_RDLH_LINKUP);
+	if ((ep->is_exynos990_hsi2 && ep->stage >= 3) ||
+	    (!ep->is_exynos990_hsi2 && ep->stage >= 2)) {
+		linkup = exynos990_pcie_read_linkup(ep);
 		has_linkup = true;
 		link_up = exynos_pcie_link_up(pci);
 	}
