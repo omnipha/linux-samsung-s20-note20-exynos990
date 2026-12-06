@@ -703,6 +703,10 @@
 	/delete-property/ compatible;
 };
 
+&pcie_2 {
+	/delete-property/ compatible;
+};
+
 &ufs_0 {
 	vcc-supply = <&ufs_vcc_reg>;
 	status = "okay";
@@ -722,6 +726,18 @@
 	pinctrl-names = "active";
 	pinctrl-0 = <&pcie0_clkreq &pcie0_perst>;
 	vpcie-supply = <&wlan_power>;
+	status = "okay";
+};
+
+/*
+ * WIP issue #42: Exynos990 PCIe2 (HSI2) root complex for Shannon 5123 modem.
+ * Omit "default" pinctrl state so pinctrl_bind_pins() does not drive
+ * pcie2_perst (gpf3-1) or touch pcie2_clkreq (gpf3-0) at boot; stage 0 is inert.
+ */
+&pcie_modem {
+	reset-gpios = <&gpf3 1 GPIO_ACTIVE_LOW>;
+	pinctrl-names = "active";
+	pinctrl-0 = <&pcie2_clkreq &pcie2_perst>;
 	status = "okay";
 };
 
