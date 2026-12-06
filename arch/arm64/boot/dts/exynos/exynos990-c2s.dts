@@ -687,6 +687,18 @@
 	/delete-property/ compatible;
 };
 
+&spi_16 {
+	/delete-property/ compatible;
+};
+
+&serial_18 {
+	/delete-property/ compatible;
+};
+
+&usi_16 {
+	/delete-property/ compatible;
+};
+
 &pcie_0 {
 	/delete-property/ compatible;
 };
@@ -1642,6 +1654,46 @@
 				vdd-supply = <&s2mpb02_ldo16>;
 				vio-supply = <&s2mpb02_ldo6>;
 			};
+		};
+	};
+
+	/*
+	 * WIP issue #42: Shannon 5123 modem cpboot SPI bus (spi_16 @0x10960000,
+	 * gpp8-4..7) behind USI16_SPI (usi@109600c0, sysreg_peric1 0x1048,
+	 * PERIC1 TOP1 6). Kept disabled by default so the modem is never
+	 * powered or toggled automatically at boot; gpp8-6 is shared with
+	 * ap2cp_dump_noti in stock /cpif.
+	 */
+	usi_cpboot: usi@109600c0 {
+		compatible = "samsung,exynos850-usi";
+		reg = <0x109600c0 0x20>;
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_PCLK_6>,
+			 <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_IPCLK_6>;
+		clock-names = "pclk", "ipclk";
+		samsung,sysreg = <&sysreg_peric1 0x1048>;
+		samsung,mode = <2>; /* USI_V2_SPI */
+		samsung,clkreq-on;
+		status = "disabled";
+
+		spi_cpboot: spi@10960000 {
+			compatible = "samsung,exynos850-spi";
+			reg = <0x10960000 0xc0>;
+			interrupts = <GIC_SPI 434 IRQ_TYPE_LEVEL_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_PCLK_6>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_IPCLK_6>;
+			clock-names = "spi", "spi_busclk0";
+			samsung,spi-src-clk = <0>;
+			num-cs = <1>;
+			cs-gpios = <&gpp8 7 GPIO_ACTIVE_LOW>;
+			fifo-depth = <64>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&spi16_bus &spi16_cs>;
+			status = "disabled";
 		};
 	};
 };
