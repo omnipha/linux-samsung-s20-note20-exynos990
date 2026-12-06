@@ -190,6 +190,7 @@ static const struct regulator_desc s2mpb02_bucks[] = {
 	.name		= "s2mpb02-ldo" #num,				\
 	.of_match	= "s2mpb02-ldo" #num,				\
 	.regulators_node = "regulators",				\
+	.supply_name	= "vin",					\
 	.id		= (num) - 1,					\
 	.ops		= &s2mpb02_ldo_ops,				\
 	.type		= REGULATOR_VOLTAGE,				\
