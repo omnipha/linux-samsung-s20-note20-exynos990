@@ -82,4 +82,12 @@ config EXYNOS_CPBOOT_CTRL
 	help
 	  Exposes a boot-inert sysfs interface for sequencing the Exynos
 	  Shannon 5123 modem power/reset and reading CP2AP status GPIOs.
+
+config EXYNOS_CPBOOT_SPI
+	bool "Exynos Shannon CP bootloader SPI transport"
+	depends on ARCH_EXYNOS && SPI
+	help
+	  Exposes a boot-inert root-only /dev/cpboot_spi transport for loading
+	  the Exynos Shannon 5123 modem BOOT stage in a single contiguous SPI
+	  transfer.
 endif

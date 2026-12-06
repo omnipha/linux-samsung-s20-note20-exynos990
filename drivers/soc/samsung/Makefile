@@ -15,3 +15,4 @@ obj-$(CONFIG_EXYNOS_REGULATOR_COUPLER) += exynos-regulator-coupler.o
 
 obj-$(CONFIG_SAMSUNG_PM_CHECK)	+= s3c-pm-check.o
 obj-$(CONFIG_EXYNOS_CPBOOT_CTRL) += exynos-cpboot.o
+obj-$(CONFIG_EXYNOS_CPBOOT_SPI) += exynos-cpboot-spi.o
