@@ -75,4 +75,11 @@ config SAMSUNG_PM_CHECK_CHUNKSIZE
 config EXYNOS_REGULATOR_COUPLER
 	bool "Exynos SoC Regulator Coupler" if COMPILE_TEST
 	depends on ARCH_EXYNOS || COMPILE_TEST
+
+config EXYNOS_CPBOOT_CTRL
+	bool "Exynos Shannon CP boot GPIO controller"
+	depends on ARCH_EXYNOS && GPIOLIB
+	help
+	  Exposes a boot-inert sysfs interface for sequencing the Exynos
+	  Shannon 5123 modem power/reset and reading CP2AP status GPIOs.
 endif
