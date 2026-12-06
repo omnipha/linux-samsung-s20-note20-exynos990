@@ -935,9 +935,14 @@ static int exynos_pcie_probe(struct platform_device *pdev)
 			return ep->num_clks;
 
 		ep->vpcie = devm_regulator_get_optional(dev, "vpcie");
-		if (IS_ERR(ep->vpcie))
-			return dev_err_probe(dev, PTR_ERR(ep->vpcie),
-					     "failed to get vpcie supply\n");
+		if (IS_ERR(ep->vpcie)) {
+			if (PTR_ERR(ep->vpcie) != -ENODEV)
+				return dev_err_probe(dev, PTR_ERR(ep->vpcie),
+						     "failed to get vpcie supply\n");
+			ep->vpcie = NULL;
+			dev_info(dev, "Exynos990 %s: no vpcie supply (external power)\n",
+				 ep->is_exynos990_hsi2 ? "PCIe2 (HSI2)" : "PCIe0");
+		}
 
 		ep->pinctrl = devm_pinctrl_get(dev);
 		if (IS_ERR(ep->pinctrl))
