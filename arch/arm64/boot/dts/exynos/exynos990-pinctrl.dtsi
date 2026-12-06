@@ -653,6 +653,40 @@
 		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
 	};
+
+	cpboot_pwr_on: cpboot-pwr-on-pins {
+		samsung,pins = "gpm20-0";
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+		samsung,pin-pud-pdn = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	cpboot_nreset_n: cpboot-nreset-n-pins {
+		samsung,pins = "gpm9-0";
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	cpboot_pda_active: cpboot-pda-active-pins {
+		samsung,pins = "gpm25-0";
+		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
+	};
+
+	cpboot_cp_ps_hold: cpboot-cp-ps-hold-pins {
+		samsung,pins = "gpm31-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_INPUT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
+	};
+
+	cpboot_phone_active: cpboot-phone-active-pins {
+		samsung,pins = "gpm28-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	cpboot_cp2ap_wake: cpboot-cp2ap-wake-pins {
+		samsung,pins = "gpm30-0";
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
+		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
 };
 
 &pinctrl_hsi1 {
@@ -2102,6 +2136,12 @@
 		samsung,pins = "gpp9-4", "gpp9-5";
 		samsung,pin-function = <EXYNOS_PIN_FUNC_2>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_NONE>;
+	};
+
+	cpboot_ap2cp_wake: cpboot-ap2cp-wake-pins {
+		samsung,pins = "gpg1-3";
+		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
+		samsung,pin-con-pdn = <EXYNOS_PIN_PDN_PREV>;
 	};
 };
 

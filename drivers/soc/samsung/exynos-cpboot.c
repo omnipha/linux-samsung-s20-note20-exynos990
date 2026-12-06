@@ -14,6 +14,7 @@
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 
 enum cpboot_gpio_id {
@@ -40,8 +41,11 @@ static const char * const cpboot_gpio_names[CPBOOT_NUM_GPIOS] = {
 struct exynos_cpboot_ctrl {
 	struct device *dev;
 	struct gpio_desc *gpios[CPBOOT_NUM_GPIOS];
+	struct pinctrl *pinctrl;
+	struct pinctrl_state *pinctrl_active;
 	struct mutex lock;
 	unsigned int power_state;
+	bool pinctrl_selected;
 };
 
 static void cpboot_read_vals(struct exynos_cpboot_ctrl *ctrl,
@@ -102,6 +106,18 @@ static int cpboot_power_off(struct exynos_cpboot_ctrl *ctrl)
 static int cpboot_power_on(struct exynos_cpboot_ctrl *ctrl)
 {
 	int ret;
+
+	if (!ctrl->pinctrl_selected) {
+		ret = pinctrl_select_state(ctrl->pinctrl, ctrl->pinctrl_active);
+		if (ret) {
+			dev_err(ctrl->dev,
+				"failed to select active pinctrl: %d\n", ret);
+			return ret;
+		}
+		ctrl->pinctrl_selected = true;
+		dev_info(ctrl->dev, "active pinctrl selected (cp_ps_hold=%d)\n",
+			 gpiod_get_value_cansleep(ctrl->gpios[CPBOOT_CP_PS_HOLD]));
+	}
 
 	ret = gpiod_direction_output(ctrl->gpios[CPBOOT_PDA_ACTIVE], 1);
 	if (ret)
@@ -237,6 +253,15 @@ static int exynos_cpboot_probe(struct platform_device *pdev)
 
 	ctrl->dev = dev;
 	mutex_init(&ctrl->lock);
+
+	ctrl->pinctrl = devm_pinctrl_get(dev);
+	if (IS_ERR(ctrl->pinctrl))
+		return dev_err_probe(dev, PTR_ERR(ctrl->pinctrl),
+				     "failed to get pinctrl\n");
+	ctrl->pinctrl_active = pinctrl_lookup_state(ctrl->pinctrl, "active");
+	if (IS_ERR(ctrl->pinctrl_active))
+		return dev_err_probe(dev, PTR_ERR(ctrl->pinctrl_active),
+				     "failed to lookup active pinctrl state\n");
 
 	for (i = 0; i < CPBOOT_NUM_GPIOS; i++) {
 		ctrl->gpios[i] = devm_gpiod_get(dev, cpboot_gpio_names[i],
