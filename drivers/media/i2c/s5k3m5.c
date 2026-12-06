@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Linaro Ltd
 
 #include <linux/clk.h>
+#include <linux/clk-provider.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
@@ -1175,6 +1176,20 @@ endpoint_free:
 	return ret;
 }
 
+static void s5k3m5_log_mclk_chain(struct device *dev, struct clk *clk)
+{
+	struct clk *cur = clk;
+	int depth = 0;
+
+	while (cur && depth < 8) {
+		dev_info(dev, "mclk_clk[%d]: %s enabled=%d rate=%lu Hz\n",
+			 depth, __clk_get_name(cur),
+			 __clk_is_enabled(cur), clk_get_rate(cur));
+		cur = clk_get_parent(cur);
+		depth++;
+	}
+}
+
 static int s5k3m5_power_on(struct device *dev)
 {
 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
@@ -1204,6 +1219,7 @@ static int s5k3m5_power_on(struct device *dev)
 		 regulator_is_enabled(s5k3m5->supplies[1].consumer),
 		 regulator_is_enabled(s5k3m5->supplies[2].consumer),
 		 regulator_is_enabled(s5k3m5->supplies[3].consumer));
+	s5k3m5_log_mclk_chain(dev, s5k3m5->mclk);
 
 	return 0;
 
