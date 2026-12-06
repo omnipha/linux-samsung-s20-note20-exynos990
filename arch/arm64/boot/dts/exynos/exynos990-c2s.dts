@@ -1332,22 +1332,31 @@
 				reg = <0x59>;
 
 				regulators {
+					s2mpb02_buck2: s2mpb02-buck2 {
+						regulator-name = "S2MPB02_BUCK2";
+						regulator-min-microvolt = <1300000>;
+						regulator-max-microvolt = <1300000>;
+					};
+
 					s2mpb02_ldo1: s2mpb02-ldo1 {
 						regulator-name = "VDDPHY_1.05V_CAM";
 						regulator-min-microvolt = <1050000>;
 						regulator-max-microvolt = <1050000>;
+						vin-supply = <&s2mpb02_buck2>;
 					};
 
 					s2mpb02_ldo4: s2mpb02-ldo4 {
 						regulator-name = "VDDD_1.05V_SUB";
 						regulator-min-microvolt = <1050000>;
 						regulator-max-microvolt = <1050000>;
+						vin-supply = <&s2mpb02_buck2>;
 					};
 
 					s2mpb02_ldo5: s2mpb02-ldo5 {
 						regulator-name = "VDDD_1.05V_VT";
 						regulator-min-microvolt = <1050000>;
 						regulator-max-microvolt = <1050000>;
+						vin-supply = <&s2mpb02_buck2>;
 					};
 
 					s2mpb02_ldo6: s2mpb02-ldo6 {

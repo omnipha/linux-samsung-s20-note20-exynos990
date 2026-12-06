@@ -15,10 +15,24 @@
 #include <linux/regulator/driver.h>
 
 #define S2MPB02_REG_ID		0x00
+#define S2MPB02_REG_B1CTRL1	0x0b
+#define S2MPB02_REG_B1CTRL2	0x0c
+#define S2MPB02_REG_B2CTRL1	0x0d
+#define S2MPB02_REG_B2CTRL2	0x0e
+#define S2MPB02_REG_BB1CTRL1	0x0f
+#define S2MPB02_REG_BB1CTRL2	0x10
 #define S2MPB02_REG_FLED_CTRL1	0x12
 #define S2MPB02_REG_FLED_CUR1	0x14
 #define S2MPB02_REG_FLED_TIME1	0x15
 #define S2MPB02_REG_L1CTRL	0x1e
+
+#define S2MPB02_BUCK_MIN_UV	400000
+#define S2MPB02_BUCK_STEP_UV	6250
+#define S2MPB02_BUCK_N_VOLTAGES	256
+#define S2MPB02_BUCK_VSEL_MASK	0xff
+#define S2MPB02_BUCK_ENABLE_MASK 0xc0
+#define S2MPB02_BB_MIN_UV	2600000
+#define S2MPB02_BB_STEP_UV	12500
 
 #define S2MPB02_LDO_MIN_UV	600000
 #define S2MPB02_LDO_STEP1_UV	12500
@@ -79,14 +93,97 @@ static int s2mpb02_torch_set(struct led_classdev *cdev,
 				  S2MPB02_FLED_TORCH_ON);
 }
 
+static int s2mpb02_reg_enable(struct regulator_dev *rdev)
+{
+	struct s2mpb02_led_priv *priv = rdev_get_drvdata(rdev);
+	unsigned int val = 0;
+	int ret;
+
+	ret = regulator_enable_regmap(rdev);
+	if (!ret && priv && !regmap_read(priv->regmap, rdev->desc->enable_reg, &val))
+		dev_info(priv->dev, "s2mpb02: enable %s reg=%#04x val=%#04x\n",
+			 rdev->desc->name, rdev->desc->enable_reg, val);
+	return ret;
+}
+
+static int s2mpb02_reg_disable(struct regulator_dev *rdev)
+{
+	struct s2mpb02_led_priv *priv = rdev_get_drvdata(rdev);
+	unsigned int val = 0;
+	int ret;
+
+	ret = regulator_disable_regmap(rdev);
+	if (!ret && priv && !regmap_read(priv->regmap, rdev->desc->enable_reg, &val))
+		dev_info(priv->dev, "s2mpb02: disable %s reg=%#04x val=%#04x\n",
+			 rdev->desc->name, rdev->desc->enable_reg, val);
+	return ret;
+}
+
+static int s2mpb02_reg_set_voltage_sel(struct regulator_dev *rdev,
+				       unsigned int sel)
+{
+	struct s2mpb02_led_priv *priv = rdev_get_drvdata(rdev);
+	unsigned int val = 0;
+	int ret;
+
+	ret = regulator_set_voltage_sel_regmap(rdev, sel);
+	if (!ret && priv && !regmap_read(priv->regmap, rdev->desc->vsel_reg, &val))
+		dev_info(priv->dev, "s2mpb02: set_vsel %s reg=%#04x sel=%#04x val=%#04x\n",
+			 rdev->desc->name, rdev->desc->vsel_reg, sel, val);
+	return ret;
+}
+
 static const struct regulator_ops s2mpb02_ldo_ops = {
 	.list_voltage		= regulator_list_voltage_linear,
 	.map_voltage		= regulator_map_voltage_linear,
 	.is_enabled		= regulator_is_enabled_regmap,
-	.enable			= regulator_enable_regmap,
-	.disable		= regulator_disable_regmap,
+	.enable			= s2mpb02_reg_enable,
+	.disable		= s2mpb02_reg_disable,
 	.get_voltage_sel	= regulator_get_voltage_sel_regmap,
-	.set_voltage_sel	= regulator_set_voltage_sel_regmap,
+	.set_voltage_sel	= s2mpb02_reg_set_voltage_sel,
+};
+
+static const struct regulator_ops s2mpb02_buck_ops = {
+	.list_voltage		= regulator_list_voltage_linear,
+	.map_voltage		= regulator_map_voltage_linear,
+	.is_enabled		= regulator_is_enabled_regmap,
+	.enable			= s2mpb02_reg_enable,
+	.disable		= s2mpb02_reg_disable,
+	.get_voltage_sel	= regulator_get_voltage_sel_regmap,
+	.set_voltage_sel	= s2mpb02_reg_set_voltage_sel,
+	.set_voltage_time_sel	= regulator_set_voltage_time_sel,
+};
+
+#define S2MPB02_BUCK_DESC(_id, _name, _min, _step, _ctrl1, _ctrl2, _time) { \
+	.name		= _name,					\
+	.of_match	= _name,					\
+	.regulators_node = "regulators",				\
+	.id		= (_id),					\
+	.ops		= &s2mpb02_buck_ops,				\
+	.type		= REGULATOR_VOLTAGE,				\
+	.owner		= THIS_MODULE,					\
+	.min_uV		= (_min),					\
+	.uV_step	= (_step),					\
+	.n_voltages	= S2MPB02_BUCK_N_VOLTAGES,			\
+	.ramp_delay	= 12000,					\
+	.vsel_reg	= (_ctrl2),					\
+	.vsel_mask	= S2MPB02_BUCK_VSEL_MASK,			\
+	.enable_reg	= (_ctrl1),					\
+	.enable_mask	= S2MPB02_BUCK_ENABLE_MASK,			\
+	.enable_val	= S2MPB02_BUCK_ENABLE_MASK,			\
+	.enable_time	= (_time),					\
+}
+
+static const struct regulator_desc s2mpb02_bucks[] = {
+	S2MPB02_BUCK_DESC(S2MPB02_NUM_LDOS + 0, "s2mpb02-buck1",
+			  S2MPB02_BUCK_MIN_UV, S2MPB02_BUCK_STEP_UV,
+			  S2MPB02_REG_B1CTRL1, S2MPB02_REG_B1CTRL2, 100),
+	S2MPB02_BUCK_DESC(S2MPB02_NUM_LDOS + 1, "s2mpb02-buck2",
+			  S2MPB02_BUCK_MIN_UV, S2MPB02_BUCK_STEP_UV,
+			  S2MPB02_REG_B2CTRL1, S2MPB02_REG_B2CTRL2, 100),
+	S2MPB02_BUCK_DESC(S2MPB02_NUM_LDOS + 2, "s2mpb02-bb",
+			  S2MPB02_BB_MIN_UV, S2MPB02_BB_STEP_UV,
+			  S2MPB02_REG_BB1CTRL1, S2MPB02_REG_BB1CTRL2, 210),
 };
 
 #define S2MPB02_LDO_DESC(num, step) {					\
@@ -128,43 +225,65 @@ static const struct regulator_desc s2mpb02_regulators[S2MPB02_NUM_LDOS] = {
 	S2MPB02_LDO_DESC(18, S2MPB02_LDO_STEP2_UV),
 };
 
+static int s2mpb02_register_desc_array(struct s2mpb02_led_priv *priv,
+					struct device_node *regs_np,
+					const struct regulator_desc *descs,
+					size_t num_descs)
+{
+	struct device *dev = priv->dev;
+	size_t i;
+	int count = 0;
+
+	for (i = 0; i < num_descs; i++) {
+		struct device_node *child;
+		struct regulator_config cfg = {
+			.dev = dev,
+			.driver_data = priv,
+			.regmap = priv->regmap,
+		};
+		struct regulator_dev *rdev;
+
+		child = of_get_child_by_name(regs_np, descs[i].of_match);
+		if (!child)
+			continue;
+		of_node_put(child);
+
+		rdev = devm_regulator_register(dev, &descs[i], &cfg);
+		if (IS_ERR(rdev))
+			return dev_err_probe(dev, PTR_ERR(rdev),
+					     "Failed to register %s\n",
+					     descs[i].name);
+		count++;
+	}
+
+	return count;
+}
+
 static int s2mpb02_register_regulators(struct s2mpb02_led_priv *priv)
 {
 	struct device *dev = priv->dev;
 	struct device_node *regs_np;
-	int i, count = 0;
+	int bucks, ldos;
 
 	regs_np = of_get_child_by_name(dev->of_node, "regulators");
 	if (!regs_np)
 		return 0;
 
-	for (i = 0; i < ARRAY_SIZE(s2mpb02_regulators); i++) {
-		struct device_node *child;
-		struct regulator_config cfg = {
-			.dev = dev,
-			.regmap = priv->regmap,
-		};
-		struct regulator_dev *rdev;
-
-		child = of_get_child_by_name(regs_np,
-					     s2mpb02_regulators[i].of_match);
-		if (!child)
-			continue;
-		of_node_put(child);
-
-		rdev = devm_regulator_register(dev, &s2mpb02_regulators[i],
-					       &cfg);
-		if (IS_ERR(rdev)) {
-			of_node_put(regs_np);
-			return dev_err_probe(dev, PTR_ERR(rdev),
-					     "Failed to register %s\n",
-					     s2mpb02_regulators[i].name);
-		}
-		count++;
+	bucks = s2mpb02_register_desc_array(priv, regs_np, s2mpb02_bucks,
+					     ARRAY_SIZE(s2mpb02_bucks));
+	if (bucks < 0) {
+		of_node_put(regs_np);
+		return bucks;
 	}
 
+	ldos = s2mpb02_register_desc_array(priv, regs_np, s2mpb02_regulators,
+					    ARRAY_SIZE(s2mpb02_regulators));
 	of_node_put(regs_np);
-	dev_info(dev, "s2mpb02: registered %d LDO regulators\n", count);
+	if (ldos < 0)
+		return ldos;
+
+	dev_info(dev, "s2mpb02: registered %d buck/bb + %d LDO regulators\n",
+		 bucks, ldos);
 	return 0;
 }
 
