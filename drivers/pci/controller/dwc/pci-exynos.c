@@ -736,20 +736,11 @@ static int exynos990_pcie_set_stage(struct exynos_pcie *ep, unsigned int target)
 		return 0;
 
 	case 2:
-		ret = pinctrl_select_state(ep->pinctrl, ep->pinctrl_active);
-		if (ret) {
-			dev_err(dev, "Exynos990 %s stage 2 failed to select active pinctrl: %d\n",
-				ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0", ret);
-			return ret;
-		}
-		if (ep->perst) {
-			ret = gpiod_direction_output(ep->perst, 1);
-			if (ret) {
-				dev_err(dev, "Exynos990 %s stage 2 failed to assert PERST: %d\n",
-					ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0", ret);
-				return ret;
-			}
-		}
+		/*
+		 * Enable top HSI bus/PCIe clocks before touching pinctrl_hsi2 or
+		 * PERST: unlike HSI1 (kept clocked by UFS), HSI2 has no other
+		 * active bus-clock consumer at boot.
+		 */
 		ret = clk_bulk_prepare_enable(ep->num_clks, ep->clks);
 		if (ret) {
 			dev_err(dev, "Exynos990 %s stage 2 failed to enable CMU clock: %d\n",
@@ -757,10 +748,28 @@ static int exynos990_pcie_set_stage(struct exynos_pcie *ep, unsigned int target)
 			return ret;
 		}
 		ep->clks_enabled = true;
+		ret = pinctrl_select_state(ep->pinctrl, ep->pinctrl_active);
+		if (ret) {
+			dev_err(dev, "Exynos990 %s stage 2 failed to select active pinctrl: %d\n",
+				ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0", ret);
+			goto err_stage2_clks;
+		}
+		if (ep->perst) {
+			ret = gpiod_direction_output(ep->perst, 1);
+			if (ret) {
+				dev_err(dev, "Exynos990 %s stage 2 failed to assert PERST: %d\n",
+					ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0", ret);
+				goto err_stage2_clks;
+			}
+		}
 		if (ep->is_exynos990_hsi2) {
+			unsigned long bus_hz = ep->num_clks > 0 ? clk_get_rate(ep->clks[0].clk) : 0;
+			unsigned long pcie_hz = ep->num_clks > 1 ? clk_get_rate(ep->clks[1].clk) : 0;
+
 			ep->stage = 2;
 			dev_info(dev,
-				 "Exynos990 PCIe2 stage 2: HSI2 top clocks enabled, active pinctrl selected, PERST asserted (HSI2 local CMU/PHY sequence pending)\n");
+				 "Exynos990 PCIe2 stage 2: HSI2 top clocks enabled (bus=%lu pcie=%lu), active pinctrl selected, PERST asserted (HSI2 local CMU/PHY sequence pending)\n",
+				 bus_hz, pcie_hz);
 			return 0;
 		}
 		exynos990_pcie_enable_clocks(ep);
@@ -773,6 +782,11 @@ static int exynos990_pcie_set_stage(struct exynos_pcie *ep, unsigned int target)
 			 "Exynos990 PCIe0 stage 2: HSI1 clocks ungated, active pinctrl selected, PERST asserted (mux=0x%08x dbi_gate=0x%08x ctrl_gate=0x%08x linkup=0x%08x)\n",
 			 mux, dbi_gate, ctrl_gate, linkup);
 		return 0;
+
+err_stage2_clks:
+		clk_bulk_disable_unprepare(ep->num_clks, ep->clks);
+		ep->clks_enabled = false;
+		return ret;
 
 	case 3:
 		if (ep->is_exynos990_hsi2) {
