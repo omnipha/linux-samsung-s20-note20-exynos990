@@ -1645,3 +1645,11 @@
 		};
 	};
 };
+
+&watchdog_cl0 {
+	timeout-sec = <30>;
+};
+
+&watchdog_cl2 {
+	timeout-sec = <30>;
+};
