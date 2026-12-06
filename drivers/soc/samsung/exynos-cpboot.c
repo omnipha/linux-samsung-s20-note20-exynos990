@@ -167,8 +167,8 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 			 vals[CPBOOT_CP2AP_WAKE]);
 }
 
-static ssize_t power_show(struct device *dev, struct device_attribute *attr,
-			  char *buf)
+static ssize_t cp_power_show(struct device *dev, struct device_attribute *attr,
+			     char *buf)
 {
 	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
 	unsigned int val;
@@ -180,8 +180,8 @@ static ssize_t power_show(struct device *dev, struct device_attribute *attr,
 	return sysfs_emit(buf, "%u\n", val);
 }
 
-static ssize_t power_store(struct device *dev, struct device_attribute *attr,
-			   const char *buf, size_t count)
+static ssize_t cp_power_store(struct device *dev, struct device_attribute *attr,
+			      const char *buf, size_t count)
 {
 	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
 	unsigned int cmd;
@@ -215,11 +215,11 @@ static ssize_t power_store(struct device *dev, struct device_attribute *attr,
 }
 
 static DEVICE_ATTR(status, 0400, status_show, NULL);
-static DEVICE_ATTR(power, 0600, power_show, power_store);
+static DEVICE_ATTR(cp_power, 0600, cp_power_show, cp_power_store);
 
 static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_status.attr,
-	&dev_attr_power.attr,
+	&dev_attr_cp_power.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(exynos_cpboot);
