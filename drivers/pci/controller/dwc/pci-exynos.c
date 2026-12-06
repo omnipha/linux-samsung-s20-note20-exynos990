@@ -102,7 +102,20 @@ struct exynos_pcie {
 #define HSI2_BUS_MUX_USER		0x0600
 #define HSI2_PCIE_MUX_USER		0x0610
 #define EXYNOS990_PCIE2_PHY_CONTROL	0x0720
+#define HSI2_PCIE_IRQ0			0x000
+#define HSI2_IRQ_INTA_ASSERT		BIT(14)
+#define HSI2_IRQ_INTB_ASSERT		BIT(16)
+#define HSI2_IRQ_INTC_ASSERT		BIT(18)
+#define HSI2_IRQ_INTD_ASSERT		BIT(20)
+#define HSI2_PCIE_IRQ1			0x004
+#define HSI2_PCIE_IRQ2			0x008
+#define HSI2_PCIE_IRQ0_EN		0x010
+#define HSI2_PCIE_IRQ1_EN		0x014
+#define HSI2_PCIE_IRQ2_EN		0x018
+#define HSI2_PCIE_APP_LTSSM_ENABLE	0x054
 #define HSI2_PCIE_ELBI_RDLH_LINKUP	0x02c8
+#define HSI2_PCIE_LINKDOWN_RST_CTRL_SEL	0x03a0
+#define HSI2_PCIE_LINKDOWN_RST_MANUAL	BIT(1)
 #define HSI2_PCIE_SOFT_RESET		0x03a4
 #define HSI2_SOFT_PWR_RESET		BIT(1)
 #define HSI2_PCIE_QCH_SEL		0x03a8
@@ -438,9 +451,21 @@ static int exynos_pcie_start_link(struct dw_pcie *pci)
 	u32 val;
 
 	if (ep->is_exynos990) {
-		/* Keep PERST asserted during PHY setup, then meet BCM's delay. */
+		/* Keep PERST asserted during PHY setup, then release cleanly. */
 		gpiod_set_value_cansleep(ep->perst, 0);
 		usleep_range(18000, 20000);
+	}
+
+	if (ep->is_exynos990_hsi2) {
+		exynos_pcie_writel(pci->elbi_base, HSI2_PCIE_LINKDOWN_RST_MANUAL,
+				   HSI2_PCIE_LINKDOWN_RST_CTRL_SEL);
+		exynos_pcie_writel(pci->elbi_base, PCIE_ELBI_LTSSM_ENABLE,
+				   HSI2_PCIE_APP_LTSSM_ENABLE);
+		dev_info(pci->dev,
+			 "Exynos990 PCIe2 start_link: LTSSM enabled (elbi_linkup=0x%08x)\n",
+			 exynos_pcie_readl(pci->elbi_base,
+					   HSI2_PCIE_ELBI_RDLH_LINKUP));
+		return 0;
 	}
 
 	val = exynos_pcie_readl(pci->elbi_base, PCIE_SW_WAKE);
@@ -453,11 +478,48 @@ static int exynos_pcie_start_link(struct dw_pcie *pci)
 	return 0;
 }
 
+static void exynos_pcie_stop_link(struct dw_pcie *pci)
+{
+	struct exynos_pcie *ep = to_exynos_pcie(pci);
+
+	if (!ep->is_exynos990)
+		return;
+
+	if (ep->is_exynos990_hsi2) {
+		dev_info(pci->dev,
+			 "Exynos990 PCIe2 stop_link: disabling LTSSM (elbi_linkup=0x%08x)\n",
+			 exynos_pcie_readl(pci->elbi_base,
+					   HSI2_PCIE_ELBI_RDLH_LINKUP));
+		exynos_pcie_writel(pci->elbi_base, 0,
+				   HSI2_PCIE_APP_LTSSM_ENABLE);
+		if (ep->perst)
+			gpiod_set_value_cansleep(ep->perst, 1);
+		return;
+	}
+
+	exynos_pcie_writel(pci->elbi_base, 0, PCIE_APP_LTSSM_ENABLE);
+}
+
 static void exynos_pcie_clear_irq_pulse(struct exynos_pcie *ep)
 {
 	struct dw_pcie *pci = &ep->pci;
-	u32 val = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_PULSE);
+	u32 val;
 
+	if (ep->is_exynos990_hsi2) {
+		static const u32 regs[] = {
+			HSI2_PCIE_IRQ0, HSI2_PCIE_IRQ1, HSI2_PCIE_IRQ2,
+		};
+		size_t i;
+
+		for (i = 0; i < ARRAY_SIZE(regs); i++) {
+			val = exynos_pcie_readl(pci->elbi_base, regs[i]);
+			if (val)
+				exynos_pcie_writel(pci->elbi_base, val, regs[i]);
+		}
+		return;
+	}
+
+	val = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_PULSE);
 	if (val)
 		exynos_pcie_writel(pci->elbi_base, val, PCIE_IRQ_PULSE);
 }
@@ -468,8 +530,25 @@ static irqreturn_t exynos_pcie_irq_handler(int irq, void *arg)
 	struct dw_pcie *pci = &ep->pci;
 	u32 val;
 
-	if (ep->is_exynos990_hsi2 || (ep->is_exynos990 && ep->stage < 2))
+	if (ep->is_exynos990 && ep->stage < (ep->is_exynos990_hsi2 ? 3 : 2))
 		return IRQ_NONE;
+
+	if (ep->is_exynos990_hsi2) {
+		static const u32 regs[] = {
+			HSI2_PCIE_IRQ0, HSI2_PCIE_IRQ1, HSI2_PCIE_IRQ2,
+		};
+		bool handled = false;
+		size_t i;
+
+		for (i = 0; i < ARRAY_SIZE(regs); i++) {
+			val = exynos_pcie_readl(pci->elbi_base, regs[i]);
+			if (val) {
+				exynos_pcie_writel(pci->elbi_base, val, regs[i]);
+				handled = true;
+			}
+		}
+		return handled ? IRQ_HANDLED : IRQ_NONE;
+	}
 
 	val = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_PULSE);
 	if (!val)
@@ -482,9 +561,19 @@ static irqreturn_t exynos_pcie_irq_handler(int irq, void *arg)
 static void exynos_pcie_enable_irq_pulse(struct exynos_pcie *ep)
 {
 	struct dw_pcie *pci = &ep->pci;
-	u32 val = IRQ_INTA_ASSERT | IRQ_INTB_ASSERT |
-		  IRQ_INTC_ASSERT | IRQ_INTD_ASSERT;
+	u32 val;
 
+	if (ep->is_exynos990_hsi2) {
+		val = HSI2_IRQ_INTA_ASSERT | HSI2_IRQ_INTB_ASSERT |
+		      HSI2_IRQ_INTC_ASSERT | HSI2_IRQ_INTD_ASSERT;
+		exynos_pcie_writel(pci->elbi_base, val, HSI2_PCIE_IRQ0_EN);
+		exynos_pcie_writel(pci->elbi_base, 0, HSI2_PCIE_IRQ1_EN);
+		exynos_pcie_writel(pci->elbi_base, 0, HSI2_PCIE_IRQ2_EN);
+		return;
+	}
+
+	val = IRQ_INTA_ASSERT | IRQ_INTB_ASSERT |
+	      IRQ_INTC_ASSERT | IRQ_INTD_ASSERT;
 	exynos_pcie_writel(pci->elbi_base, val, PCIE_IRQ_EN_PULSE);
 	exynos_pcie_writel(pci->elbi_base, 0, PCIE_IRQ_EN_LEVEL);
 	exynos_pcie_writel(pci->elbi_base, 0, PCIE_IRQ_EN_SPECIAL);
@@ -493,6 +582,14 @@ static void exynos_pcie_enable_irq_pulse(struct exynos_pcie *ep)
 static void exynos_pcie_disable_irq_pulse(struct exynos_pcie *ep)
 {
 	struct dw_pcie *pci = &ep->pci;
+
+	if (ep->is_exynos990_hsi2) {
+		exynos_pcie_writel(pci->elbi_base, 0, HSI2_PCIE_IRQ0_EN);
+		exynos_pcie_writel(pci->elbi_base, 0, HSI2_PCIE_IRQ1_EN);
+		exynos_pcie_writel(pci->elbi_base, 0, HSI2_PCIE_IRQ2_EN);
+		exynos_pcie_clear_irq_pulse(ep);
+		return;
+	}
 
 	exynos_pcie_writel(pci->elbi_base, 0, PCIE_IRQ_EN_PULSE);
 	exynos_pcie_writel(pci->elbi_base, 0, PCIE_IRQ_EN_LEVEL);
@@ -574,6 +671,11 @@ static bool exynos_pcie_link_up(struct dw_pcie *pci)
 	struct exynos_pcie *ep = to_exynos_pcie(pci);
 	u32 val = exynos990_pcie_read_linkup(ep);
 
+	if (ep->is_exynos990_hsi2) {
+		val &= 0x3f;
+		return val >= 0x11 && val <= 0x14;
+	}
+
 	if (ep->is_exynos990) {
 		val &= 0x1f;
 		return val >= 0x0d && val <= 0x14;
@@ -613,12 +715,14 @@ static int exynos990_pcie_check_dbi(struct exynos_pcie *ep)
 static void exynos990_pcie_disable_aspm(struct exynos_pcie *ep)
 {
 	struct dw_pcie *pci = &ep->pci;
+	const char *tag = ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0";
 	u8 offset;
 	u32 before, after;
 
 	offset = dw_pcie_find_capability(pci, PCI_CAP_ID_EXP);
 	if (!offset) {
-		dev_warn(pci->dev, "Exynos990 PCIe0: PCI_CAP_ID_EXP not found\n");
+		dev_warn(pci->dev, "Exynos990 %s: PCI_CAP_ID_EXP not found\n",
+			 tag);
 		return;
 	}
 
@@ -636,8 +740,8 @@ static void exynos990_pcie_disable_aspm(struct exynos_pcie *ep)
 	dw_pcie_dbi_ro_wr_dis(pci);
 
 	dev_info(pci->dev,
-		 "Exynos990 PCIe0 Root Port LNKCAP ASPM mask: 0x%08x -> 0x%08x\n",
-		 before, after);
+		 "Exynos990 %s Root Port LNKCAP ASPM mask: 0x%08x -> 0x%08x\n",
+		 tag, before, after);
 }
 
 static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
@@ -995,12 +1099,9 @@ err_stage2_clks:
 		return 0;
 
 	case 4:
-		if (ep->is_exynos990_hsi2) {
-			dev_warn(dev, "Exynos990 PCIe2 stage 4+ not yet enabled (stage 3 DBI isolation candidate)\n");
-			return -EOPNOTSUPP;
-		}
 		if (ep->host_attempted) {
-			dev_warn(dev, "Exynos990 PCIe0 stage 4 already attempted; reboot to retry cleanly\n");
+			dev_warn(dev, "Exynos990 %s stage 4 already attempted; reboot to retry cleanly\n",
+				 ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0");
 			return -EBUSY;
 		}
 		ep->host_attempted = true;
@@ -1009,16 +1110,21 @@ err_stage2_clks:
 			return ret;
 		ep->host_initialized = true;
 		ep->stage = 4;
-		linkup = exynos_pcie_readl(pci->elbi_base, PCIE_ELBI_RDLH_LINKUP);
+		linkup = exynos990_pcie_read_linkup(ep);
 		irq_pulse = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_PULSE);
 		irq_level = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_LEVEL);
 		irq_spec = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_SPECIAL);
 		dev_info(dev,
-			 "Exynos990 PCIe0 stage 4: RC ready and link up (scan deferred; linkup=0x%08x irq=0x%08x/%08x/%08x)\n",
+			 "Exynos990 %s stage 4: RC ready and link up (scan deferred; linkup=0x%08x irq=0x%08x/%08x/%08x)\n",
+			 ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0",
 			 linkup, irq_pulse, irq_level, irq_spec);
 		return 0;
 
 	case 5:
+		if (ep->is_exynos990_hsi2) {
+			dev_warn(dev, "Exynos990 PCIe2 stage 5+ not yet enabled (stage 4 RC/LTSSM isolation candidate)\n");
+			return -EOPNOTSUPP;
+		}
 		ret = dw_pcie_host_scan_bus(&pci->pp);
 		if (ret)
 			return ret;
@@ -1155,6 +1261,7 @@ static const struct dw_pcie_ops dw_pcie_ops = {
 	.write_dbi = exynos_pcie_write_dbi,
 	.link_up = exynos_pcie_link_up,
 	.start_link = exynos_pcie_start_link,
+	.stop_link = exynos_pcie_stop_link,
 };
 
 static int exynos_pcie_probe(struct platform_device *pdev)
