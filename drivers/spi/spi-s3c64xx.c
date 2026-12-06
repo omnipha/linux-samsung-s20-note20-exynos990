@@ -1375,10 +1375,10 @@ static int s3c64xx_spi_probe(struct platform_device *pdev)
 		goto err_pm_put;
 	}
 
-	dev_dbg(&pdev->dev, "Samsung SoC SPI Driver loaded for Bus SPI-%d with %d Targets attached\n",
-		host->bus_num, host->num_chipselect);
-	dev_dbg(&pdev->dev, "\tIOmem=[%pR]\tFIFO %dbytes\n",
-		mem_res, sdd->fifo_depth);
+	dev_info(&pdev->dev,
+		 "Samsung SoC SPI Driver loaded for Bus SPI-%d with %d Targets attached (IOmem=%pR FIFO=%dB irq=%d pclk=%lu src_clk=%lu)\n",
+		 host->bus_num, host->num_chipselect, mem_res, sdd->fifo_depth,
+		 irq, clk_get_rate(sdd->clk), clk_get_rate(sdd->src_clk));
 
 	pm_runtime_put_autosuspend(&pdev->dev);
 

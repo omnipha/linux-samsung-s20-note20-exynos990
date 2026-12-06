@@ -812,10 +812,14 @@ static int spidev_probe(struct spi_device *spi)
 
 	spidev->speed_hz = spi->max_speed_hz;
 
-	if (status == 0)
+	if (status == 0) {
 		spi_set_drvdata(spi, spidev);
-	else
+		dev_info(&spi->dev, "registered /dev/spidev%d.%d (max_speed_hz=%u)\n",
+			 spi->controller->bus_num, spi_get_chipselect(spi, 0),
+			 spi->max_speed_hz);
+	} else {
 		kfree(spidev);
+	}
 
 	return status;
 }
