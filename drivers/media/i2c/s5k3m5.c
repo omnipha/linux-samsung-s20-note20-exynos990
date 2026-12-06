@@ -7,6 +7,7 @@
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/pm_runtime.h>
 #include <linux/regulator/consumer.h>
 #include <linux/units.h>
@@ -103,6 +104,9 @@ struct s5k3m5 {
 	struct device *dev;
 	struct regmap *regmap;
 	struct clk *mclk;
+	struct pinctrl *pinctrl;
+	struct pinctrl_state *pins_default;
+	struct pinctrl_state *pins_active;
 	struct gpio_desc *reset_gpio;
 	struct regulator_bulk_data supplies[S5K3M5_NUM_SUPPLIES];
 
@@ -1203,11 +1207,21 @@ static int s5k3m5_power_on(struct device *dev)
 	/* Allow cascaded main_cam_en -> tele_cam_2p8 and sub-PMIC LDOs to settle */
 	usleep_range(3000, 4000);
 
+	/* Ensure reset is held asserted before switching MCLK pad/clock on */
+	gpiod_set_value_cansleep(s5k3m5->reset_gpio, 1);
+	usleep_range(1000, 1500);
+
+	if (s5k3m5->pinctrl && !IS_ERR(s5k3m5->pins_active)) {
+		ret = pinctrl_select_state(s5k3m5->pinctrl, s5k3m5->pins_active);
+		if (ret)
+			goto disable_regulators;
+	}
+
 	ret = clk_prepare_enable(s5k3m5->mclk);
 	if (ret)
-		goto disable_regulators;
+		goto restore_pinctrl;
 
-	usleep_range(1000, 1500);
+	usleep_range(2000, 2500);
 
 	gpiod_set_value_cansleep(s5k3m5->reset_gpio, 0);
 	usleep_range(10 * USEC_PER_MSEC, 15 * USEC_PER_MSEC);
@@ -1223,6 +1237,10 @@ static int s5k3m5_power_on(struct device *dev)
 
 	return 0;
 
+restore_pinctrl:
+	if (s5k3m5->pinctrl && !IS_ERR(s5k3m5->pins_default))
+		pinctrl_select_state(s5k3m5->pinctrl, s5k3m5->pins_default);
+
 disable_regulators:
 	regulator_bulk_disable(S5K3M5_NUM_SUPPLIES, s5k3m5->supplies);
 
@@ -1237,6 +1255,9 @@ static int s5k3m5_power_off(struct device *dev)
 	gpiod_set_value_cansleep(s5k3m5->reset_gpio, 1);
 
 	clk_disable_unprepare(s5k3m5->mclk);
+
+	if (s5k3m5->pinctrl && !IS_ERR(s5k3m5->pins_default))
+		pinctrl_select_state(s5k3m5->pinctrl, s5k3m5->pins_default);
 
 	regulator_bulk_disable(S5K3M5_NUM_SUPPLIES, s5k3m5->supplies);
 
@@ -1283,6 +1304,20 @@ static int s5k3m5_probe(struct i2c_client *client)
 	if (IS_ERR(s5k3m5->reset_gpio))
 		return dev_err_probe(s5k3m5->dev, PTR_ERR(s5k3m5->reset_gpio),
 				     "cannot get reset GPIO\n");
+
+	s5k3m5->pinctrl = devm_pinctrl_get(s5k3m5->dev);
+	if (IS_ERR(s5k3m5->pinctrl)) {
+		ret = PTR_ERR(s5k3m5->pinctrl);
+		if (ret != -ENODEV)
+			return dev_err_probe(s5k3m5->dev, ret,
+					     "failed to get pinctrl\n");
+		s5k3m5->pinctrl = NULL;
+	} else {
+		s5k3m5->pins_default = pinctrl_lookup_state(s5k3m5->pinctrl,
+							    "default");
+		s5k3m5->pins_active = pinctrl_lookup_state(s5k3m5->pinctrl,
+							   "active");
+	}
 
 	for (i = 0; i < S5K3M5_NUM_SUPPLIES; i++)
 		s5k3m5->supplies[i].supply = s5k3m5_supply_names[i];
