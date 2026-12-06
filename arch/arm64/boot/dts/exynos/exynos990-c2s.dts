@@ -1660,9 +1660,9 @@
 	/*
 	 * WIP issue #42: Shannon 5123 modem cpboot SPI bus (spi_16 @0x10960000,
 	 * gpp8-4..7) behind USI16_SPI (usi@109600c0, sysreg_peric1 0x1048,
-	 * PERIC1 TOP1 6). Kept disabled by default so the modem is never
-	 * powered or toggled automatically at boot; gpp8-6 is shared with
-	 * ap2cp_dump_noti in stock /cpif.
+	 * PERIC1 TOP1 6). Enabled for passive SPI controller/spidev probe
+	 * only; modem power rails and CP reset remain untouched (gpp8-6 is
+	 * shared with ap2cp_dump_noti in stock /cpif, which is unbound here).
 	 */
 	usi_cpboot: usi@109600c0 {
 		compatible = "samsung,exynos850-usi";
@@ -1676,7 +1676,7 @@
 		samsung,sysreg = <&sysreg_peric1 0x1048>;
 		samsung,mode = <2>; /* USI_V2_SPI */
 		samsung,clkreq-on;
-		status = "disabled";
+		status = "okay";
 
 		spi_cpboot: spi@10960000 {
 			compatible = "samsung,exynos850-spi";
@@ -1693,7 +1693,13 @@
 			fifo-depth = <64>;
 			pinctrl-names = "default";
 			pinctrl-0 = <&spi16_bus &spi16_cs>;
-			status = "disabled";
+			status = "okay";
+
+			cpboot_spi@0 {
+				compatible = "samsung,exynos-cp-spi", "rohm,dh2228fv";
+				reg = <0>;
+				spi-max-frequency = <2150000>;
+			};
 		};
 	};
 };
