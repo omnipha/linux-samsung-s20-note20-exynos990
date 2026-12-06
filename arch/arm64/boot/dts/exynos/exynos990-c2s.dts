@@ -1703,6 +1703,10 @@
 			clocks = <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_PCLK_6>,
 				 <&cmu_peric1 CLK_GOUT_PERIC1_TOP1_IPCLK_6>;
 			clock-names = "spi", "spi_busclk0";
+			assigned-clocks = <&cmu_peric1 CLK_MOUT_PERIC1_USI16_USI_USER>,
+					  <&cmu_peric1 CLK_DOUT_PERIC1_USI16_USI>;
+			assigned-clock-parents = <&oscclk>;
+			assigned-clock-rates = <0>, <8666667>;
 			samsung,spi-src-clk = <0>;
 			num-cs = <1>;
 			cs-gpios = <&gpp8 7 GPIO_ACTIVE_LOW>;
