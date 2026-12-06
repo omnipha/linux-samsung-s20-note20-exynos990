@@ -1712,7 +1712,7 @@
 			status = "okay";
 
 			cpboot_spi@0 {
-				compatible = "samsung,exynos-cp-spi", "rohm,dh2228fv";
+				compatible = "samsung,exynos-cp-spi";
 				reg = <0>;
 				spi-max-frequency = <2150000>;
 			};
