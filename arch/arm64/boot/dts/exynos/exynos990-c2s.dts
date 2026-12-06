@@ -1702,6 +1702,24 @@
 			};
 		};
 	};
+
+	/*
+	 * WIP issue #42: Shannon 5123 modem control GPIOs (boot-inert).
+	 * Acquires CP2AP/AP2CP lines with GPIOD_ASIS at boot; power sequencing
+	 * is post-boot sysfs opt-in only. gpp8-6 (dump_noti) is omitted while
+	 * spi_cpboot owns spi16_bus.
+	 */
+	cpboot_ctrl: cpboot-ctrl {
+		compatible = "samsung,c2s-cpboot-ctrl";
+		cp-pwr-on-gpios = <&gpm20 0 GPIO_ACTIVE_HIGH>;
+		nreset-n-gpios = <&gpm9 0 GPIO_ACTIVE_HIGH>;
+		pda-active-gpios = <&gpm25 0 GPIO_ACTIVE_HIGH>;
+		ap2cp-wake-gpios = <&gpg1 3 GPIO_ACTIVE_HIGH>;
+		cp-ps-hold-gpios = <&gpm31 0 GPIO_ACTIVE_HIGH>;
+		phone-active-gpios = <&gpm28 0 GPIO_ACTIVE_HIGH>;
+		cp2ap-wake-gpios = <&gpm30 0 GPIO_ACTIVE_HIGH>;
+		status = "okay";
+	};
 };
 
 &watchdog_cl0 {
