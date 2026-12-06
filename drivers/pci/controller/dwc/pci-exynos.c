@@ -1244,12 +1244,75 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 	return n;
 }
 
+static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
+			    const char *buf, size_t count)
+{
+	struct exynos_pcie *ep = dev_get_drvdata(dev);
+	struct dw_pcie *pci = &ep->pci;
+	unsigned int val;
+	bool link_up;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	if (!ep->is_exynos990_hsi2)
+		return -EOPNOTSUPP;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val != 1)
+		return -EINVAL;
+
+	mutex_lock(&ep->stage_lock);
+	if (ep->stage < 4 || !ep->host_initialized) {
+		mutex_unlock(&ep->stage_lock);
+		return -EBUSY;
+	}
+
+	/*
+	 * Assert PERST and disable LTSSM before restarting link training so an
+	 * endpoint booted after stage 4 sees a clean reset/LTSSM handshake.
+	 */
+	exynos_pcie_stop_link(pci);
+	usleep_range(18000, 20000);
+
+	ret = exynos_pcie_start_link(pci);
+	if (ret) {
+		mutex_unlock(&ep->stage_lock);
+		return ret;
+	}
+
+	ret = dw_pcie_wait_for_link(pci);
+	link_up = exynos_pcie_link_up(pci);
+	if (link_up && ep->stage >= 5 && pci->pp.bridge && pci->pp.bridge->bus) {
+		pci_lock_rescan_remove();
+		pci_rescan_bus(pci->pp.bridge->bus);
+		pci_unlock_rescan_remove();
+		exynos990_pcie_log_stage(ep, ep->stage,
+					 "relink: link up (bus rescanned)");
+	} else {
+		exynos990_pcie_log_stage(ep, ep->stage,
+					 link_up ? "relink: link up"
+						 : "relink: link down");
+	}
+	mutex_unlock(&ep->stage_lock);
+
+	if (ret == -ETIMEDOUT)
+		return ret;
+
+	return count;
+}
+
 static DEVICE_ATTR(stage, 0600, stage_show, stage_store);
 static DEVICE_ATTR(status, 0400, status_show, NULL);
+static DEVICE_ATTR(relink, 0200, NULL, relink_store);
 
 static struct attribute *exynos990_pcie_attrs[] = {
 	&dev_attr_stage.attr,
 	&dev_attr_status.attr,
+	&dev_attr_relink.attr,
 	NULL,
 };
 
