@@ -930,12 +930,32 @@ static int exynos990_pcie_acquire_resources(struct platform_device *pdev,
 	return 0;
 }
 
+static void exynos990_pcie_log_stage(struct exynos_pcie *ep, unsigned int stage,
+				     const char *msg)
+{
+	struct dw_pcie *pci = &ep->pci;
+	u32 linkup = exynos990_pcie_read_linkup(ep);
+	u32 irq0 = exynos_pcie_readl(pci->elbi_base,
+				     ep->is_exynos990_hsi2 ? HSI2_PCIE_IRQ0
+							   : PCIE_IRQ_PULSE);
+	u32 irq1 = exynos_pcie_readl(pci->elbi_base,
+				     ep->is_exynos990_hsi2 ? HSI2_PCIE_IRQ1
+							   : PCIE_IRQ_LEVEL);
+	u32 irq2 = exynos_pcie_readl(pci->elbi_base,
+				     ep->is_exynos990_hsi2 ? HSI2_PCIE_IRQ2
+							   : PCIE_IRQ_SPECIAL);
+
+	dev_info(pci->dev,
+		 "Exynos990 %s stage %u: %s (linkup=0x%08x irq=0x%08x/%08x/%08x)\n",
+		 ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0",
+		 stage, msg, linkup, irq0, irq1, irq2);
+}
+
 static int exynos990_pcie_set_stage(struct exynos_pcie *ep, unsigned int target)
 {
 	struct dw_pcie *pci = &ep->pci;
 	struct device *dev = pci->dev;
 	u32 mux, dbi_gate, ctrl_gate, linkup;
-	u32 irq_pulse, irq_level, irq_spec;
 	int ret;
 
 	if (target == ep->stage)
@@ -1110,32 +1130,19 @@ err_stage2_clks:
 			return ret;
 		ep->host_initialized = true;
 		ep->stage = 4;
-		linkup = exynos990_pcie_read_linkup(ep);
-		irq_pulse = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_PULSE);
-		irq_level = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_LEVEL);
-		irq_spec = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_SPECIAL);
-		dev_info(dev,
-			 "Exynos990 %s stage 4: RC ready and link up (scan deferred; linkup=0x%08x irq=0x%08x/%08x/%08x)\n",
-			 ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0",
-			 linkup, irq_pulse, irq_level, irq_spec);
+		exynos990_pcie_log_stage(ep, 4,
+					 exynos_pcie_link_up(pci) ?
+					 "RC ready and link up (scan deferred)" :
+					 "RC ready and link down (scan deferred)");
 		return 0;
 
 	case 5:
-		if (ep->is_exynos990_hsi2) {
-			dev_warn(dev, "Exynos990 PCIe2 stage 5+ not yet enabled (stage 4 RC/LTSSM isolation candidate)\n");
-			return -EOPNOTSUPP;
-		}
 		ret = dw_pcie_host_scan_bus(&pci->pp);
 		if (ret)
 			return ret;
 		ep->stage = 5;
-		linkup = exynos_pcie_readl(pci->elbi_base, PCIE_ELBI_RDLH_LINKUP);
-		irq_pulse = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_PULSE);
-		irq_level = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_LEVEL);
-		irq_spec = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_SPECIAL);
-		dev_info(dev,
-			 "Exynos990 PCIe0 stage 5: bus scanned (resource assign/portdrv deferred; linkup=0x%08x irq=0x%08x/%08x/%08x)\n",
-			 linkup, irq_pulse, irq_level, irq_spec);
+		exynos990_pcie_log_stage(ep, 5,
+					 "bus scanned (resource assign/portdrv deferred)");
 		return 0;
 
 	case 6:
@@ -1143,28 +1150,22 @@ err_stage2_clks:
 		if (ret)
 			return ret;
 		ep->stage = 6;
-		linkup = exynos_pcie_readl(pci->elbi_base, PCIE_ELBI_RDLH_LINKUP);
-		irq_pulse = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_PULSE);
-		irq_level = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_LEVEL);
-		irq_spec = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_SPECIAL);
-		dev_info(dev,
-			 "Exynos990 PCIe0 stage 6: resources assigned and devices added (endpoint probe gated; linkup=0x%08x irq=0x%08x/%08x/%08x)\n",
-			 linkup, irq_pulse, irq_level, irq_spec);
+		exynos990_pcie_log_stage(ep, 6,
+					 "resources assigned and devices added (endpoint probe gated)");
 		return 0;
 
-	case 7:
+	case 7: {
+		char msg[64];
+
 		ret = dw_pcie_host_bind_endpoints(&pci->pp);
 		if (ret < 0)
 			return ret;
 		ep->stage = 7;
-		linkup = exynos_pcie_readl(pci->elbi_base, PCIE_ELBI_RDLH_LINKUP);
-		irq_pulse = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_PULSE);
-		irq_level = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_LEVEL);
-		irq_spec = exynos_pcie_readl(pci->elbi_base, PCIE_IRQ_SPECIAL);
-		dev_info(dev,
-			 "Exynos990 PCIe0 stage 7: endpoint driver bind triggered (matched=%d linkup=0x%08x irq=0x%08x/%08x/%08x)\n",
-			 ret, linkup, irq_pulse, irq_level, irq_spec);
+		scnprintf(msg, sizeof(msg),
+			  "endpoint driver bind triggered (matched=%d)", ret);
+		exynos990_pcie_log_stage(ep, 7, msg);
 		return 0;
+	}
 
 	default:
 		return -EINVAL;
