@@ -74,6 +74,7 @@ struct exynos_pcie {
 	unsigned int			stage;
 	bool				is_exynos990;
 	bool				is_exynos990_hsi2;
+	bool				resources_ready;
 	bool				vpcie_enabled;
 	bool				clks_enabled;
 	bool				irq_requested;
@@ -595,6 +596,81 @@ static int exynos_add_pcie_port(struct exynos_pcie *ep,
 	return 0;
 }
 
+static int exynos990_pcie_acquire_resources(struct platform_device *pdev,
+					    struct exynos_pcie *ep)
+{
+	struct device *dev = &pdev->dev;
+	struct device_node *np = dev->of_node;
+	struct resource *res;
+
+	if (ep->resources_ready)
+		return 0;
+
+	ep->pci.elbi_base = devm_platform_ioremap_resource_byname(pdev, "elbi");
+	if (IS_ERR(ep->pci.elbi_base))
+		return PTR_ERR(ep->pci.elbi_base);
+	ep->phy_base = devm_platform_ioremap_resource_byname(pdev, "phy");
+	if (IS_ERR(ep->phy_base))
+		return PTR_ERR(ep->phy_base);
+	ep->pcs_base = devm_platform_ioremap_resource_byname(pdev, "pcs");
+	if (IS_ERR(ep->pcs_base))
+		return PTR_ERR(ep->pcs_base);
+	ep->cmu_base = devm_platform_ioremap_resource_byname(pdev, "cmu");
+	if (IS_ERR(ep->cmu_base))
+		return PTR_ERR(ep->cmu_base);
+
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "dbi");
+	if (!res)
+		return -ENODEV;
+	ep->pci.dbi_base = devm_pci_remap_cfg_resource(dev, res);
+	if (IS_ERR(ep->pci.dbi_base))
+		return PTR_ERR(ep->pci.dbi_base);
+	ep->pci.dbi_phys_addr = res->start;
+
+	ep->sysreg = syscon_regmap_lookup_by_phandle(np, "samsung,sysreg");
+	if (IS_ERR(ep->sysreg))
+		return PTR_ERR(ep->sysreg);
+	ep->pmu = syscon_regmap_lookup_by_phandle(np, "samsung,pmu");
+	if (IS_ERR(ep->pmu))
+		return PTR_ERR(ep->pmu);
+
+	ep->num_clks = devm_clk_bulk_get_all(dev, &ep->clks);
+	if (ep->num_clks < 0)
+		return ep->num_clks;
+
+	ep->vpcie = devm_regulator_get_optional(dev, "vpcie");
+	if (IS_ERR(ep->vpcie)) {
+		/*
+		 * PCIe2 (HSI2) is externally powered by the modem PMIC; only
+		 * accept absent vpcie in the stage > 0 opt-in path.
+		 */
+		if (ep->is_exynos990_hsi2 && PTR_ERR(ep->vpcie) == -ENODEV) {
+			ep->vpcie = NULL;
+			dev_info(dev, "Exynos990 PCIe2 (HSI2): no vpcie supply (external power)\n");
+		} else {
+			return dev_err_probe(dev, PTR_ERR(ep->vpcie),
+					     "failed to get vpcie supply\n");
+		}
+	}
+
+	ep->pinctrl = devm_pinctrl_get(dev);
+	if (IS_ERR(ep->pinctrl))
+		return dev_err_probe(dev, PTR_ERR(ep->pinctrl),
+				     "failed to get pinctrl\n");
+	ep->pinctrl_active = pinctrl_lookup_state(ep->pinctrl, "active");
+	if (IS_ERR(ep->pinctrl_active))
+		return dev_err_probe(dev, PTR_ERR(ep->pinctrl_active),
+				     "failed to lookup active pinctrl state\n");
+
+	ep->perst = devm_gpiod_get_optional(dev, "reset", GPIOD_ASIS);
+	if (IS_ERR(ep->perst))
+		return dev_err_probe(dev, PTR_ERR(ep->perst),
+				     "failed to get PERST GPIO\n");
+
+	ep->resources_ready = true;
+	return 0;
+}
+
 static int exynos990_pcie_set_stage(struct exynos_pcie *ep, unsigned int target)
 {
 	struct dw_pcie *pci = &ep->pci;
@@ -636,10 +712,17 @@ static int exynos990_pcie_set_stage(struct exynos_pcie *ep, unsigned int target)
 
 	switch (target) {
 	case 1:
+		if (ep->is_exynos990_hsi2 && !ep->resources_ready) {
+			ret = exynos990_pcie_acquire_resources(to_platform_device(dev),
+							       ep);
+			if (ret)
+				return ret;
+		}
 		if (ep->vpcie) {
 			ret = regulator_enable(ep->vpcie);
 			if (ret) {
-				dev_err(dev, "Exynos990 PCIe0 stage 1 failed to enable vpcie: %d\n", ret);
+				dev_err(dev, "Exynos990 %s stage 1 failed to enable vpcie: %d\n",
+					ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0", ret);
 				return ret;
 			}
 			ep->vpcie_enabled = true;
@@ -879,7 +962,6 @@ static int exynos_pcie_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct exynos_pcie *ep;
 	struct device_node *np = dev->of_node;
-	struct resource *res;
 	int ret;
 
 	ep = devm_kzalloc(dev, sizeof(*ep), GFP_KERNEL);
@@ -896,61 +978,16 @@ static int exynos_pcie_probe(struct platform_device *pdev)
 	if (ep->is_exynos990) {
 		mutex_init(&ep->stage_lock);
 
-		ep->pci.elbi_base =
-			devm_platform_ioremap_resource_byname(pdev, "elbi");
-		if (IS_ERR(ep->pci.elbi_base))
-			return PTR_ERR(ep->pci.elbi_base);
-		ep->phy_base =
-			devm_platform_ioremap_resource_byname(pdev, "phy");
-		if (IS_ERR(ep->phy_base))
-			return PTR_ERR(ep->phy_base);
-		ep->pcs_base =
-			devm_platform_ioremap_resource_byname(pdev, "pcs");
-		if (IS_ERR(ep->pcs_base))
-			return PTR_ERR(ep->pcs_base);
-		ep->cmu_base =
-			devm_platform_ioremap_resource_byname(pdev, "cmu");
-		if (IS_ERR(ep->cmu_base))
-			return PTR_ERR(ep->cmu_base);
-
-		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "dbi");
-		if (!res)
-			return -ENODEV;
-		ep->pci.dbi_base = devm_pci_remap_cfg_resource(dev, res);
-		if (IS_ERR(ep->pci.dbi_base))
-			return PTR_ERR(ep->pci.dbi_base);
-		ep->pci.dbi_phys_addr = res->start;
-
-		ep->sysreg = syscon_regmap_lookup_by_phandle(np,
-							     "samsung,sysreg");
-		if (IS_ERR(ep->sysreg))
-			return PTR_ERR(ep->sysreg);
-		ep->pmu = syscon_regmap_lookup_by_phandle(np, "samsung,pmu");
-		if (IS_ERR(ep->pmu))
-			return PTR_ERR(ep->pmu);
-
-		ep->num_clks = devm_clk_bulk_get_all(dev, &ep->clks);
-		if (ep->num_clks < 0)
-			return ep->num_clks;
-
-		ep->vpcie = devm_regulator_get_optional(dev, "vpcie");
-		if (IS_ERR(ep->vpcie))
-			return dev_err_probe(dev, PTR_ERR(ep->vpcie),
-					     "failed to get vpcie supply\n");
-
-		ep->pinctrl = devm_pinctrl_get(dev);
-		if (IS_ERR(ep->pinctrl))
-			return dev_err_probe(dev, PTR_ERR(ep->pinctrl),
-					     "failed to get pinctrl\n");
-		ep->pinctrl_active = pinctrl_lookup_state(ep->pinctrl, "active");
-		if (IS_ERR(ep->pinctrl_active))
-			return dev_err_probe(dev, PTR_ERR(ep->pinctrl_active),
-					     "failed to lookup active pinctrl state\n");
-
-		ep->perst = devm_gpiod_get_optional(dev, "reset", GPIOD_ASIS);
-		if (IS_ERR(ep->perst))
-			return dev_err_probe(dev, PTR_ERR(ep->perst),
-					     "failed to get PERST GPIO\n");
+		/*
+		 * Keep PCIe2 (HSI2) stage 0 completely inert at boot: defer
+		 * resource acquisition and external-power vpcie handling to
+		 * the explicit stage > 0 opt-in path.
+		 */
+		if (!ep->is_exynos990_hsi2) {
+			ret = exynos990_pcie_acquire_resources(pdev, ep);
+			if (ret)
+				return ret;
+		}
 
 		platform_set_drvdata(pdev, ep);
 		ret = devm_device_add_group(dev, &exynos990_pcie_attr_group);
