@@ -103,21 +103,32 @@ static int cpboot_power_off(struct exynos_cpboot_ctrl *ctrl)
 	return 0;
 }
 
+static int cpboot_ensure_active_pinctrl(struct exynos_cpboot_ctrl *ctrl)
+{
+	int ret;
+
+	if (ctrl->pinctrl_selected)
+		return 0;
+
+	ret = pinctrl_select_state(ctrl->pinctrl, ctrl->pinctrl_active);
+	if (ret) {
+		dev_err(ctrl->dev, "failed to select active pinctrl: %d\n", ret);
+		return ret;
+	}
+
+	ctrl->pinctrl_selected = true;
+	dev_info(ctrl->dev, "active pinctrl selected (cp_ps_hold=%d)\n",
+		 gpiod_get_value_cansleep(ctrl->gpios[CPBOOT_CP_PS_HOLD]));
+	return 0;
+}
+
 static int cpboot_power_on(struct exynos_cpboot_ctrl *ctrl)
 {
 	int ret;
 
-	if (!ctrl->pinctrl_selected) {
-		ret = pinctrl_select_state(ctrl->pinctrl, ctrl->pinctrl_active);
-		if (ret) {
-			dev_err(ctrl->dev,
-				"failed to select active pinctrl: %d\n", ret);
-			return ret;
-		}
-		ctrl->pinctrl_selected = true;
-		dev_info(ctrl->dev, "active pinctrl selected (cp_ps_hold=%d)\n",
-			 gpiod_get_value_cansleep(ctrl->gpios[CPBOOT_CP_PS_HOLD]));
-	}
+	ret = cpboot_ensure_active_pinctrl(ctrl);
+	if (ret)
+		return ret;
 
 	ret = gpiod_direction_output(ctrl->gpios[CPBOOT_PDA_ACTIVE], 1);
 	if (ret)
@@ -230,12 +241,75 @@ static ssize_t cp_power_store(struct device *dev, struct device_attribute *attr,
 	return ret ? ret : count;
 }
 
+static ssize_t ap2cp_wake_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	int val;
+
+	mutex_lock(&ctrl->lock);
+	val = gpiod_get_value_cansleep(ctrl->gpios[CPBOOT_AP2CP_WAKE]);
+	mutex_unlock(&ctrl->lock);
+
+	return sysfs_emit(buf, "%d\n", val);
+}
+
+static ssize_t ap2cp_wake_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	unsigned int val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val > 1)
+		return -EINVAL;
+
+	mutex_lock(&ctrl->lock);
+	if (!ctrl->power_state) {
+		mutex_unlock(&ctrl->lock);
+		return -EBUSY;
+	}
+
+	ret = cpboot_ensure_active_pinctrl(ctrl);
+	if (ret) {
+		mutex_unlock(&ctrl->lock);
+		return ret;
+	}
+
+	ret = gpiod_direction_output(ctrl->gpios[CPBOOT_AP2CP_WAKE], val);
+	if (ret) {
+		mutex_unlock(&ctrl->lock);
+		return ret;
+	}
+
+	dev_info(ctrl->dev,
+		 "ap2cp_wake=%u applied (cp_ps_hold=%d phone_active=%d cp2ap_wake=%d)\n",
+		 val,
+		 gpiod_get_value_cansleep(ctrl->gpios[CPBOOT_CP_PS_HOLD]),
+		 gpiod_get_value_cansleep(ctrl->gpios[CPBOOT_PHONE_ACTIVE]),
+		 gpiod_get_value_cansleep(ctrl->gpios[CPBOOT_CP2AP_WAKE]));
+	if (val)
+		cpboot_poll_cp2ap(ctrl);
+	mutex_unlock(&ctrl->lock);
+
+	return count;
+}
+
 static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(cp_power, 0600, cp_power_show, cp_power_store);
+static DEVICE_ATTR(ap2cp_wake, 0600, ap2cp_wake_show, ap2cp_wake_store);
 
 static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_status.attr,
 	&dev_attr_cp_power.attr,
+	&dev_attr_ap2cp_wake.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(exynos_cpboot);
