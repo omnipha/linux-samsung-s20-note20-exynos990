@@ -73,6 +73,7 @@ struct exynos_pcie {
 	struct mutex			stage_lock;
 	unsigned int			stage;
 	bool				is_exynos990;
+	bool				is_exynos990_hsi2;
 	bool				vpcie_enabled;
 	bool				clks_enabled;
 	bool				irq_requested;
@@ -607,59 +608,78 @@ static int exynos990_pcie_set_stage(struct exynos_pcie *ep, unsigned int target)
 
 	if (target == 0) {
 		if (ep->stage == 1) {
-			ret = regulator_disable(ep->vpcie);
-			if (ret)
-				return ret;
-			ep->vpcie_enabled = false;
+			if (ep->vpcie && ep->vpcie_enabled) {
+				ret = regulator_disable(ep->vpcie);
+				if (ret)
+					return ret;
+				ep->vpcie_enabled = false;
+			}
 			ep->stage = 0;
-			dev_info(dev, "Exynos990 PCIe0 stage 0: vpcie (wlan_power) disabled\n");
+			dev_info(dev, "Exynos990 %s stage 0: idle\n",
+				 ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0");
 			return 0;
 		}
 
 		dev_warn(dev,
-			 "Exynos990 PCIe0 stage %u cannot be software-reset without untested PHY/CMU teardown; reboot to return to stage 0\n",
-			 ep->stage);
+			 "Exynos990 %s stage %u cannot be software-reset without untested PHY/CMU teardown; reboot to return to stage 0\n",
+			 ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0", ep->stage);
 		return -EBUSY;
 	}
 
 	if (target != ep->stage + 1) {
 		dev_warn(dev,
-			 "Exynos990 PCIe0 stage jump %u -> %u rejected; advance one stage at a time\n",
+			 "Exynos990 %s stage jump %u -> %u rejected; advance one stage at a time\n",
+			 ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0",
 			 ep->stage, target);
 		return -EINVAL;
 	}
 
 	switch (target) {
 	case 1:
-		ret = regulator_enable(ep->vpcie);
-		if (ret) {
-			dev_err(dev, "Exynos990 PCIe0 stage 1 failed to enable vpcie: %d\n", ret);
-			return ret;
+		if (ep->vpcie) {
+			ret = regulator_enable(ep->vpcie);
+			if (ret) {
+				dev_err(dev, "Exynos990 PCIe0 stage 1 failed to enable vpcie: %d\n", ret);
+				return ret;
+			}
+			ep->vpcie_enabled = true;
+			ep->stage = 1;
+			dev_info(dev, "Exynos990 PCIe0 stage 1: vpcie (wlan_power) enabled\n");
+		} else {
+			ep->stage = 1;
+			dev_info(dev, "Exynos990 %s stage 1: no vpcie supply (external power)\n",
+				 ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0");
 		}
-		ep->vpcie_enabled = true;
-		ep->stage = 1;
-		dev_info(dev, "Exynos990 PCIe0 stage 1: vpcie (wlan_power) enabled\n");
 		return 0;
 
 	case 2:
 		ret = pinctrl_select_state(ep->pinctrl, ep->pinctrl_active);
 		if (ret) {
-			dev_err(dev, "Exynos990 PCIe0 stage 2 failed to select active pinctrl: %d\n", ret);
+			dev_err(dev, "Exynos990 %s stage 2 failed to select active pinctrl: %d\n",
+				ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0", ret);
 			return ret;
 		}
 		if (ep->perst) {
 			ret = gpiod_direction_output(ep->perst, 1);
 			if (ret) {
-				dev_err(dev, "Exynos990 PCIe0 stage 2 failed to assert PERST: %d\n", ret);
+				dev_err(dev, "Exynos990 %s stage 2 failed to assert PERST: %d\n",
+					ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0", ret);
 				return ret;
 			}
 		}
 		ret = clk_bulk_prepare_enable(ep->num_clks, ep->clks);
 		if (ret) {
-			dev_err(dev, "Exynos990 PCIe0 stage 2 failed to enable CMU clock: %d\n", ret);
+			dev_err(dev, "Exynos990 %s stage 2 failed to enable CMU clock: %d\n",
+				ep->is_exynos990_hsi2 ? "PCIe2" : "PCIe0", ret);
 			return ret;
 		}
 		ep->clks_enabled = true;
+		if (ep->is_exynos990_hsi2) {
+			ep->stage = 2;
+			dev_info(dev,
+				 "Exynos990 PCIe2 stage 2: HSI2 top clocks enabled, active pinctrl selected, PERST asserted (HSI2 local CMU/PHY sequence pending)\n");
+			return 0;
+		}
 		exynos990_pcie_enable_clocks(ep);
 		mux = readl(ep->cmu_base + HSI1_PCIE_MUX_USER);
 		dbi_gate = readl(ep->cmu_base + HSI1_PCIE_DBI_GATE);
@@ -672,6 +692,10 @@ static int exynos990_pcie_set_stage(struct exynos_pcie *ep, unsigned int target)
 		return 0;
 
 	case 3:
+		if (ep->is_exynos990_hsi2) {
+			dev_warn(dev, "Exynos990 PCIe2 stage 3+ blocked: HSI2 local CMU/PHY init not yet implemented\n");
+			return -EOPNOTSUPP;
+		}
 		ret = exynos990_pcie_phy_init(ep);
 		if (ret) {
 			dev_err(dev, "Exynos990 PCIe0 stage 3 PHY init failed: %d\n", ret);
@@ -807,7 +831,7 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 	ssize_t n;
 
 	mutex_lock(&ep->stage_lock);
-	if (ep->stage >= 2) {
+	if (ep->stage >= 2 && !ep->is_exynos990_hsi2) {
 		linkup = exynos_pcie_readl(pci->elbi_base, PCIE_ELBI_RDLH_LINKUP);
 		has_linkup = true;
 		link_up = exynos_pcie_link_up(pci);
@@ -864,8 +888,10 @@ static int exynos_pcie_probe(struct platform_device *pdev)
 
 	ep->pci.dev = dev;
 	ep->pci.ops = &dw_pcie_ops;
-	ep->is_exynos990 = of_device_is_compatible(np,
-						   "samsung,exynos990-pcie");
+	ep->is_exynos990_hsi2 = of_device_is_compatible(np,
+							"samsung,exynos990-pcie-hsi2");
+	ep->is_exynos990 = of_device_is_compatible(np, "samsung,exynos990-pcie") ||
+			  ep->is_exynos990_hsi2;
 
 	if (ep->is_exynos990) {
 		mutex_init(&ep->stage_lock);
@@ -931,7 +957,8 @@ static int exynos_pcie_probe(struct platform_device *pdev)
 		if (ret)
 			return ret;
 
-		dev_info(dev, "Exynos990 PCIe0 controller bound (stage 0: inert, post-SSH opt-in)\n");
+		dev_info(dev, "Exynos990 %s controller bound (stage 0: inert, post-SSH opt-in)\n",
+			 ep->is_exynos990_hsi2 ? "PCIe2 (HSI2)" : "PCIe0");
 		return 0;
 	}
 
@@ -989,7 +1016,7 @@ static void exynos_pcie_remove(struct platform_device *pdev)
 			clk_bulk_disable_unprepare(ep->num_clks, ep->clks);
 			ep->clks_enabled = false;
 		}
-		if (ep->vpcie_enabled) {
+		if (ep->vpcie && ep->vpcie_enabled) {
 			regulator_disable(ep->vpcie);
 			ep->vpcie_enabled = false;
 		}
@@ -1049,6 +1076,7 @@ static const struct dev_pm_ops exynos_pcie_pm_ops = {
 static const struct of_device_id exynos_pcie_of_match[] = {
 	{ .compatible = "samsung,exynos5433-pcie", },
 	{ .compatible = "samsung,exynos990-pcie", },
+	{ .compatible = "samsung,exynos990-pcie-hsi2", },
 	{ },
 };
 

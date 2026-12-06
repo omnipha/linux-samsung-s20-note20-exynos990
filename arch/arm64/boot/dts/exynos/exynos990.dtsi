@@ -583,10 +583,48 @@
 			status = "disabled";
 		};
 
+		sysreg_hsi2: sysreg@13c20000 {
+			compatible = "samsung,exynosautov9-fsys2-sysreg",
+				     "samsung,exynosautov9-sysreg", "syscon";
+			reg = <0x13c20000 0x1000>;
+		};
+
 		pinctrl_hsi2: pinctrl@13c30000 {
 			compatible = "samsung,exynos990-pinctrl";
 			reg = <0x13c30000 0x1000>;
 			interrupts = <GIC_SPI 322 IRQ_TYPE_LEVEL_HIGH>;
+		};
+
+		pcie_modem: pcie@13d20000 {
+			compatible = "samsung,exynos990-pcie-hsi2";
+			reg = <0x13d20000 0x2000>,
+			      <0x13d50000 0x2000>,
+			      <0x13800000 0x301000>,
+			      <0x13d40000 0x1000>,
+			      <0x14ffe000 0x2000>,
+			      <0x13c00000 0x4000>;
+			reg-names = "elbi", "phy", "dbi", "pcs", "config", "cmu";
+			interrupts = <GIC_SPI 323 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "pcie";
+			#interrupt-cells = <1>;
+			interrupt-map-mask = <0x0 0x0 0x0 0x0>;
+			interrupt-map = <0x0 0x0 0x0 0x0
+					 &gic GIC_SPI 323 IRQ_TYPE_LEVEL_HIGH>;
+			#address-cells = <3>;
+			#size-cells = <2>;
+			device_type = "pci";
+			linux,pci-domain = <1>;
+			bus-range = <0x00 0xff>;
+			ranges = <0x82000000 0x0 0x14d00000
+				  0x14000000
+				  0x0 0x00ff0000>;
+			num-lanes = <1>;
+			clocks = <&cmu_top CLK_GOUT_CMU_HSI2_BUS>,
+				 <&cmu_top CLK_GOUT_CMU_HSI2_PCIE>;
+			clock-names = "bus", "pcie";
+			samsung,sysreg = <&sysreg_hsi2>;
+			samsung,pmu = <&pmu_system_controller>;
+			status = "disabled";
 		};
 
 		pinctrl_vts: pinctrl@15580000 {
