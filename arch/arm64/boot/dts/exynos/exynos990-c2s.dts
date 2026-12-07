@@ -1729,6 +1729,7 @@
 	 */
 	cpboot_ctrl: cpboot-ctrl {
 		compatible = "samsung,c2s-cpboot-ctrl";
+		memory-region = <&cp_rmem>;
 		pinctrl-names = "active";
 		pinctrl-0 = <&cpboot_pwr_on &cpboot_nreset_n
 			     &cpboot_pda_active &cpboot_ap2cp_wake
