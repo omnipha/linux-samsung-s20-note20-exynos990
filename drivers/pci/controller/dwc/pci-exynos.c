@@ -1487,6 +1487,25 @@ static const struct of_device_id exynos_pcie_of_match[] = {
 	{ },
 };
 
+/*
+ * Shannon 5123 reports PCI_CLASS_NOT_DEFINED (0x000000) during its SPI
+ * BOOT stage, causing pdev_resources_assignable() to skip BAR sizing and
+ * leave its 1 MiB BAR 0 unassigned. Override only the Endpoint header type
+ * so Root Port [144d:a5a5] (PCI_HEADER_TYPE_BRIDGE) is untouched.
+ */
+static void exynos990_shannon_class_fixup(struct pci_dev *dev)
+{
+	if (dev->hdr_type != PCI_HEADER_TYPE_NORMAL)
+		return;
+
+	pci_info(dev, "overriding Shannon 5123 BOOT class %#08x -> %#08x\n",
+		 dev->class, PCI_CLASS_COMMUNICATION_MODEM << 8);
+	dev->class = PCI_CLASS_COMMUNICATION_MODEM << 8;
+}
+DECLARE_PCI_FIXUP_CLASS_EARLY(PCI_VENDOR_ID_SAMSUNG, 0xa5a5,
+			      PCI_CLASS_NOT_DEFINED, 8,
+			      exynos990_shannon_class_fixup);
+
 static struct platform_driver exynos_pcie_driver = {
 	.probe		= exynos_pcie_probe,
 	.remove		= exynos_pcie_remove,
