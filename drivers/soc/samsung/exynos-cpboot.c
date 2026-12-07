@@ -16,6 +16,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of_reserved_mem.h>
+#include <linux/pci.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 
@@ -49,6 +50,8 @@ struct exynos_cpboot_ctrl {
 	unsigned int power_state;
 	bool pinctrl_selected;
 };
+
+static bool cpboot_pci_optin;
 
 static void cpboot_read_vals(struct exynos_cpboot_ctrl *ctrl,
 			     int vals[CPBOOT_NUM_GPIOS])
@@ -370,16 +373,48 @@ static ssize_t shmem_dump_show(struct device *dev, struct device_attribute *attr
 	return len;
 }
 
+static ssize_t pci_optin_show(struct device *dev, struct device_attribute *attr,
+			      char *buf)
+{
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	return sysfs_emit(buf, "%u\n", READ_ONCE(cpboot_pci_optin) ? 1 : 0);
+}
+
+static ssize_t pci_optin_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	unsigned int val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val > 1)
+		return -EINVAL;
+
+	WRITE_ONCE(cpboot_pci_optin, val != 0);
+	dev_info(dev, "pci_optin=%u\n", val);
+	return count;
+}
+
 static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(cp_power, 0600, cp_power_show, cp_power_store);
 static DEVICE_ATTR(ap2cp_wake, 0600, ap2cp_wake_show, ap2cp_wake_store);
 static DEVICE_ATTR(shmem_dump, 0400, shmem_dump_show, NULL);
+static DEVICE_ATTR(pci_optin, 0600, pci_optin_show, pci_optin_store);
 
 static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_status.attr,
 	&dev_attr_cp_power.attr,
 	&dev_attr_ap2cp_wake.attr,
 	&dev_attr_shmem_dump.attr,
+	&dev_attr_pci_optin.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(exynos_cpboot);
@@ -443,7 +478,107 @@ static struct platform_driver exynos_cpboot_driver = {
 		.dev_groups = exynos_cpboot_groups,
 	},
 };
-module_platform_driver(exynos_cpboot_driver);
+
+static int shannon_cpboot_pci_probe(struct pci_dev *pdev,
+				    const struct pci_device_id *id)
+{
+	u16 cmd = 0, msi_ctrl = 0, msi_data = 0;
+	u32 addr_lo = 0, addr_hi = 0;
+	int msi_cap;
+	int nvec;
+	int ret;
+
+	if (!READ_ONCE(cpboot_pci_optin))
+		return -ENODEV;
+
+	ret = pci_enable_device(pdev);
+	if (ret) {
+		pci_err(pdev, "pci_enable_device failed: %d\n", ret);
+		return ret;
+	}
+
+	pci_set_master(pdev);
+
+	nvec = pci_alloc_irq_vectors(pdev, 1, 1, PCI_IRQ_MSI);
+	if (nvec < 0) {
+		pci_err(pdev, "pci_alloc_irq_vectors(MSI) failed: %d\n", nvec);
+		pci_disable_device(pdev);
+		return nvec;
+	}
+
+	pci_read_config_word(pdev, PCI_COMMAND, &cmd);
+	msi_cap = pci_find_capability(pdev, PCI_CAP_ID_MSI);
+	if (msi_cap) {
+		pci_read_config_word(pdev, msi_cap + PCI_MSI_FLAGS, &msi_ctrl);
+		pci_read_config_dword(pdev, msi_cap + PCI_MSI_ADDRESS_LO,
+				      &addr_lo);
+		if (msi_ctrl & PCI_MSI_FLAGS_64BIT) {
+			pci_read_config_dword(pdev,
+					      msi_cap + PCI_MSI_ADDRESS_HI,
+					      &addr_hi);
+			pci_read_config_word(pdev, msi_cap + PCI_MSI_DATA_64,
+					     &msi_data);
+		} else {
+			pci_read_config_word(pdev, msi_cap + PCI_MSI_DATA_32,
+					     &msi_data);
+		}
+	}
+
+	pci_info(pdev,
+		 "Shannon BOOT PCI opt-in enabled: cmd=%#06x nvec=%d irq=%d msi_cap=%#x ctrl=%#06x addr=%#x:%08x data=%#06x\n",
+		 cmd, nvec, pci_irq_vector(pdev, 0), msi_cap, msi_ctrl,
+		 addr_hi, addr_lo, msi_data);
+	return 0;
+}
+
+static void shannon_cpboot_pci_remove(struct pci_dev *pdev)
+{
+	pci_free_irq_vectors(pdev);
+	pci_disable_device(pdev);
+	pci_info(pdev, "Shannon BOOT PCI opt-in disabled\n");
+}
+
+static const struct pci_device_id shannon_cpboot_pci_ids[] = {
+	{
+		PCI_DEVICE(PCI_VENDOR_ID_SAMSUNG, 0xa5a5),
+		.class = PCI_CLASS_COMMUNICATION_MODEM << 8,
+		.class_mask = 0xffff00,
+	},
+	{ }
+};
+
+static struct pci_driver shannon_cpboot_pci_driver = {
+	.name = "shannon-cpboot-pci",
+	.id_table = shannon_cpboot_pci_ids,
+	.probe = shannon_cpboot_pci_probe,
+	.remove = shannon_cpboot_pci_remove,
+};
+
+static int __init exynos_cpboot_init(void)
+{
+	int ret;
+
+	ret = platform_driver_register(&exynos_cpboot_driver);
+	if (ret)
+		return ret;
+
+	ret = pci_register_driver(&shannon_cpboot_pci_driver);
+	if (ret) {
+		platform_driver_unregister(&exynos_cpboot_driver);
+		return ret;
+	}
+
+	return 0;
+}
+
+static void __exit exynos_cpboot_exit(void)
+{
+	pci_unregister_driver(&shannon_cpboot_pci_driver);
+	platform_driver_unregister(&exynos_cpboot_driver);
+}
+
+module_init(exynos_cpboot_init);
+module_exit(exynos_cpboot_exit);
 
 MODULE_DESCRIPTION("Exynos Shannon 5123 CP boot GPIO controller");
 MODULE_LICENSE("GPL");
