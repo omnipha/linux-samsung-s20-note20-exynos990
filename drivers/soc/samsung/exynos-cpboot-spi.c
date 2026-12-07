@@ -19,10 +19,12 @@
 #include <linux/of.h>
 #include <linux/sizes.h>
 #include <linux/spi/spi.h>
+#include <linux/string.h>
 #include <linux/uaccess.h>
 #include <linux/vmalloc.h>
 
 #define EXYNOS_CPBOOT_SPI_MAX_SIZE	SZ_128K
+#define EXYNOS_CPBOOT_RX_SAMPLE_LEN	64
 /* 26 MHz oscclk / 3 = 8.67 MHz; with spi-s3c64xx clk_div=4 -> ~2.17 MHz SCK */
 #define EXYNOS_CPBOOT_SPI_SRC_HZ	8666667UL
 
@@ -33,6 +35,18 @@ struct exynos_cpboot_spi {
 	size_t loaded_bytes;
 	int last_ret;
 	bool clk_2m15;
+	bool rx_capture;
+	size_t rx_bytes;
+	size_t rx_nonzero;
+	size_t rx_ff;
+	ssize_t rx_first_nz;
+	size_t rx_head_len;
+	size_t rx_nz_len;
+	size_t rx_nz_off;
+	size_t rx_tail_len;
+	u8 rx_head[EXYNOS_CPBOOT_RX_SAMPLE_LEN];
+	u8 rx_nz[EXYNOS_CPBOOT_RX_SAMPLE_LEN];
+	u8 rx_tail[EXYNOS_CPBOOT_RX_SAMPLE_LEN];
 };
 
 static int exynos_cpboot_spi_apply_2m15_clk(struct exynos_cpboot_spi *ctx)
@@ -123,6 +137,58 @@ static int exynos_cpboot_spi_open(struct inode *inode, struct file *filp)
 	return 0;
 }
 
+static void exynos_cpboot_spi_record_rx(struct exynos_cpboot_spi *ctx,
+					const u8 *rx_buf, size_t count)
+{
+	size_t i;
+	size_t nz = 0, ff = 0;
+	ssize_t first_nz = -1;
+
+	for (i = 0; i < count; i++) {
+		if (rx_buf[i] != 0x00) {
+			nz++;
+			if (first_nz < 0)
+				first_nz = i;
+			if (rx_buf[i] == 0xff)
+				ff++;
+		}
+	}
+
+	ctx->rx_bytes = count;
+	ctx->rx_nonzero = nz;
+	ctx->rx_ff = ff;
+	ctx->rx_first_nz = first_nz;
+
+	ctx->rx_head_len = min_t(size_t, count, EXYNOS_CPBOOT_RX_SAMPLE_LEN);
+	memcpy(ctx->rx_head, rx_buf, ctx->rx_head_len);
+
+	if (first_nz >= 0) {
+		ctx->rx_nz_off = (size_t)first_nz;
+		ctx->rx_nz_len = min_t(size_t, count - ctx->rx_nz_off,
+				       EXYNOS_CPBOOT_RX_SAMPLE_LEN);
+		memcpy(ctx->rx_nz, rx_buf + ctx->rx_nz_off, ctx->rx_nz_len);
+	} else {
+		ctx->rx_nz_off = 0;
+		ctx->rx_nz_len = 0;
+	}
+
+	ctx->rx_tail_len = min_t(size_t, count, EXYNOS_CPBOOT_RX_SAMPLE_LEN);
+	memcpy(ctx->rx_tail, rx_buf + count - ctx->rx_tail_len,
+	       ctx->rx_tail_len);
+}
+
+static void exynos_cpboot_spi_clear_rx(struct exynos_cpboot_spi *ctx)
+{
+	ctx->rx_bytes = 0;
+	ctx->rx_nonzero = 0;
+	ctx->rx_ff = 0;
+	ctx->rx_first_nz = -1;
+	ctx->rx_head_len = 0;
+	ctx->rx_nz_len = 0;
+	ctx->rx_nz_off = 0;
+	ctx->rx_tail_len = 0;
+}
+
 static ssize_t exynos_cpboot_spi_write(struct file *filp,
 				       const char __user *ubuf,
 				       size_t count, loff_t *ppos)
@@ -133,6 +199,8 @@ static ssize_t exynos_cpboot_spi_write(struct file *filp,
 	struct spi_transfer xfer = { };
 	struct spi_message msg;
 	void *buf;
+	u8 *rx_buf = NULL;
+	bool capture_rx;
 	int ret;
 
 	if (!capable(CAP_SYS_ADMIN))
@@ -151,18 +219,31 @@ static ssize_t exynos_cpboot_spi_write(struct file *filp,
 	}
 
 	mutex_lock(&ctx->lock);
+	capture_rx = ctx->rx_capture;
+	if (capture_rx) {
+		rx_buf = vzalloc(count);
+		if (!rx_buf) {
+			mutex_unlock(&ctx->lock);
+			vfree(buf);
+			return -ENOMEM;
+		}
+	}
+
 	if (ctx->clk_2m15) {
 		ret = exynos_cpboot_spi_apply_2m15_clk(ctx);
 		if (ret) {
 			ctx->loaded_bytes = 0;
 			ctx->last_ret = ret;
+			exynos_cpboot_spi_clear_rx(ctx);
 			mutex_unlock(&ctx->lock);
+			vfree(rx_buf);
 			vfree(buf);
 			return ret;
 		}
 	}
 
 	xfer.tx_buf = buf;
+	xfer.rx_buf = rx_buf;
 	xfer.len = count;
 	xfer.bits_per_word = 8;
 	xfer.speed_hz = ctx->spi->max_speed_hz;
@@ -173,11 +254,19 @@ static ssize_t exynos_cpboot_spi_write(struct file *filp,
 
 	ctx->loaded_bytes = ret ? 0 : count;
 	ctx->last_ret = ret;
+	if (rx_buf && !ret)
+		exynos_cpboot_spi_record_rx(ctx, rx_buf, count);
+	else
+		exynos_cpboot_spi_clear_rx(ctx);
+
 	dev_info(&ctx->spi->dev,
-		 "sent %zu-byte CP boot image via SPI%d (ret=%d)\n",
-		 count, ctx->spi->controller->bus_num, ret);
+		 "sent %zu-byte CP boot image via SPI%d (ret=%d rx=%d nz=%zu ff=%zu first_nz=%zd)\n",
+		 count, ctx->spi->controller->bus_num, ret,
+		 rx_buf ? 1 : 0, ctx->rx_nonzero, ctx->rx_ff,
+		 ctx->rx_first_nz);
 	mutex_unlock(&ctx->lock);
 
+	vfree(rx_buf);
 	vfree(buf);
 	return ret ? ret : count;
 }
@@ -193,23 +282,117 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 			   char *buf)
 {
 	struct exynos_cpboot_spi *ctx = dev_get_drvdata(dev);
-	size_t loaded_bytes;
+	size_t loaded_bytes, rx_bytes, rx_nonzero, rx_ff;
+	ssize_t rx_first_nz;
 	int last_ret;
-	bool clk_2m15;
+	bool clk_2m15, rx_capture;
 
 	mutex_lock(&ctx->lock);
 	loaded_bytes = ctx->loaded_bytes;
 	last_ret = ctx->last_ret;
 	clk_2m15 = ctx->clk_2m15;
+	rx_capture = ctx->rx_capture;
+	rx_bytes = ctx->rx_bytes;
+	rx_nonzero = ctx->rx_nonzero;
+	rx_ff = ctx->rx_ff;
+	rx_first_nz = ctx->rx_first_nz;
 	mutex_unlock(&ctx->lock);
 
 	return sysfs_emit(buf,
-			 "loaded_bytes=%zu last_ret=%d max_hz=%u clk_2m15=%u\n",
+			 "loaded_bytes=%zu last_ret=%d max_hz=%u clk_2m15=%u rx_capture=%u rx_bytes=%zu rx_nonzero=%zu rx_ff=%zu first_nz=%zd\n",
 			 loaded_bytes, last_ret, ctx->spi->max_speed_hz,
-			 clk_2m15 ? 1U : 0U);
+			 clk_2m15 ? 1U : 0U, rx_capture ? 1U : 0U,
+			 rx_bytes, rx_nonzero, rx_ff, rx_first_nz);
 }
 
 static DEVICE_ATTR_RO(status);
+
+static ssize_t rx_capture_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct exynos_cpboot_spi *ctx = dev_get_drvdata(dev);
+	bool rx_capture;
+
+	mutex_lock(&ctx->lock);
+	rx_capture = ctx->rx_capture;
+	mutex_unlock(&ctx->lock);
+
+	return sysfs_emit(buf, "%u\n", rx_capture ? 1U : 0U);
+}
+
+static ssize_t rx_capture_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct exynos_cpboot_spi *ctx = dev_get_drvdata(dev);
+	unsigned int val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val > 1)
+		return -EINVAL;
+
+	mutex_lock(&ctx->lock);
+	ctx->rx_capture = !!val;
+	mutex_unlock(&ctx->lock);
+
+	dev_info(dev, "rx_capture=%u\n", val);
+	return count;
+}
+
+static DEVICE_ATTR(rx_capture, 0600, rx_capture_show, rx_capture_store);
+
+static int exynos_cpboot_spi_emit_hex(char *buf, int len, const char *label,
+				      size_t off, const u8 *data,
+				      size_t data_len)
+{
+	size_t i;
+
+	len += sysfs_emit_at(buf, len, "%s@0x%zx[%zu]:", label, off, data_len);
+	for (i = 0; i < data_len; i++)
+		len += sysfs_emit_at(buf, len, " %02x", data[i]);
+	len += sysfs_emit_at(buf, len, "\n");
+	return len;
+}
+
+static ssize_t rx_dump_show(struct device *dev, struct device_attribute *attr,
+			    char *buf)
+{
+	struct exynos_cpboot_spi *ctx = dev_get_drvdata(dev);
+	int len = 0;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	mutex_lock(&ctx->lock);
+	len += sysfs_emit_at(buf, len,
+			     "rx_bytes=%zu rx_nonzero=%zu rx_ff=%zu first_nz=%zd\n",
+			     ctx->rx_bytes, ctx->rx_nonzero, ctx->rx_ff,
+			     ctx->rx_first_nz);
+	if (ctx->rx_head_len)
+		len = exynos_cpboot_spi_emit_hex(buf, len, "head", 0,
+						 ctx->rx_head,
+						 ctx->rx_head_len);
+	if (ctx->rx_nz_len)
+		len = exynos_cpboot_spi_emit_hex(buf, len, "first_nz",
+						 ctx->rx_nz_off,
+						 ctx->rx_nz, ctx->rx_nz_len);
+	if (ctx->rx_tail_len && ctx->rx_bytes > ctx->rx_head_len)
+		len = exynos_cpboot_spi_emit_hex(buf, len, "tail",
+						 ctx->rx_bytes - ctx->rx_tail_len,
+						 ctx->rx_tail,
+						 ctx->rx_tail_len);
+	mutex_unlock(&ctx->lock);
+
+	return len;
+}
+
+static DEVICE_ATTR(rx_dump, 0400, rx_dump_show, NULL);
 
 static ssize_t clk_2m15_show(struct device *dev, struct device_attribute *attr,
 			     char *buf)
@@ -253,6 +436,8 @@ static DEVICE_ATTR(clk_2m15, 0600, clk_2m15_show, clk_2m15_store);
 static struct attribute *exynos_cpboot_spi_attrs[] = {
 	&dev_attr_status.attr,
 	&dev_attr_clk_2m15.attr,
+	&dev_attr_rx_capture.attr,
+	&dev_attr_rx_dump.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(exynos_cpboot_spi);
@@ -272,6 +457,7 @@ static int exynos_cpboot_spi_probe(struct spi_device *spi)
 		return dev_err_probe(&spi->dev, ret, "spi_setup failed\n");
 
 	ctx->spi = spi;
+	ctx->rx_first_nz = -1;
 	mutex_init(&ctx->lock);
 	ctx->misc.minor = MISC_DYNAMIC_MINOR;
 	ctx->misc.name = "cpboot_spi";
