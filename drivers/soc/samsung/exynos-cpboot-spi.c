@@ -17,6 +17,7 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
 #include <linux/sizes.h>
 #include <linux/spi/spi.h>
 #include <linux/string.h>
@@ -37,6 +38,7 @@ struct exynos_cpboot_spi {
 	bool clk_2m15;
 	bool rx_capture;
 	bool loopback;
+	bool miso_pull;
 	size_t rx_bytes;
 	size_t rx_nonzero;
 	size_t rx_ff;
@@ -291,7 +293,7 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 	size_t loaded_bytes, rx_bytes, rx_nonzero, rx_ff;
 	ssize_t rx_first_nz;
 	int last_ret;
-	bool clk_2m15, rx_capture, loopback;
+	bool clk_2m15, rx_capture, loopback, miso_pull;
 
 	mutex_lock(&ctx->lock);
 	loaded_bytes = ctx->loaded_bytes;
@@ -299,6 +301,7 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 	clk_2m15 = ctx->clk_2m15;
 	rx_capture = ctx->rx_capture;
 	loopback = ctx->loopback;
+	miso_pull = ctx->miso_pull;
 	rx_bytes = ctx->rx_bytes;
 	rx_nonzero = ctx->rx_nonzero;
 	rx_ff = ctx->rx_ff;
@@ -306,10 +309,10 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 	mutex_unlock(&ctx->lock);
 
 	return sysfs_emit(buf,
-			 "loaded_bytes=%zu last_ret=%d max_hz=%u clk_2m15=%u rx_capture=%u loopback=%u rx_bytes=%zu rx_nonzero=%zu rx_ff=%zu first_nz=%zd\n",
+			 "loaded_bytes=%zu last_ret=%d max_hz=%u clk_2m15=%u rx_capture=%u loopback=%u miso_pull=%u rx_bytes=%zu rx_nonzero=%zu rx_ff=%zu first_nz=%zd\n",
 			 loaded_bytes, last_ret, ctx->spi->max_speed_hz,
 			 clk_2m15 ? 1U : 0U, rx_capture ? 1U : 0U,
-			 loopback ? 1U : 0U,
+			 loopback ? 1U : 0U, miso_pull ? 1U : 0U,
 			 rx_bytes, rx_nonzero, rx_ff, rx_first_nz);
 }
 
@@ -482,12 +485,79 @@ static ssize_t loopback_store(struct device *dev, struct device_attribute *attr,
 
 static DEVICE_ATTR(loopback, 0600, loopback_show, loopback_store);
 
+static ssize_t miso_pull_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct exynos_cpboot_spi *ctx = dev_get_drvdata(dev);
+	bool miso_pull;
+
+	mutex_lock(&ctx->lock);
+	miso_pull = ctx->miso_pull;
+	mutex_unlock(&ctx->lock);
+
+	return sysfs_emit(buf, "%u\n", miso_pull ? 1U : 0U);
+}
+
+static ssize_t miso_pull_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct exynos_cpboot_spi *ctx = dev_get_drvdata(dev);
+	struct device *ctrl_dev = ctx->spi->controller->dev.parent;
+	struct pinctrl *p;
+	struct pinctrl_state *state;
+	unsigned int val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val > 1)
+		return -EINVAL;
+	if (!ctrl_dev)
+		return -ENODEV;
+
+	mutex_lock(&ctx->lock);
+	p = pinctrl_get(ctrl_dev);
+	if (IS_ERR(p)) {
+		ret = PTR_ERR(p);
+		mutex_unlock(&ctx->lock);
+		return ret;
+	}
+
+	state = pinctrl_lookup_state(p, val ? "miso_pu" : PINCTRL_STATE_DEFAULT);
+	if (IS_ERR(state)) {
+		ret = PTR_ERR(state);
+		pinctrl_put(p);
+		mutex_unlock(&ctx->lock);
+		return ret;
+	}
+
+	ret = pinctrl_select_state(p, state);
+	pinctrl_put(p);
+	if (!ret)
+		ctx->miso_pull = !!val;
+	mutex_unlock(&ctx->lock);
+
+	if (ret)
+		return ret;
+
+	dev_info(dev, "miso_pull=%u\n", val);
+	return count;
+}
+
+static DEVICE_ATTR(miso_pull, 0600, miso_pull_show, miso_pull_store);
+
 static struct attribute *exynos_cpboot_spi_attrs[] = {
 	&dev_attr_status.attr,
 	&dev_attr_clk_2m15.attr,
 	&dev_attr_rx_capture.attr,
 	&dev_attr_rx_dump.attr,
 	&dev_attr_loopback.attr,
+	&dev_attr_miso_pull.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(exynos_cpboot_spi);
