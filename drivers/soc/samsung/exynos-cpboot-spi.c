@@ -9,18 +9,22 @@
  */
 
 #include <linux/capability.h>
+#include <linux/clk.h>
 #include <linux/device.h>
 #include <linux/fs.h>
 #include <linux/miscdevice.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of.h>
 #include <linux/sizes.h>
 #include <linux/spi/spi.h>
 #include <linux/uaccess.h>
 #include <linux/vmalloc.h>
 
 #define EXYNOS_CPBOOT_SPI_MAX_SIZE	SZ_128K
+/* 26 MHz oscclk / 3 = 8.67 MHz; with spi-s3c64xx clk_div=4 -> ~2.17 MHz SCK */
+#define EXYNOS_CPBOOT_SPI_SRC_HZ	8666667UL
 
 struct exynos_cpboot_spi {
 	struct spi_device *spi;
@@ -28,7 +32,88 @@ struct exynos_cpboot_spi {
 	struct mutex lock;
 	size_t loaded_bytes;
 	int last_ret;
+	bool clk_2m15;
 };
+
+static int exynos_cpboot_spi_apply_2m15_clk(struct exynos_cpboot_spi *ctx)
+{
+	struct device *ctrl_dev = ctx->spi->controller->dev.parent;
+	struct device_node *cmu_np;
+	struct clk *ipclk, *div_clk, *mux_clk, *osc_clk;
+	struct clk *old_parent, *new_parent;
+	unsigned long old_div_rate;
+	int ret;
+
+	if (!ctrl_dev)
+		return -ENODEV;
+
+	ipclk = clk_get(ctrl_dev, "spi_busclk0");
+	if (IS_ERR(ipclk)) {
+		ret = PTR_ERR(ipclk);
+		dev_err(&ctx->spi->dev, "failed to get spi_busclk0: %d\n", ret);
+		return ret;
+	}
+
+	div_clk = clk_get_parent(ipclk);
+	mux_clk = clk_get_parent(div_clk);
+	if (!div_clk || !mux_clk) {
+		dev_err(&ctx->spi->dev,
+			"missing USI16 clock parent chain (div=%p mux=%p)\n",
+			div_clk, mux_clk);
+		clk_put(ipclk);
+		return -ENODEV;
+	}
+
+	cmu_np = of_find_compatible_node(NULL, NULL,
+					 "samsung,exynos990-cmu-peric1");
+	if (!cmu_np) {
+		dev_err(&ctx->spi->dev, "cmu_peric1 DT node not found\n");
+		clk_put(ipclk);
+		return -ENODEV;
+	}
+
+	osc_clk = of_clk_get_by_name(cmu_np, "oscclk");
+	of_node_put(cmu_np);
+	if (IS_ERR(osc_clk)) {
+		ret = PTR_ERR(osc_clk);
+		dev_err(&ctx->spi->dev, "failed to get oscclk: %d\n", ret);
+		clk_put(ipclk);
+		return ret;
+	}
+
+	old_parent = clk_get_parent(mux_clk);
+	old_div_rate = clk_get_rate(div_clk);
+	dev_info(&ctx->spi->dev,
+		 "clk_2m15 before: mux_osc=%d mux_rate=%lu div_rate=%lu ipclk_rate=%lu\n",
+		 old_parent ? clk_is_match(old_parent, osc_clk) : 0,
+		 clk_get_rate(mux_clk), old_div_rate, clk_get_rate(ipclk));
+
+	ret = clk_set_parent(mux_clk, osc_clk);
+	if (ret) {
+		dev_err(&ctx->spi->dev, "clk_set_parent(oscclk) failed: %d\n",
+			ret);
+		goto out_put;
+	}
+
+	ret = clk_set_rate(div_clk, EXYNOS_CPBOOT_SPI_SRC_HZ);
+	if (ret) {
+		dev_err(&ctx->spi->dev, "clk_set_rate(%lu) failed: %d\n",
+			EXYNOS_CPBOOT_SPI_SRC_HZ, ret);
+		goto out_put;
+	}
+
+	new_parent = clk_get_parent(mux_clk);
+	dev_info(&ctx->spi->dev,
+		 "clk_2m15 after: mux_osc=%d mux_rate=%lu div_rate=%lu ipclk_rate=%lu\n",
+		 new_parent ? clk_is_match(new_parent, osc_clk) : 0,
+		 clk_get_rate(mux_clk), clk_get_rate(div_clk),
+		 clk_get_rate(ipclk));
+
+out_put:
+	clk_put(osc_clk);
+	clk_put(ipclk);
+	return ret;
+}
 
 static int exynos_cpboot_spi_open(struct inode *inode, struct file *filp)
 {
@@ -66,6 +151,17 @@ static ssize_t exynos_cpboot_spi_write(struct file *filp,
 	}
 
 	mutex_lock(&ctx->lock);
+	if (ctx->clk_2m15) {
+		ret = exynos_cpboot_spi_apply_2m15_clk(ctx);
+		if (ret) {
+			ctx->loaded_bytes = 0;
+			ctx->last_ret = ret;
+			mutex_unlock(&ctx->lock);
+			vfree(buf);
+			return ret;
+		}
+	}
+
 	xfer.tx_buf = buf;
 	xfer.len = count;
 	xfer.bits_per_word = 8;
@@ -99,20 +195,64 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 	struct exynos_cpboot_spi *ctx = dev_get_drvdata(dev);
 	size_t loaded_bytes;
 	int last_ret;
+	bool clk_2m15;
 
 	mutex_lock(&ctx->lock);
 	loaded_bytes = ctx->loaded_bytes;
 	last_ret = ctx->last_ret;
+	clk_2m15 = ctx->clk_2m15;
 	mutex_unlock(&ctx->lock);
 
-	return sysfs_emit(buf, "loaded_bytes=%zu last_ret=%d max_hz=%u\n",
-			 loaded_bytes, last_ret, ctx->spi->max_speed_hz);
+	return sysfs_emit(buf,
+			 "loaded_bytes=%zu last_ret=%d max_hz=%u clk_2m15=%u\n",
+			 loaded_bytes, last_ret, ctx->spi->max_speed_hz,
+			 clk_2m15 ? 1U : 0U);
 }
 
 static DEVICE_ATTR_RO(status);
 
+static ssize_t clk_2m15_show(struct device *dev, struct device_attribute *attr,
+			     char *buf)
+{
+	struct exynos_cpboot_spi *ctx = dev_get_drvdata(dev);
+	bool clk_2m15;
+
+	mutex_lock(&ctx->lock);
+	clk_2m15 = ctx->clk_2m15;
+	mutex_unlock(&ctx->lock);
+
+	return sysfs_emit(buf, "%u\n", clk_2m15 ? 1U : 0U);
+}
+
+static ssize_t clk_2m15_store(struct device *dev, struct device_attribute *attr,
+			      const char *buf, size_t count)
+{
+	struct exynos_cpboot_spi *ctx = dev_get_drvdata(dev);
+	unsigned int val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val > 1)
+		return -EINVAL;
+
+	mutex_lock(&ctx->lock);
+	ctx->clk_2m15 = !!val;
+	mutex_unlock(&ctx->lock);
+
+	dev_info(dev, "clk_2m15=%u\n", val);
+	return count;
+}
+
+static DEVICE_ATTR(clk_2m15, 0600, clk_2m15_show, clk_2m15_store);
+
 static struct attribute *exynos_cpboot_spi_attrs[] = {
 	&dev_attr_status.attr,
+	&dev_attr_clk_2m15.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(exynos_cpboot_spi);
