@@ -45,8 +45,8 @@ struct pmic_dump_range {
 static const struct pmic_dump_range pmic_dump_ranges[] = {
 	{ "s2mps19 common", S2MPS19_SPEEDY_CHAN, S2MPS19_TYPE_COMMON, 0x00, 1 },
 	{ "s2mps19 rtc",    S2MPS19_SPEEDY_CHAN, S2MPS19_TYPE_RTC,    0x00, 4 },
-	{ "s2mps19 ctrl",   S2MPS19_SPEEDY_CHAN, S2MPS19_TYPE_PMIC,   0x00, 16 },
-	{ "s2mps19 buck",   S2MPS19_SPEEDY_CHAN, S2MPS19_TYPE_PMIC,   0x20, 32 },
+	{ "s2mps19 ctrl",   S2MPS19_SPEEDY_CHAN, S2MPS19_TYPE_PMIC,   0x00, 32 },
+	{ "s2mps19 buck",   S2MPS19_SPEEDY_CHAN, S2MPS19_TYPE_PMIC,   0x20, 38 },
 	{ "s2mps19 ldo",    S2MPS19_SPEEDY_CHAN, S2MPS19_TYPE_PMIC,   0x46, 32 },
 	{ "s2mps22 common", S2MPS22_SPEEDY_CHAN, S2MPS19_TYPE_COMMON, 0x00, 1 },
 	{ "s2mps22 pmic0",  S2MPS22_SPEEDY_CHAN, S2MPS19_TYPE_PMIC,   0x00, 32 },
