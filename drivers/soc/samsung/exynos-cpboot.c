@@ -8,10 +8,12 @@
  */
 
 #include <linux/arm-smccc.h>
+#include <linux/atomic.h>
 #include <linux/capability.h>
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/gpio/consumer.h>
+#include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
@@ -578,9 +580,111 @@ static struct platform_driver exynos_cpboot_driver = {
 	},
 };
 
+struct shannon_cpboot_pci {
+	struct pci_dev *pdev;
+	void __iomem *bar0;
+	resource_size_t bar0_len;
+	struct mutex lock;
+	u32 last_offset;
+	u32 last_val;
+	bool last_valid;
+	atomic_t msi_count;
+	int irq;
+};
+
+static irqreturn_t shannon_cpboot_pci_msi_irq(int irq, void *data)
+{
+	struct shannon_cpboot_pci *priv = data;
+	int count = atomic_inc_return(&priv->msi_count);
+
+	if (count <= 8)
+		pci_info(priv->pdev, "Shannon BOOT MSI received (irq=%d count=%d)\n",
+			 irq, count);
+
+	return IRQ_HANDLED;
+}
+
+static ssize_t msi_count_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct shannon_cpboot_pci *priv = pci_get_drvdata(to_pci_dev(dev));
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!priv)
+		return -ENODEV;
+
+	return sysfs_emit(buf, "msi_count=%d irq=%d bar0_len=%pa\n",
+			  atomic_read(&priv->msi_count), priv->irq,
+			  &priv->bar0_len);
+}
+
+static ssize_t bar0_reg_show(struct device *dev,
+			     struct device_attribute *attr, char *buf)
+{
+	struct shannon_cpboot_pci *priv = pci_get_drvdata(to_pci_dev(dev));
+	u32 off, val;
+	bool valid;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!priv)
+		return -ENODEV;
+
+	mutex_lock(&priv->lock);
+	off = priv->last_offset;
+	val = priv->last_val;
+	valid = priv->last_valid;
+	mutex_unlock(&priv->lock);
+
+	return sysfs_emit(buf, "offset=%#x val=%#010x valid=%u\n",
+			  off, val, valid ? 1U : 0U);
+}
+
+static ssize_t bar0_reg_store(struct device *dev,
+			      struct device_attribute *attr,
+			      const char *buf, size_t count)
+{
+	struct shannon_cpboot_pci *priv = pci_get_drvdata(to_pci_dev(dev));
+	u32 off, val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!priv || !priv->bar0)
+		return -ENODEV;
+
+	ret = kstrtou32(buf, 0, &off);
+	if (ret)
+		return ret;
+	if (!IS_ALIGNED(off, 4) || (resource_size_t)off + 4 > priv->bar0_len)
+		return -EINVAL;
+
+	mutex_lock(&priv->lock);
+	val = ioread32(priv->bar0 + off);
+	priv->last_offset = off;
+	priv->last_val = val;
+	priv->last_valid = true;
+	mutex_unlock(&priv->lock);
+
+	pci_info(priv->pdev, "bar0[%#x] = %#010x\n", off, val);
+	return count;
+}
+
+static DEVICE_ATTR(msi_count, 0400, msi_count_show, NULL);
+static DEVICE_ATTR(bar0_reg, 0600, bar0_reg_show, bar0_reg_store);
+
+static struct attribute *shannon_cpboot_pci_attrs[] = {
+	&dev_attr_msi_count.attr,
+	&dev_attr_bar0_reg.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(shannon_cpboot_pci);
+
 static int shannon_cpboot_pci_probe(struct pci_dev *pdev,
 				    const struct pci_device_id *id)
 {
+	struct shannon_cpboot_pci *priv;
 	u16 cmd = 0, msi_ctrl = 0, msi_data = 0;
 	u32 addr_lo = 0, addr_hi = 0;
 	int msi_cap;
@@ -590,10 +694,32 @@ static int shannon_cpboot_pci_probe(struct pci_dev *pdev,
 	if (!READ_ONCE(cpboot_pci_optin))
 		return -ENODEV;
 
+	priv = kzalloc(sizeof(*priv), GFP_KERNEL);
+	if (!priv)
+		return -ENOMEM;
+
+	priv->pdev = pdev;
+	mutex_init(&priv->lock);
+	atomic_set(&priv->msi_count, 0);
+
 	ret = pci_enable_device(pdev);
 	if (ret) {
 		pci_err(pdev, "pci_enable_device failed: %d\n", ret);
-		return ret;
+		goto err_free_priv;
+	}
+
+	ret = pci_request_region(pdev, 0, "shannon-cpboot-pci");
+	if (ret) {
+		pci_err(pdev, "pci_request_region(BAR0) failed: %d\n", ret);
+		goto err_disable_dev;
+	}
+
+	priv->bar0_len = pci_resource_len(pdev, 0);
+	priv->bar0 = pci_iomap(pdev, 0, 0);
+	if (!priv->bar0) {
+		pci_err(pdev, "pci_iomap(BAR0) failed\n");
+		ret = -ENOMEM;
+		goto err_release_bar0;
 	}
 
 	pci_set_master(pdev);
@@ -601,9 +727,19 @@ static int shannon_cpboot_pci_probe(struct pci_dev *pdev,
 	nvec = pci_alloc_irq_vectors(pdev, 1, 1, PCI_IRQ_MSI);
 	if (nvec < 0) {
 		pci_err(pdev, "pci_alloc_irq_vectors(MSI) failed: %d\n", nvec);
-		pci_disable_device(pdev);
-		return nvec;
+		ret = nvec;
+		goto err_unmap_bar0;
 	}
+
+	priv->irq = pci_irq_vector(pdev, 0);
+	ret = request_irq(priv->irq, shannon_cpboot_pci_msi_irq, 0,
+			  "shannon-cpboot-pci", priv);
+	if (ret) {
+		pci_err(pdev, "request_irq(%d) failed: %d\n", priv->irq, ret);
+		goto err_free_vecs;
+	}
+
+	pci_set_drvdata(pdev, priv);
 
 	pci_read_config_word(pdev, PCI_COMMAND, &cmd);
 	msi_cap = pci_find_capability(pdev, PCI_CAP_ID_MSI);
@@ -624,16 +760,40 @@ static int shannon_cpboot_pci_probe(struct pci_dev *pdev,
 	}
 
 	pci_info(pdev,
-		 "Shannon BOOT PCI opt-in enabled: cmd=%#06x nvec=%d irq=%d msi_cap=%#x ctrl=%#06x addr=%#x:%08x data=%#06x\n",
-		 cmd, nvec, pci_irq_vector(pdev, 0), msi_cap, msi_ctrl,
+		 "Shannon BOOT PCI opt-in enabled: cmd=%#06x nvec=%d irq=%d bar0=%pa msi_cap=%#x ctrl=%#06x addr=%#x:%08x data=%#06x\n",
+		 cmd, nvec, priv->irq, &priv->bar0_len, msi_cap, msi_ctrl,
 		 addr_hi, addr_lo, msi_data);
 	return 0;
+
+err_free_vecs:
+	pci_free_irq_vectors(pdev);
+err_unmap_bar0:
+	pci_iounmap(pdev, priv->bar0);
+err_release_bar0:
+	pci_release_region(pdev, 0);
+err_disable_dev:
+	pci_disable_device(pdev);
+err_free_priv:
+	kfree(priv);
+	return ret;
 }
 
 static void shannon_cpboot_pci_remove(struct pci_dev *pdev)
 {
-	pci_free_irq_vectors(pdev);
-	pci_disable_device(pdev);
+	struct shannon_cpboot_pci *priv = pci_get_drvdata(pdev);
+
+	if (priv) {
+		pci_set_drvdata(pdev, NULL);
+		free_irq(priv->irq, priv);
+		pci_free_irq_vectors(pdev);
+		pci_iounmap(pdev, priv->bar0);
+		pci_release_region(pdev, 0);
+		pci_disable_device(pdev);
+		kfree(priv);
+	} else {
+		pci_free_irq_vectors(pdev);
+		pci_disable_device(pdev);
+	}
 	pci_info(pdev, "Shannon BOOT PCI opt-in disabled\n");
 }
 
@@ -651,6 +811,7 @@ static struct pci_driver shannon_cpboot_pci_driver = {
 	.id_table = shannon_cpboot_pci_ids,
 	.probe = shannon_cpboot_pci_probe,
 	.remove = shannon_cpboot_pci_remove,
+	.dev_groups = shannon_cpboot_pci_groups,
 };
 
 static int __init exynos_cpboot_init(void)
