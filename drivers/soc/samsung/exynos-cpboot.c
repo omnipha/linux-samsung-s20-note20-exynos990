@@ -7,6 +7,7 @@
  * sequencing is triggered exclusively post-boot via sysfs opt-in.
  */
 
+#include <linux/arm-smccc.h>
 #include <linux/capability.h>
 #include <linux/delay.h>
 #include <linux/device.h>
@@ -19,6 +20,16 @@
 #include <linux/pci.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
+#include <linux/sizes.h>
+
+/* Exynos990 EL2 S2MPU HVC constants for HSI2 (PCIe2 modem), matching stock exynos-s2mpu. */
+#define EXYNOS_HVC_SET_S2MPU		0xc6000100UL
+#define EXYNOS_S2MPU_MODEM_VID		0UL
+#define EXYNOS_S2MPU_HSI2_INDEX		25UL
+#define EXYNOS_S2MPU_HSI2_ARG1		((EXYNOS_S2MPU_MODEM_VID << 16) | \
+					 EXYNOS_S2MPU_HSI2_INDEX)
+#define EXYNOS_S2MPU_NO_ACCESS		0UL
+#define EXYNOS_S2MPU_READ_WRITE		3UL
 
 enum cpboot_gpio_id {
 	CPBOOT_CP_PWR_ON = 0,
@@ -49,6 +60,7 @@ struct exynos_cpboot_ctrl {
 	struct mutex lock;
 	unsigned int power_state;
 	bool pinctrl_selected;
+	bool s2mpu_granted;
 };
 
 static bool cpboot_pci_optin;
@@ -307,6 +319,18 @@ static ssize_t ap2cp_wake_store(struct device *dev,
 	return count;
 }
 
+static int cpboot_get_cp_rmem(struct device *dev, struct resource *res)
+{
+	int ret;
+
+	ret = of_reserved_mem_region_to_resource(dev->of_node, 0, res);
+	if (ret)
+		return ret;
+	if (!resource_size(res))
+		return -EINVAL;
+	return 0;
+}
+
 static ssize_t shmem_dump_show(struct device *dev, struct device_attribute *attr,
 			       char *buf)
 {
@@ -322,7 +346,7 @@ static ssize_t shmem_dump_show(struct device *dev, struct device_attribute *attr
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
 
-	ret = of_reserved_mem_region_to_resource(dev->of_node, 0, &res);
+	ret = cpboot_get_cp_rmem(dev, &res);
 	if (ret)
 		return ret;
 	if (resource_size(&res) < dump_size)
@@ -403,11 +427,85 @@ static ssize_t pci_optin_store(struct device *dev,
 	return count;
 }
 
+static ssize_t s2mpu_grant_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	bool granted;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	mutex_lock(&ctrl->lock);
+	granted = ctrl->s2mpu_granted;
+	mutex_unlock(&ctrl->lock);
+
+	return sysfs_emit(buf, "%u\n", granted ? 1U : 0U);
+}
+
+static ssize_t s2mpu_grant_store(struct device *dev,
+				 struct device_attribute *attr,
+				 const char *buf, size_t count)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	struct arm_smccc_res hvc_res = {};
+	struct resource res;
+	unsigned long perm;
+	unsigned int val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val > 1)
+		return -EINVAL;
+
+	ret = cpboot_get_cp_rmem(dev, &res);
+	if (ret)
+		return ret;
+	if (!IS_ALIGNED(res.start, SZ_64K) ||
+	    !IS_ALIGNED(resource_size(&res), SZ_64K))
+		return -EINVAL;
+
+	mutex_lock(&ctrl->lock);
+	if (ctrl->s2mpu_granted == !!val) {
+		mutex_unlock(&ctrl->lock);
+		return count;
+	}
+
+	perm = val ? EXYNOS_S2MPU_READ_WRITE : EXYNOS_S2MPU_NO_ACCESS;
+	mb();
+	arm_smccc_hvc(EXYNOS_HVC_SET_S2MPU, EXYNOS_S2MPU_HSI2_ARG1,
+		      (unsigned long)res.start,
+		      (unsigned long)resource_size(&res),
+		      perm, 0, 0, 0, &hvc_res);
+	mb();
+
+	dev_info(dev,
+		 "s2mpu_grant=%u hsi2 base=%pa size=%#zx perm=%lu ret=%#lx\n",
+		 val, &res.start, (size_t)resource_size(&res), perm,
+		 hvc_res.a0);
+
+	if (hvc_res.a0) {
+		mutex_unlock(&ctrl->lock);
+		return -EIO;
+	}
+
+	ctrl->s2mpu_granted = !!val;
+	mutex_unlock(&ctrl->lock);
+
+	return count;
+}
+
 static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(cp_power, 0600, cp_power_show, cp_power_store);
 static DEVICE_ATTR(ap2cp_wake, 0600, ap2cp_wake_show, ap2cp_wake_store);
 static DEVICE_ATTR(shmem_dump, 0400, shmem_dump_show, NULL);
 static DEVICE_ATTR(pci_optin, 0600, pci_optin_show, pci_optin_store);
+static DEVICE_ATTR(s2mpu_grant, 0600, s2mpu_grant_show, s2mpu_grant_store);
 
 static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_status.attr,
@@ -415,6 +513,7 @@ static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_ap2cp_wake.attr,
 	&dev_attr_shmem_dump.attr,
 	&dev_attr_pci_optin.attr,
+	&dev_attr_s2mpu_grant.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(exynos_cpboot);
