@@ -6,17 +6,20 @@
  * path works end to end.
  */
 
+#include <linux/capability.h>
 #include <linux/delay.h>
 #include <linux/firmware/samsung/exynos-acpm-protocol.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/sysfs.h>
 
 #define S2MPS19_ACPM_CHAN	2	/* acpm-ipc-channel */
 #define S2MPS19_TYPE_COMMON	0x00	/* COMMON sub-block (CHIPID at 0x00) */
 #define S2MPS19_TYPE_PMIC	0x01	/* PMIC sub-block (INT1 at 0x00) */
 #define S2MPS19_TYPE_RTC	0x02	/* RTC sub-block */
 #define S2MPS19_SPEEDY_CHAN	0	/* main PMIC */
+#define S2MPS22_SPEEDY_CHAN	1	/* sub PMIC */
 
 /*
  * S2MPS19 PMIC register definitions.
@@ -31,6 +34,75 @@
 #define S2MPS19_REG_LDO15CTRL	0x54	/* vmmc */
 #define S2MPS19_REG_RTC_WTSR_SMPL 0x01	/* WTSR_EN=bit6, SMPL_EN=bit7 */
 
+struct pmic_dump_range {
+	const char *label;
+	u8 speedy;
+	u8 type;
+	u8 start;
+	u8 count;
+};
+
+static const struct pmic_dump_range pmic_dump_ranges[] = {
+	{ "s2mps19 common", S2MPS19_SPEEDY_CHAN, S2MPS19_TYPE_COMMON, 0x00, 1 },
+	{ "s2mps19 rtc",    S2MPS19_SPEEDY_CHAN, S2MPS19_TYPE_RTC,    0x00, 4 },
+	{ "s2mps19 ctrl",   S2MPS19_SPEEDY_CHAN, S2MPS19_TYPE_PMIC,   0x00, 16 },
+	{ "s2mps19 buck",   S2MPS19_SPEEDY_CHAN, S2MPS19_TYPE_PMIC,   0x20, 32 },
+	{ "s2mps19 ldo",    S2MPS19_SPEEDY_CHAN, S2MPS19_TYPE_PMIC,   0x46, 32 },
+	{ "s2mps22 common", S2MPS22_SPEEDY_CHAN, S2MPS19_TYPE_COMMON, 0x00, 1 },
+	{ "s2mps22 pmic0",  S2MPS22_SPEEDY_CHAN, S2MPS19_TYPE_PMIC,   0x00, 32 },
+	{ "s2mps22 pmic1",  S2MPS22_SPEEDY_CHAN, S2MPS19_TYPE_PMIC,   0x20, 32 },
+};
+
+static ssize_t pmic_dump_show(struct device *dev, struct device_attribute *attr,
+			      char *buf)
+{
+	struct acpm_handle *acpm = dev_get_drvdata(dev);
+	int len = 0;
+	size_t i;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!acpm)
+		return -ENODEV;
+
+	for (i = 0; i < ARRAY_SIZE(pmic_dump_ranges); i++) {
+		const struct pmic_dump_range *r = &pmic_dump_ranges[i];
+		u8 reg;
+
+		for (reg = 0; reg < r->count; reg++) {
+			u8 val = 0;
+			int ret;
+
+			if ((reg % 16) == 0)
+				len += sysfs_emit_at(buf, len, "%s[%02x]:",
+						     r->label, r->start + reg);
+
+			ret = acpm->ops.pmic_ops.read_reg(acpm,
+							  S2MPS19_ACPM_CHAN,
+							  r->type,
+							  r->start + reg,
+							  r->speedy, &val);
+			if (ret)
+				len += sysfs_emit_at(buf, len, " e%d", ret);
+			else
+				len += sysfs_emit_at(buf, len, " %02x", val);
+
+			if ((reg % 16) == 15 || reg + 1 == r->count)
+				len += sysfs_emit_at(buf, len, "\n");
+		}
+	}
+
+	return len;
+}
+
+static DEVICE_ATTR(pmic_dump, 0400, pmic_dump_show, NULL);
+
+static struct attribute *exynos990_pmic_attrs[] = {
+	&dev_attr_pmic_dump.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(exynos990_pmic);
+
 static int exynos990_pmic_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -41,6 +113,7 @@ static int exynos990_pmic_probe(struct platform_device *pdev)
 	acpm = devm_acpm_get_by_node(dev, dev->parent->of_node);
 	if (IS_ERR(acpm))
 		return dev_err_probe(dev, PTR_ERR(acpm), "ACPMTEST: no acpm handle\n");
+	platform_set_drvdata(pdev, acpm);
 
 	ret = acpm->ops.pmic_ops.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_COMMON,
 					  S2MPS19_REG_PMICID, S2MPS19_SPEEDY_CHAN, &id);
@@ -92,6 +165,7 @@ static struct platform_driver exynos990_pmic_probe_driver = {
 	.driver	= {
 		.name		= "exynos990-pmic-probe",
 		.of_match_table	= exynos990_pmic_probe_match,
+		.dev_groups	= exynos990_pmic_groups,
 	},
 };
 module_platform_driver(exynos990_pmic_probe_driver);
