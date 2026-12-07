@@ -11,9 +11,11 @@
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/gpio/consumer.h>
+#include <linux/io.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of_reserved_mem.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 
@@ -302,14 +304,82 @@ static ssize_t ap2cp_wake_store(struct device *dev,
 	return count;
 }
 
+static ssize_t shmem_dump_show(struct device *dev, struct device_attribute *attr,
+			       char *buf)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	struct resource res;
+	void __iomem *base;
+	const size_t dump_size = 0x1000;
+	size_t i, nz_all = 0, nz_srinfo = 0;
+	ssize_t first_nz = -1;
+	int len = 0;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = of_reserved_mem_region_to_resource(dev->of_node, 0, &res);
+	if (ret)
+		return ret;
+	if (resource_size(&res) < dump_size)
+		return -EINVAL;
+
+	mutex_lock(&ctrl->lock);
+	base = ioremap_wc(res.start, dump_size);
+	if (!base) {
+		mutex_unlock(&ctrl->lock);
+		return -ENOMEM;
+	}
+
+	for (i = 0; i < dump_size; i += 4) {
+		u32 v = readl(base + i);
+
+		if (v) {
+			nz_all++;
+			if (first_nz < 0)
+				first_nz = i;
+			if (i >= 0x28 && i < 0x400)
+				nz_srinfo++;
+		}
+	}
+
+	len += sysfs_emit_at(buf, len,
+			     "base=%pa size=%#zx nz_words=%zu/%zu srinfo_nz=%zu first_nz=%zd\n",
+			     &res.start, (size_t)resource_size(&res),
+			     nz_all, dump_size / 4, nz_srinfo, first_nz);
+
+	len += sysfs_emit_at(buf, len, "hdr[00..24]:");
+	for (i = 0x00; i <= 0x24; i += 4)
+		len += sysfs_emit_at(buf, len, " %08x", readl(base + i));
+	len += sysfs_emit_at(buf, len, "\n");
+
+	len += sysfs_emit_at(buf, len, "srinfo[28..64]:");
+	for (i = 0x28; i <= 0x64; i += 4)
+		len += sysfs_emit_at(buf, len, " %08x", readl(base + i));
+	len += sysfs_emit_at(buf, len, "\n");
+
+	len += sysfs_emit_at(buf, len, "mbox[400..424]:");
+	for (i = 0x400; i <= 0x424; i += 4)
+		len += sysfs_emit_at(buf, len, " %08x", readl(base + i));
+	len += sysfs_emit_at(buf, len, "\n");
+
+	iounmap(base);
+	mutex_unlock(&ctrl->lock);
+
+	return len;
+}
+
 static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(cp_power, 0600, cp_power_show, cp_power_store);
 static DEVICE_ATTR(ap2cp_wake, 0600, ap2cp_wake_show, ap2cp_wake_store);
+static DEVICE_ATTR(shmem_dump, 0400, shmem_dump_show, NULL);
 
 static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_status.attr,
 	&dev_attr_cp_power.attr,
 	&dev_attr_ap2cp_wake.attr,
+	&dev_attr_shmem_dump.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(exynos_cpboot);
