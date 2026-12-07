@@ -122,6 +122,7 @@ struct exynos_pcie {
 #define HSI2_PCS_PORT_RESET		0x1400
 #define HSI2_PCS_PHY_INIT_RESET		0x1404
 #define HSI2_PHY_CMN_RESET		0x1408
+#define EXYNOS990_HSI2_DBI2_OFFSET	0x100000
 
 struct exynos990_phy_reg {
 	u16 reg;
@@ -762,6 +763,22 @@ static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
 			return ret;
 
 		exynos990_pcie_disable_aspm(ep);
+		if (ep->is_exynos990_hsi2) {
+			/*
+			 * Mask Root Port BAR0/BAR1/ROM BAR in DBI2 (+0x100000)
+			 * so EP BAR0 sits at CPU 0x14000000 (PCI 0x14d00000),
+			 * matching stock /cpif/pci_db_addr = 0x14d60000.
+			 */
+			pci->dbi_base2 = pci->dbi_base +
+					 EXYNOS990_HSI2_DBI2_OFFSET;
+			dw_pcie_dbi_ro_wr_en(pci);
+			dw_pcie_writel_dbi2(pci, PCI_BASE_ADDRESS_0, 0);
+			dw_pcie_writel_dbi2(pci, PCI_BASE_ADDRESS_1, 0);
+			dw_pcie_writel_dbi2(pci, PCI_ROM_ADDRESS1, 0);
+			dw_pcie_dbi_ro_wr_dis(pci);
+			dev_info(pci->dev,
+				 "Exynos990 PCIe2 cleared RP DBI2 BAR0/BAR1/ROM1 masks\n");
+		}
 		exynos_pcie_enable_irq_pulse(ep);
 		return 0;
 	}
