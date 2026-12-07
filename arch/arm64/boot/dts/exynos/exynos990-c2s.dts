@@ -1707,9 +1707,10 @@
 			num-cs = <1>;
 			cs-gpios = <&gpp8 7 GPIO_ACTIVE_LOW>;
 			fifo-depth = <64>;
-			pinctrl-names = "default", "miso_pu";
+			pinctrl-names = "default", "miso_pu", "hw_cs";
 			pinctrl-0 = <&spi16_bus &spi16_cs>;
 			pinctrl-1 = <&spi16_bus_mosi_clk &spi16_miso_pu &spi16_cs>;
+			pinctrl-2 = <&spi16_bus &spi16_cs_func>;
 			status = "okay";
 
 			cpboot_spi@0 {
