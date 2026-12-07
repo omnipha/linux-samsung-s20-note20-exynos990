@@ -36,6 +36,7 @@ struct exynos_cpboot_spi {
 	int last_ret;
 	bool clk_2m15;
 	bool rx_capture;
+	bool loopback;
 	size_t rx_bytes;
 	size_t rx_nonzero;
 	size_t rx_ff;
@@ -242,6 +243,11 @@ static ssize_t exynos_cpboot_spi_write(struct file *filp,
 		}
 	}
 
+	if (ctx->loopback)
+		ctx->spi->mode |= SPI_LOOP;
+	else
+		ctx->spi->mode &= ~SPI_LOOP;
+
 	xfer.tx_buf = buf;
 	xfer.rx_buf = rx_buf;
 	xfer.len = count;
@@ -260,10 +266,10 @@ static ssize_t exynos_cpboot_spi_write(struct file *filp,
 		exynos_cpboot_spi_clear_rx(ctx);
 
 	dev_info(&ctx->spi->dev,
-		 "sent %zu-byte CP boot image via SPI%d (ret=%d rx=%d nz=%zu ff=%zu first_nz=%zd)\n",
+		 "sent %zu-byte CP boot image via SPI%d (ret=%d rx=%d loop=%d nz=%zu ff=%zu first_nz=%zd)\n",
 		 count, ctx->spi->controller->bus_num, ret,
-		 rx_buf ? 1 : 0, ctx->rx_nonzero, ctx->rx_ff,
-		 ctx->rx_first_nz);
+		 rx_buf ? 1 : 0, ctx->loopback ? 1 : 0,
+		 ctx->rx_nonzero, ctx->rx_ff, ctx->rx_first_nz);
 	mutex_unlock(&ctx->lock);
 
 	vfree(rx_buf);
@@ -285,13 +291,14 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 	size_t loaded_bytes, rx_bytes, rx_nonzero, rx_ff;
 	ssize_t rx_first_nz;
 	int last_ret;
-	bool clk_2m15, rx_capture;
+	bool clk_2m15, rx_capture, loopback;
 
 	mutex_lock(&ctx->lock);
 	loaded_bytes = ctx->loaded_bytes;
 	last_ret = ctx->last_ret;
 	clk_2m15 = ctx->clk_2m15;
 	rx_capture = ctx->rx_capture;
+	loopback = ctx->loopback;
 	rx_bytes = ctx->rx_bytes;
 	rx_nonzero = ctx->rx_nonzero;
 	rx_ff = ctx->rx_ff;
@@ -299,9 +306,10 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 	mutex_unlock(&ctx->lock);
 
 	return sysfs_emit(buf,
-			 "loaded_bytes=%zu last_ret=%d max_hz=%u clk_2m15=%u rx_capture=%u rx_bytes=%zu rx_nonzero=%zu rx_ff=%zu first_nz=%zd\n",
+			 "loaded_bytes=%zu last_ret=%d max_hz=%u clk_2m15=%u rx_capture=%u loopback=%u rx_bytes=%zu rx_nonzero=%zu rx_ff=%zu first_nz=%zd\n",
 			 loaded_bytes, last_ret, ctx->spi->max_speed_hz,
 			 clk_2m15 ? 1U : 0U, rx_capture ? 1U : 0U,
+			 loopback ? 1U : 0U,
 			 rx_bytes, rx_nonzero, rx_ff, rx_first_nz);
 }
 
@@ -433,11 +441,53 @@ static ssize_t clk_2m15_store(struct device *dev, struct device_attribute *attr,
 
 static DEVICE_ATTR(clk_2m15, 0600, clk_2m15_show, clk_2m15_store);
 
+static ssize_t loopback_show(struct device *dev, struct device_attribute *attr,
+			     char *buf)
+{
+	struct exynos_cpboot_spi *ctx = dev_get_drvdata(dev);
+	bool loopback;
+
+	mutex_lock(&ctx->lock);
+	loopback = ctx->loopback;
+	mutex_unlock(&ctx->lock);
+
+	return sysfs_emit(buf, "%u\n", loopback ? 1U : 0U);
+}
+
+static ssize_t loopback_store(struct device *dev, struct device_attribute *attr,
+			      const char *buf, size_t count)
+{
+	struct exynos_cpboot_spi *ctx = dev_get_drvdata(dev);
+	unsigned int val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val > 1)
+		return -EINVAL;
+	if (val && !(ctx->spi->controller->mode_bits & SPI_LOOP))
+		return -EOPNOTSUPP;
+
+	mutex_lock(&ctx->lock);
+	ctx->loopback = !!val;
+	mutex_unlock(&ctx->lock);
+
+	dev_info(dev, "loopback=%u\n", val);
+	return count;
+}
+
+static DEVICE_ATTR(loopback, 0600, loopback_show, loopback_store);
+
 static struct attribute *exynos_cpboot_spi_attrs[] = {
 	&dev_attr_status.attr,
 	&dev_attr_clk_2m15.attr,
 	&dev_attr_rx_capture.attr,
 	&dev_attr_rx_dump.attr,
+	&dev_attr_loopback.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(exynos_cpboot_spi);
