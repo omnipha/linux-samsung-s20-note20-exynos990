@@ -333,13 +333,23 @@ static int cpboot_get_cp_rmem(struct device *dev, struct resource *res)
 	return 0;
 }
 
+static void cpboot_zero_io(void __iomem *base, size_t off, size_t len)
+{
+	size_t i;
+
+	for (i = 0; i < len; i += 4)
+		writel(0, base + off + i);
+}
+
 static ssize_t shmem_dump_show(struct device *dev, struct device_attribute *attr,
 			       char *buf)
 {
 	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
 	struct resource res;
 	void __iomem *base;
-	const size_t dump_size = 0x1000;
+	void __iomem *rx_base = NULL;
+	const size_t dump_size = 0x4000;
+	const size_t scan_size = 0x1000;
 	size_t i, nz_all = 0, nz_srinfo = 0;
 	ssize_t first_nz = -1;
 	int len = 0;
@@ -360,8 +370,10 @@ static ssize_t shmem_dump_show(struct device *dev, struct device_attribute *attr
 		mutex_unlock(&ctrl->lock);
 		return -ENOMEM;
 	}
+	if (resource_size(&res) >= 0x200040)
+		rx_base = ioremap_wc(res.start + 0x200000, 0x40);
 
-	for (i = 0; i < dump_size; i += 4) {
+	for (i = 0; i < scan_size; i += 4) {
 		u32 v = readl(base + i);
 
 		if (v) {
@@ -376,7 +388,7 @@ static ssize_t shmem_dump_show(struct device *dev, struct device_attribute *attr
 	len += sysfs_emit_at(buf, len,
 			     "base=%pa size=%#zx nz_words=%zu/%zu srinfo_nz=%zu first_nz=%zd\n",
 			     &res.start, (size_t)resource_size(&res),
-			     nz_all, dump_size / 4, nz_srinfo, first_nz);
+			     nz_all, scan_size / 4, nz_srinfo, first_nz);
 
 	len += sysfs_emit_at(buf, len, "hdr[00..24]:");
 	for (i = 0x00; i <= 0x24; i += 4)
@@ -393,10 +405,90 @@ static ssize_t shmem_dump_show(struct device *dev, struct device_attribute *attr
 		len += sysfs_emit_at(buf, len, " %08x", readl(base + i));
 	len += sysfs_emit_at(buf, len, "\n");
 
+	len += sysfs_emit_at(buf, len, "tx[3000..301c]:");
+	for (i = 0x3000; i <= 0x301c; i += 4)
+		len += sysfs_emit_at(buf, len, " %08x", readl(base + i));
+	len += sysfs_emit_at(buf, len, "\n");
+
+	if (rx_base) {
+		len += sysfs_emit_at(buf, len, "rx[200000..20001c]:");
+		for (i = 0x00; i <= 0x1c; i += 4)
+			len += sysfs_emit_at(buf, len, " %08x",
+					     readl(rx_base + i));
+		len += sysfs_emit_at(buf, len, "\n");
+		iounmap(rx_base);
+	}
+
 	iounmap(base);
 	mutex_unlock(&ctrl->lock);
 
 	return len;
+}
+
+static ssize_t shmem_boot_prep_store(struct device *dev,
+				     struct device_attribute *attr,
+				     const char *buf, size_t count)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	struct resource res;
+	void __iomem *base, *rx_base;
+	unsigned int val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val > 1)
+		return -EINVAL;
+
+	ret = cpboot_get_cp_rmem(dev, &res);
+	if (ret)
+		return ret;
+	if (resource_size(&res) < 0x201000)
+		return -EINVAL;
+
+	mutex_lock(&ctrl->lock);
+	if (ctrl->power_state) {
+		mutex_unlock(&ctrl->lock);
+		return -EBUSY;
+	}
+
+	base = ioremap_wc(res.start, 0x4000);
+	if (!base) {
+		mutex_unlock(&ctrl->lock);
+		return -ENOMEM;
+	}
+
+	rx_base = ioremap_wc(res.start + 0x200000, 0x100);
+	if (!rx_base) {
+		iounmap(base);
+		mutex_unlock(&ctrl->lock);
+		return -ENOMEM;
+	}
+
+	cpboot_zero_io(base, 0x0000, 0x0430);
+	cpboot_zero_io(base, 0x3000, 0x0100);
+	cpboot_zero_io(rx_base, 0x0000, 0x0100);
+
+	if (val == 1) {
+		writel(0x424f4f54, base + 0x0000); /* "BOOT" */
+		writel(0x00000008, base + 0x3000);
+		writel(0x00009100, base + 0x3004);
+		wmb();
+		writel(0x00000008, base + 0x0018); /* raw_tx_head = 8 */
+	}
+
+	wmb();
+	iounmap(rx_base);
+	iounmap(base);
+	mutex_unlock(&ctrl->lock);
+
+	dev_info(dev, "shmem_boot_prep=%u applied (base=%pa)\n", val,
+		 &res.start);
+	return count;
 }
 
 static ssize_t pci_optin_show(struct device *dev, struct device_attribute *attr,
@@ -506,6 +598,7 @@ static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(cp_power, 0600, cp_power_show, cp_power_store);
 static DEVICE_ATTR(ap2cp_wake, 0600, ap2cp_wake_show, ap2cp_wake_store);
 static DEVICE_ATTR(shmem_dump, 0400, shmem_dump_show, NULL);
+static DEVICE_ATTR(shmem_boot_prep, 0200, NULL, shmem_boot_prep_store);
 static DEVICE_ATTR(pci_optin, 0600, pci_optin_show, pci_optin_store);
 static DEVICE_ATTR(s2mpu_grant, 0600, s2mpu_grant_show, s2mpu_grant_store);
 
@@ -514,6 +607,7 @@ static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_cp_power.attr,
 	&dev_attr_ap2cp_wake.attr,
 	&dev_attr_shmem_dump.attr,
+	&dev_attr_shmem_boot_prep.attr,
 	&dev_attr_pci_optin.attr,
 	&dev_attr_s2mpu_grant.attr,
 	NULL,
