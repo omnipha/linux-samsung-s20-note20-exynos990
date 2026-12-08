@@ -733,14 +733,17 @@
  * WIP issue #42: Exynos990 PCIe2 (HSI2) root complex for Shannon 5123 modem.
  * Omit "default" pinctrl state so pinctrl_bind_pins() does not drive
  * pcie2_perst (gpf3-1) or touch pcie2_clkreq (gpf3-0) at boot; stage 0 is inert.
- * Map cp_rmem@f0000000 (8 MiB) inbound so dw_pcie_iatu_setup() enables an
- * inbound iATU window on HSI2 (unroll T) instead of disabling all IB windows.
+ * Map cp_rmem_2@d0000000 (64 MiB) and cp_rmem@f0000000 (8 MiB) inbound so
+ * dw_pcie_iatu_setup() enables inbound iATU windows on HSI2 (unroll T).
  */
 &pcie_modem {
 	reset-gpios = <&gpf3 1 GPIO_ACTIVE_LOW>;
 	pinctrl-names = "active";
 	pinctrl-0 = <&pcie2_clkreq &pcie2_perst>;
-	dma-ranges = <0x02000000 0x0 0xf0000000
+	dma-ranges = <0x02000000 0x0 0xd0000000
+		      0xd0000000
+		      0x0 0x04000000>,
+		     <0x02000000 0x0 0xf0000000
 		      0xf0000000
 		      0x0 0x00800000>;
 	status = "okay";
