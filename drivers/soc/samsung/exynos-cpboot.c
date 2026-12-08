@@ -12,9 +12,11 @@
 #include <linux/capability.h>
 #include <linux/delay.h>
 #include <linux/device.h>
+#include <linux/fs.h>
 #include <linux/gpio/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/miscdevice.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -23,6 +25,8 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/sizes.h>
+#include <linux/slab.h>
+#include <linux/uaccess.h>
 
 /* Exynos990 EL2 S2MPU HVC constants for HSI2 (PCIe2 modem), matching stock exynos-s2mpu. */
 #define EXYNOS_HVC_SET_S2MPU		0xc6000100UL
@@ -63,6 +67,11 @@ struct exynos_cpboot_ctrl {
 	unsigned int power_state;
 	bool pinctrl_selected;
 	bool s2mpu_granted;
+	struct miscdevice shmem_misc;
+	struct resource shmem_res;
+	bool shmem_res_valid;
+	void __iomem *shmem_base;
+	unsigned int shmem_open_cnt;
 };
 
 static bool cpboot_pci_optin;
@@ -594,6 +603,178 @@ static ssize_t s2mpu_grant_store(struct device *dev,
 	return count;
 }
 
+static int exynos_cpboot_shmem_open(struct inode *inode, struct file *filp)
+{
+	struct exynos_cpboot_ctrl *ctrl = container_of(filp->private_data,
+						      struct exynos_cpboot_ctrl,
+						      shmem_misc);
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	mutex_lock(&ctrl->lock);
+	if (!ctrl->shmem_res_valid) {
+		mutex_unlock(&ctrl->lock);
+		return -ENODEV;
+	}
+	if (!ctrl->shmem_base) {
+		ctrl->shmem_base = ioremap_wc(ctrl->shmem_res.start,
+					      resource_size(&ctrl->shmem_res));
+		if (!ctrl->shmem_base) {
+			mutex_unlock(&ctrl->lock);
+			return -ENOMEM;
+		}
+	}
+	ctrl->shmem_open_cnt++;
+	mutex_unlock(&ctrl->lock);
+
+	return 0;
+}
+
+static int exynos_cpboot_shmem_release(struct inode *inode, struct file *filp)
+{
+	struct exynos_cpboot_ctrl *ctrl = container_of(filp->private_data,
+						      struct exynos_cpboot_ctrl,
+						      shmem_misc);
+
+	mutex_lock(&ctrl->lock);
+	if (ctrl->shmem_open_cnt > 0)
+		ctrl->shmem_open_cnt--;
+	if (!ctrl->shmem_open_cnt && ctrl->shmem_base) {
+		iounmap(ctrl->shmem_base);
+		ctrl->shmem_base = NULL;
+	}
+	mutex_unlock(&ctrl->lock);
+
+	return 0;
+}
+
+static loff_t exynos_cpboot_shmem_llseek(struct file *filp, loff_t offset,
+					 int whence)
+{
+	struct exynos_cpboot_ctrl *ctrl = container_of(filp->private_data,
+						      struct exynos_cpboot_ctrl,
+						      shmem_misc);
+
+	if (!ctrl->shmem_res_valid)
+		return -ENODEV;
+
+	return fixed_size_llseek(filp, offset, whence,
+				 resource_size(&ctrl->shmem_res));
+}
+
+static int cpboot_shmem_prepare_xfer(struct file *filp, size_t count, loff_t pos,
+				     bool is_write,
+				     struct exynos_cpboot_ctrl **ctrl_out,
+				     size_t *len_out)
+{
+	struct exynos_cpboot_ctrl *ctrl = container_of(filp->private_data,
+						      struct exynos_cpboot_ctrl,
+						      shmem_misc);
+	resource_size_t size;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!ctrl->shmem_res_valid)
+		return -ENODEV;
+	if (pos < 0)
+		return -EINVAL;
+
+	size = resource_size(&ctrl->shmem_res);
+	if (pos >= size)
+		return is_write ? -ENOSPC : 0;
+
+	*ctrl_out = ctrl;
+	*len_out = min_t(size_t, count, min_t(u64, size - pos, SZ_2M));
+	return 1;
+}
+
+static ssize_t exynos_cpboot_shmem_read(struct file *filp, char __user *ubuf,
+					size_t count, loff_t *ppos)
+{
+	struct exynos_cpboot_ctrl *ctrl;
+	size_t len;
+	void *kbuf;
+	int ret;
+
+	ret = cpboot_shmem_prepare_xfer(filp, count, *ppos, false, &ctrl, &len);
+	if (ret <= 0)
+		return ret;
+	if (!len)
+		return 0;
+
+	kbuf = kvmalloc(len, GFP_KERNEL);
+	if (!kbuf)
+		return -ENOMEM;
+
+	mutex_lock(&ctrl->lock);
+	if (!ctrl->shmem_base) {
+		mutex_unlock(&ctrl->lock);
+		kvfree(kbuf);
+		return -ENODEV;
+	}
+	rmb();
+	memcpy_fromio(kbuf, ctrl->shmem_base + *ppos, len);
+	mutex_unlock(&ctrl->lock);
+
+	if (copy_to_user(ubuf, kbuf, len)) {
+		kvfree(kbuf);
+		return -EFAULT;
+	}
+
+	kvfree(kbuf);
+	*ppos += len;
+	return len;
+}
+
+static ssize_t exynos_cpboot_shmem_write(struct file *filp,
+					 const char __user *ubuf,
+					 size_t count, loff_t *ppos)
+{
+	struct exynos_cpboot_ctrl *ctrl;
+	size_t len;
+	void *kbuf;
+	int ret;
+
+	ret = cpboot_shmem_prepare_xfer(filp, count, *ppos, true, &ctrl, &len);
+	if (ret <= 0)
+		return ret;
+	if (!len)
+		return 0;
+
+	kbuf = kvmalloc(len, GFP_KERNEL);
+	if (!kbuf)
+		return -ENOMEM;
+
+	if (copy_from_user(kbuf, ubuf, len)) {
+		kvfree(kbuf);
+		return -EFAULT;
+	}
+
+	mutex_lock(&ctrl->lock);
+	if (!ctrl->shmem_base) {
+		mutex_unlock(&ctrl->lock);
+		kvfree(kbuf);
+		return -ENODEV;
+	}
+	memcpy_toio(ctrl->shmem_base + *ppos, kbuf, len);
+	wmb();
+	mutex_unlock(&ctrl->lock);
+
+	kvfree(kbuf);
+	*ppos += len;
+	return len;
+}
+
+static const struct file_operations exynos_cpboot_shmem_fops = {
+	.owner = THIS_MODULE,
+	.open = exynos_cpboot_shmem_open,
+	.release = exynos_cpboot_shmem_release,
+	.llseek = exynos_cpboot_shmem_llseek,
+	.read = exynos_cpboot_shmem_read,
+	.write = exynos_cpboot_shmem_write,
+};
+
 static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(cp_power, 0600, cp_power_show, cp_power_store);
 static DEVICE_ATTR(ap2cp_wake, 0600, ap2cp_wake_show, ap2cp_wake_store);
@@ -648,15 +829,48 @@ static int exynos_cpboot_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, ctrl);
 
+	if (!cpboot_get_cp_rmem(dev, &ctrl->shmem_res)) {
+		int ret;
+
+		ctrl->shmem_res_valid = true;
+		ctrl->shmem_misc.minor = MISC_DYNAMIC_MINOR;
+		ctrl->shmem_misc.name = "cpboot_shmem";
+		ctrl->shmem_misc.fops = &exynos_cpboot_shmem_fops;
+		ctrl->shmem_misc.mode = 0600;
+		ctrl->shmem_misc.parent = dev;
+		ret = misc_register(&ctrl->shmem_misc);
+		if (ret) {
+			ctrl->shmem_res_valid = false;
+			dev_warn(dev, "failed to register /dev/cpboot_shmem: %d\n",
+				 ret);
+		}
+	}
+
 	cpboot_read_vals(ctrl, vals);
 	dev_info(dev,
-		 "bound (stage 0 inert): cp_pwr_on=%d nreset_n=%d pda_active=%d ap2cp_wake=%d cp_ps_hold=%d phone_active=%d cp2ap_wake=%d\n",
+		 "bound (stage 0 inert): cp_pwr_on=%d nreset_n=%d pda_active=%d ap2cp_wake=%d cp_ps_hold=%d phone_active=%d cp2ap_wake=%d%s\n",
 		 vals[CPBOOT_CP_PWR_ON], vals[CPBOOT_NRESET_N],
 		 vals[CPBOOT_PDA_ACTIVE], vals[CPBOOT_AP2CP_WAKE],
 		 vals[CPBOOT_CP_PS_HOLD], vals[CPBOOT_PHONE_ACTIVE],
-		 vals[CPBOOT_CP2AP_WAKE]);
+		 vals[CPBOOT_CP2AP_WAKE],
+		 ctrl->shmem_res_valid ? " /dev/cpboot_shmem" : "");
 
 	return 0;
+}
+
+static void exynos_cpboot_remove(struct platform_device *pdev)
+{
+	struct exynos_cpboot_ctrl *ctrl = platform_get_drvdata(pdev);
+
+	if (ctrl->shmem_res_valid)
+		misc_deregister(&ctrl->shmem_misc);
+
+	mutex_lock(&ctrl->lock);
+	if (ctrl->shmem_base) {
+		iounmap(ctrl->shmem_base);
+		ctrl->shmem_base = NULL;
+	}
+	mutex_unlock(&ctrl->lock);
 }
 
 static const struct of_device_id exynos_cpboot_of_match[] = {
@@ -667,6 +881,7 @@ MODULE_DEVICE_TABLE(of, exynos_cpboot_of_match);
 
 static struct platform_driver exynos_cpboot_driver = {
 	.probe = exynos_cpboot_probe,
+	.remove = exynos_cpboot_remove,
 	.driver = {
 		.name = "exynos-cpboot-ctrl",
 		.of_match_table = exynos_cpboot_of_match,
