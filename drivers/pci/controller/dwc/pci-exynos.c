@@ -80,6 +80,12 @@ struct exynos_pcie {
 	bool				irq_requested;
 	bool				host_attempted;
 	bool				host_initialized;
+	u32				hsi2_msi_irq_en;
+	u32				hsi2_last_irq2;
+	u32				hsi2_irq_storm_cnt;
+	atomic_t			hsi2_irq_hits;
+	atomic_t			hsi2_msi_hits;
+	bool				hsi2_storm_tripped;
 	struct regulator_bulk_data	supplies[2];
 };
 
@@ -534,18 +540,60 @@ static irqreturn_t exynos_pcie_irq_handler(int irq, void *arg)
 		return IRQ_NONE;
 
 	if (ep->is_exynos990_hsi2) {
-		static const u32 regs[] = {
-			HSI2_PCIE_IRQ0, HSI2_PCIE_IRQ1, HSI2_PCIE_IRQ2,
-		};
+		u32 irq0, irq1, irq2, irq2_en;
 		bool handled = false;
-		size_t i;
 
-		for (i = 0; i < ARRAY_SIZE(regs); i++) {
-			val = exynos_pcie_readl(pci->elbi_base, regs[i]);
-			if (val) {
-				exynos_pcie_writel(pci->elbi_base, val, regs[i]);
+		irq0 = exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_IRQ0);
+		irq1 = exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_IRQ1);
+		irq2 = exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_IRQ2);
+		irq2_en = READ_ONCE(ep->hsi2_msi_irq_en);
+
+		if (irq2_en && (irq2 & irq2_en)) {
+			u32 intr_sts = 0;
+			int hits = atomic_inc_return(&ep->hsi2_irq_hits);
+
+			WRITE_ONCE(ep->hsi2_last_irq2, irq2);
+			if (pci->pp.irq_domain)
+				intr_sts = dw_pcie_readl_dbi(pci, PCIE_MSI_INTR0_STATUS);
+
+			if (intr_sts) {
+				int mhits = atomic_inc_return(&ep->hsi2_msi_hits);
+
+				ep->hsi2_irq_storm_cnt = 0;
+				if (mhits <= 8)
+					dev_info(pci->dev,
+						 "PCIe2 MSI IRQ: hit=%d irq2=0x%08x intr_sts=0x%08x\n",
+						 mhits, irq2, intr_sts);
+				dw_handle_msi_irq(&pci->pp);
 				handled = true;
+			} else {
+				if (hits <= 8)
+					dev_info(pci->dev,
+						 "PCIe2 IRQ2 (no MSI): hit=%d irq2=0x%08x en=0x%08x\n",
+						 hits, irq2, irq2_en);
+				if (++ep->hsi2_irq_storm_cnt >= 16) {
+					exynos_pcie_writel(pci->elbi_base, 0,
+							   HSI2_PCIE_IRQ2_EN);
+					WRITE_ONCE(ep->hsi2_msi_irq_en, 0);
+					WRITE_ONCE(ep->hsi2_storm_tripped, true);
+					dev_warn(pci->dev,
+						 "PCIe2 IRQ2 storm guard tripped (irq2=0x%08x en=0x%08x); masked IRQ2_EN\n",
+						 irq2, irq2_en);
+				}
 			}
+		}
+
+		if (irq0) {
+			exynos_pcie_writel(pci->elbi_base, irq0, HSI2_PCIE_IRQ0);
+			handled = true;
+		}
+		if (irq1) {
+			exynos_pcie_writel(pci->elbi_base, irq1, HSI2_PCIE_IRQ1);
+			handled = true;
+		}
+		if (irq2) {
+			exynos_pcie_writel(pci->elbi_base, irq2, HSI2_PCIE_IRQ2);
+			handled = true;
 		}
 		return handled ? IRQ_HANDLED : IRQ_NONE;
 	}
@@ -584,6 +632,7 @@ static void exynos_pcie_disable_irq_pulse(struct exynos_pcie *ep)
 	struct dw_pcie *pci = &ep->pci;
 
 	if (ep->is_exynos990_hsi2) {
+		WRITE_ONCE(ep->hsi2_msi_irq_en, 0);
 		exynos_pcie_writel(pci->elbi_base, 0, HSI2_PCIE_IRQ0_EN);
 		exynos_pcie_writel(pci->elbi_base, 0, HSI2_PCIE_IRQ1_EN);
 		exynos_pcie_writel(pci->elbi_base, 0, HSI2_PCIE_IRQ2_EN);
@@ -1362,16 +1411,90 @@ static ssize_t msi_diag_show(struct device *dev, struct device_attribute *attr,
 			 addr_hi, addr_lo, intr_en, intr_mask, intr_sts);
 }
 
+static ssize_t irq2_msi_en_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct exynos_pcie *ep = dev_get_drvdata(dev);
+	struct dw_pcie *pci = &ep->pci;
+	u32 hw_en, en;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!ep->is_exynos990_hsi2)
+		return -EOPNOTSUPP;
+
+	mutex_lock(&ep->stage_lock);
+	if (ep->stage < 4 || !ep->host_initialized) {
+		mutex_unlock(&ep->stage_lock);
+		return -EBUSY;
+	}
+
+	en = READ_ONCE(ep->hsi2_msi_irq_en);
+	hw_en = exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_IRQ2_EN);
+	mutex_unlock(&ep->stage_lock);
+
+	return sysfs_emit(buf,
+			  "irq2_msi_en=0x%08x hw_en=0x%08x irq_hits=%d msi_hits=%d storm=%u last_irq2=0x%08x\n",
+			  en, hw_en, atomic_read(&ep->hsi2_irq_hits),
+			  atomic_read(&ep->hsi2_msi_hits),
+			  READ_ONCE(ep->hsi2_storm_tripped) ? 1U : 0U,
+			  READ_ONCE(ep->hsi2_last_irq2));
+}
+
+static ssize_t irq2_msi_en_store(struct device *dev,
+				 struct device_attribute *attr,
+				 const char *buf, size_t count)
+{
+	struct exynos_pcie *ep = dev_get_drvdata(dev);
+	struct dw_pcie *pci = &ep->pci;
+	u32 val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!ep->is_exynos990_hsi2)
+		return -EOPNOTSUPP;
+
+	ret = kstrtou32(buf, 0, &val);
+	if (ret)
+		return ret;
+
+	mutex_lock(&ep->stage_lock);
+	if (ep->stage < 4 || !ep->host_initialized) {
+		mutex_unlock(&ep->stage_lock);
+		return -EBUSY;
+	}
+
+	if (!val) {
+		exynos_pcie_writel(pci->elbi_base, 0, HSI2_PCIE_IRQ2_EN);
+		if (ep->irq_requested)
+			synchronize_irq(pci->pp.irq);
+		WRITE_ONCE(ep->hsi2_msi_irq_en, 0);
+	} else {
+		ep->hsi2_irq_storm_cnt = 0;
+		WRITE_ONCE(ep->hsi2_storm_tripped, false);
+		WRITE_ONCE(ep->hsi2_msi_irq_en, val);
+		smp_wmb();
+		exynos_pcie_writel(pci->elbi_base, val, HSI2_PCIE_IRQ2_EN);
+	}
+	mutex_unlock(&ep->stage_lock);
+
+	dev_info(dev, "PCIe2 irq2_msi_en=0x%08x applied\n", val);
+	return count;
+}
+
 static DEVICE_ATTR(stage, 0600, stage_show, stage_store);
 static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(relink, 0200, NULL, relink_store);
 static DEVICE_ATTR(msi_diag, 0400, msi_diag_show, NULL);
+static DEVICE_ATTR(irq2_msi_en, 0600, irq2_msi_en_show, irq2_msi_en_store);
 
 static struct attribute *exynos990_pcie_attrs[] = {
 	&dev_attr_stage.attr,
 	&dev_attr_status.attr,
 	&dev_attr_relink.attr,
 	&dev_attr_msi_diag.attr,
+	&dev_attr_irq2_msi_en.attr,
 	NULL,
 };
 
