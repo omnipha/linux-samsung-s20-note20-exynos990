@@ -980,12 +980,65 @@ static ssize_t bar0_reg_store(struct device *dev,
 	return count;
 }
 
+static ssize_t bar0_write_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct shannon_cpboot_pci *priv = pci_get_drvdata(to_pci_dev(dev));
+	char tmp[48];
+	char *p, *tok_off, *tok_val;
+	u32 off, val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!priv || !priv->bar0)
+		return -ENODEV;
+	if (count >= sizeof(tmp))
+		return -EINVAL;
+
+	memcpy(tmp, buf, count);
+	tmp[count] = '\0';
+	p = skip_spaces(tmp);
+	tok_off = strsep(&p, " \t\n\r");
+	if (!tok_off || !*tok_off || !p)
+		return -EINVAL;
+	p = skip_spaces(p);
+	tok_val = strsep(&p, " \t\n\r");
+	if (!tok_val || !*tok_val)
+		return -EINVAL;
+	if (p && *skip_spaces(p))
+		return -EINVAL;
+
+	ret = kstrtou32(tok_off, 0, &off);
+	if (ret)
+		return ret;
+	ret = kstrtou32(tok_val, 0, &val);
+	if (ret)
+		return ret;
+	if (!IS_ALIGNED(off, 4) || (resource_size_t)off + 4 > priv->bar0_len)
+		return -EINVAL;
+
+	mutex_lock(&priv->lock);
+	iowrite32(val, priv->bar0 + off);
+	wmb();
+	priv->last_offset = off;
+	priv->last_val = val;
+	priv->last_valid = true;
+	mutex_unlock(&priv->lock);
+
+	pci_info(priv->pdev, "bar0[%#x] <= %#010x\n", off, val);
+	return count;
+}
+
 static DEVICE_ATTR(msi_count, 0400, msi_count_show, NULL);
 static DEVICE_ATTR(bar0_reg, 0600, bar0_reg_show, bar0_reg_store);
+static DEVICE_ATTR(bar0_write, 0200, NULL, bar0_write_store);
 
 static struct attribute *shannon_cpboot_pci_attrs[] = {
 	&dev_attr_msi_count.attr,
 	&dev_attr_bar0_reg.attr,
+	&dev_attr_bar0_write.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(shannon_cpboot_pci);
