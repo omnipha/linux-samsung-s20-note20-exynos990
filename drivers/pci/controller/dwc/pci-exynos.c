@@ -1322,14 +1322,57 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 	return count;
 }
 
+static ssize_t msi_diag_show(struct device *dev, struct device_attribute *attr,
+			     char *buf)
+{
+	struct exynos_pcie *ep = dev_get_drvdata(dev);
+	struct dw_pcie *pci = &ep->pci;
+	struct dw_pcie_rp *pp = &pci->pp;
+	u32 irq0, irq1, irq2, irq0_en, irq1_en, irq2_en;
+	u32 addr_lo, addr_hi, intr_en, intr_mask, intr_sts;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!ep->is_exynos990_hsi2)
+		return -EOPNOTSUPP;
+
+	mutex_lock(&ep->stage_lock);
+	if (ep->stage < 4 || !ep->host_initialized) {
+		mutex_unlock(&ep->stage_lock);
+		return -EBUSY;
+	}
+
+	irq0 = exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_IRQ0);
+	irq1 = exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_IRQ1);
+	irq2 = exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_IRQ2);
+	irq0_en = exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_IRQ0_EN);
+	irq1_en = exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_IRQ1_EN);
+	irq2_en = exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_IRQ2_EN);
+	addr_lo = dw_pcie_readl_dbi(pci, PCIE_MSI_ADDR_LO);
+	addr_hi = dw_pcie_readl_dbi(pci, PCIE_MSI_ADDR_HI);
+	intr_en = dw_pcie_readl_dbi(pci, PCIE_MSI_INTR0_ENABLE);
+	intr_mask = dw_pcie_readl_dbi(pci, PCIE_MSI_INTR0_MASK);
+	intr_sts = dw_pcie_readl_dbi(pci, PCIE_MSI_INTR0_STATUS);
+	mutex_unlock(&ep->stage_lock);
+
+	return sysfs_emit(buf,
+			 "use_imsi_rx=%u msi_irq0=%d msi_data=%pad irq=0x%08x/0x%08x/0x%08x en=0x%08x/0x%08x/0x%08x msi_addr=0x%08x:%08x intr_en=0x%08x intr_mask=0x%08x intr_sts=0x%08x\n",
+			 pp->use_imsi_rx ? 1U : 0U, pp->msi_irq[0],
+			 &pp->msi_data, irq0, irq1, irq2,
+			 irq0_en, irq1_en, irq2_en,
+			 addr_hi, addr_lo, intr_en, intr_mask, intr_sts);
+}
+
 static DEVICE_ATTR(stage, 0600, stage_show, stage_store);
 static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(relink, 0200, NULL, relink_store);
+static DEVICE_ATTR(msi_diag, 0400, msi_diag_show, NULL);
 
 static struct attribute *exynos990_pcie_attrs[] = {
 	&dev_attr_stage.attr,
 	&dev_attr_status.attr,
 	&dev_attr_relink.attr,
+	&dev_attr_msi_diag.attr,
 	NULL,
 };
 
