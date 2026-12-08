@@ -546,16 +546,34 @@ static ssize_t s2mpu_grant_show(struct device *dev,
 	return sysfs_emit(buf, "%u\n", granted ? 1U : 0U);
 }
 
+static int cpboot_hsi2_set_s2mpu(struct device *dev, const struct resource *res,
+				 unsigned long perm)
+{
+	struct arm_smccc_res hvc_res = {};
+
+	mb();
+	arm_smccc_hvc(EXYNOS_HVC_SET_S2MPU, EXYNOS_S2MPU_HSI2_ARG1,
+		      (unsigned long)res->start,
+		      (unsigned long)resource_size(res),
+		      perm, 0, 0, 0, &hvc_res);
+	mb();
+
+	dev_info(dev,
+		 "s2mpu hsi2 region=%s base=%pa size=%#zx perm=%lu ret=%#lx\n",
+		 res->name ? res->name : "unknown",
+		 &res->start, (size_t)resource_size(res), perm, hvc_res.a0);
+
+	return hvc_res.a0 ? -EIO : 0;
+}
+
 static ssize_t s2mpu_grant_store(struct device *dev,
 				 struct device_attribute *attr,
 				 const char *buf, size_t count)
 {
 	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
-	struct arm_smccc_res hvc_res = {};
-	struct resource res;
-	unsigned long perm;
+	struct resource *regions;
 	unsigned int val;
-	int ret;
+	int nreg, i, ret;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
@@ -566,41 +584,67 @@ static ssize_t s2mpu_grant_store(struct device *dev,
 	if (val > 1)
 		return -EINVAL;
 
-	ret = cpboot_get_cp_rmem(dev, &res);
-	if (ret)
-		return ret;
-	if (!IS_ALIGNED(res.start, SZ_64K) ||
-	    !IS_ALIGNED(resource_size(&res), SZ_64K))
-		return -EINVAL;
+	nreg = of_reserved_mem_region_count(dev->of_node);
+	if (nreg < 0)
+		return nreg;
+	if (!nreg)
+		return -ENODEV;
+
+	regions = kcalloc(nreg, sizeof(*regions), GFP_KERNEL);
+	if (!regions)
+		return -ENOMEM;
+
+	for (i = 0; i < nreg; i++) {
+		ret = of_reserved_mem_region_to_resource(dev->of_node, i,
+							 &regions[i]);
+		if (ret)
+			goto out_free;
+		if (!resource_size(&regions[i]) ||
+		    !IS_ALIGNED(regions[i].start, SZ_64K) ||
+		    !IS_ALIGNED(resource_size(&regions[i]), SZ_64K)) {
+			ret = -EINVAL;
+			goto out_free;
+		}
+	}
 
 	mutex_lock(&ctrl->lock);
 	if (ctrl->s2mpu_granted == !!val) {
 		mutex_unlock(&ctrl->lock);
-		return count;
+		ret = 0;
+		goto out_free;
 	}
 
-	perm = val ? EXYNOS_S2MPU_READ_WRITE : EXYNOS_S2MPU_NO_ACCESS;
-	mb();
-	arm_smccc_hvc(EXYNOS_HVC_SET_S2MPU, EXYNOS_S2MPU_HSI2_ARG1,
-		      (unsigned long)res.start,
-		      (unsigned long)resource_size(&res),
-		      perm, 0, 0, 0, &hvc_res);
-	mb();
+	if (val) {
+		for (i = 0; i < nreg; i++) {
+			ret = cpboot_hsi2_set_s2mpu(dev, &regions[i],
+						    EXYNOS_S2MPU_READ_WRITE);
+			if (ret) {
+				while (i-- > 0)
+					cpboot_hsi2_set_s2mpu(dev, &regions[i],
+							      EXYNOS_S2MPU_NO_ACCESS);
+				mutex_unlock(&ctrl->lock);
+				goto out_free;
+			}
+		}
+		ctrl->s2mpu_granted = true;
+	} else {
+		int err = 0;
 
-	dev_info(dev,
-		 "s2mpu_grant=%u hsi2 base=%pa size=%#zx perm=%lu ret=%#lx\n",
-		 val, &res.start, (size_t)resource_size(&res), perm,
-		 hvc_res.a0);
-
-	if (hvc_res.a0) {
-		mutex_unlock(&ctrl->lock);
-		return -EIO;
+		for (i = 0; i < nreg; i++) {
+			ret = cpboot_hsi2_set_s2mpu(dev, &regions[i],
+						    EXYNOS_S2MPU_NO_ACCESS);
+			if (ret && !err)
+				err = ret;
+		}
+		if (!err)
+			ctrl->s2mpu_granted = false;
+		ret = err;
 	}
-
-	ctrl->s2mpu_granted = !!val;
 	mutex_unlock(&ctrl->lock);
 
-	return count;
+out_free:
+	kfree(regions);
+	return ret ? ret : count;
 }
 
 static int exynos_cpboot_shmem_open(struct inode *inode, struct file *filp)
