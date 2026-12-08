@@ -21,6 +21,9 @@
 CONFIG_IKCONFIG=y
 CONFIG_IKCONFIG_PROC=y
 CONFIG_BLK_DEV_INITRD=y
+CONFIG_TASKSTATS=y
+CONFIG_TASK_XACCT=y
+CONFIG_TASK_IO_ACCOUNTING=y
 CONFIG_ARCH_EXYNOS=y
 # Pin the release string: with CONFIG_LOCALVERSION_AUTO the kernel release
 # would carry the git describe output (commit hash, "-dirty"), so every new
