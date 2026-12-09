@@ -746,6 +746,7 @@
 		     <0x02000000 0x0 0xf0000000
 		      0xf0000000
 		      0x0 0x00800000>;
+	memory-region = <&cp_msi_rmem>;
 	status = "okay";
 };
 

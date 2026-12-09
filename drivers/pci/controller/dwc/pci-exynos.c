@@ -18,6 +18,7 @@
 #include <linux/init.h>
 #include <linux/mfd/syscon.h>
 #include <linux/mutex.h>
+#include <linux/of_reserved_mem.h>
 #include <linux/pci.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
@@ -83,6 +84,7 @@ struct exynos_pcie {
 	u32				hsi2_msi_irq_en;
 	u32				hsi2_last_irq2;
 	u32				hsi2_irq_storm_cnt;
+	dma_addr_t			hsi2_msi_target;
 	atomic_t			hsi2_irq_hits;
 	atomic_t			hsi2_msi_hits;
 	bool				hsi2_storm_tripped;
@@ -824,6 +826,8 @@ static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
 			dw_pcie_writel_dbi2(pci, PCI_BASE_ADDRESS_1, 0);
 			dw_pcie_writel_dbi2(pci, PCI_ROM_ADDRESS1, 0);
 			dw_pcie_dbi_ro_wr_dis(pci);
+			if (ep->hsi2_msi_target)
+				pp->msi_data = ep->hsi2_msi_target;
 			dev_info(pci->dev,
 				 "Exynos990 PCIe2 cleared RP DBI2 BAR0/BAR1/ROM1 masks\n");
 		}
@@ -1483,11 +1487,79 @@ static ssize_t irq2_msi_en_store(struct device *dev,
 	return count;
 }
 
+static ssize_t cp_msi_rmem_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct exynos_pcie *ep = dev_get_drvdata(dev);
+	dma_addr_t target;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!ep->is_exynos990_hsi2)
+		return -EOPNOTSUPP;
+
+	mutex_lock(&ep->stage_lock);
+	target = ep->hsi2_msi_target;
+	mutex_unlock(&ep->stage_lock);
+
+	return sysfs_emit(buf, "%u\n", target ? 1U : 0U);
+}
+
+static ssize_t cp_msi_rmem_store(struct device *dev,
+				 struct device_attribute *attr,
+				 const char *buf, size_t count)
+{
+	struct exynos_pcie *ep = dev_get_drvdata(dev);
+	struct resource res;
+	dma_addr_t target;
+	unsigned int val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!ep->is_exynos990_hsi2)
+		return -EOPNOTSUPP;
+
+	ret = kstrtouint(buf, 0, &val);
+	if (ret)
+		return ret;
+	if (val > 1)
+		return -EINVAL;
+
+	mutex_lock(&ep->stage_lock);
+	if (ep->stage >= 4 || ep->host_initialized) {
+		mutex_unlock(&ep->stage_lock);
+		return -EBUSY;
+	}
+
+	if (!val) {
+		target = 0;
+	} else {
+		ret = of_reserved_mem_region_to_resource(dev->of_node, 0, &res);
+		if (ret) {
+			mutex_unlock(&ep->stage_lock);
+			return ret;
+		}
+		if (!resource_size(&res) || upper_32_bits(res.start) ||
+		    (res.start & 0xffff)) {
+			mutex_unlock(&ep->stage_lock);
+			return -EINVAL;
+		}
+		target = res.start;
+	}
+	ep->hsi2_msi_target = target;
+	mutex_unlock(&ep->stage_lock);
+
+	dev_info(dev, "PCIe2 cp_msi_rmem=%u (target=%pad)\n", val, &target);
+	return count;
+}
+
 static DEVICE_ATTR(stage, 0600, stage_show, stage_store);
 static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(relink, 0200, NULL, relink_store);
 static DEVICE_ATTR(msi_diag, 0400, msi_diag_show, NULL);
 static DEVICE_ATTR(irq2_msi_en, 0600, irq2_msi_en_show, irq2_msi_en_store);
+static DEVICE_ATTR(cp_msi_rmem, 0600, cp_msi_rmem_show, cp_msi_rmem_store);
 
 static struct attribute *exynos990_pcie_attrs[] = {
 	&dev_attr_stage.attr,
@@ -1495,6 +1567,7 @@ static struct attribute *exynos990_pcie_attrs[] = {
 	&dev_attr_relink.attr,
 	&dev_attr_msi_diag.attr,
 	&dev_attr_irq2_msi_en.attr,
+	&dev_attr_cp_msi_rmem.attr,
 	NULL,
 };
 
