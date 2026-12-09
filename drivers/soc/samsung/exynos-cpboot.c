@@ -16,6 +16,8 @@
 #include <linux/gpio/consumer.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/jiffies.h>
+#include <linux/list.h>
 #include <linux/miscdevice.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
@@ -24,9 +26,12 @@
 #include <linux/pci.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
+#include <linux/poll.h>
 #include <linux/sizes.h>
 #include <linux/slab.h>
+#include <linux/spinlock.h>
 #include <linux/uaccess.h>
+#include <linux/wait.h>
 #include <linux/workqueue.h>
 
 /* Exynos990 EL2 S2MPU HVC constants for HSI2 (PCIe2 modem), matching stock exynos-s2mpu. */
@@ -81,6 +86,120 @@ struct cpboot_rmem_dev {
 	unsigned int open_cnt;
 };
 
+#define CPBOOT_SBD_NUM_CH		4
+#define CPBOOT_SBD_HDR_OFF		0x0800
+#define CPBOOT_SBD_RP_OFF		0x0900
+#define CPBOOT_SBD_RX_QUEUE_MAX		256
+#define CPBOOT_SBD_MIN_SHMEM_SIZE	0x080000
+
+struct cpboot_sbd_ch_cfg {
+	u16 ch_id;
+	u16 ul_slots;
+	u16 dl_slots;
+	u16 buf_size;
+	u32 ul_attr_off;
+	u32 dl_attr_off;
+	u32 ul_buf_off;
+	u32 dl_buf_off;
+	u32 ul_data_off;
+	u32 dl_data_off;
+	const char *dev_name;
+};
+
+static const struct cpboot_sbd_ch_cfg cpboot_sbd_cfgs[CPBOOT_SBD_NUM_CH] = {
+	{
+		.ch_id = 235,
+		.ul_slots = 16,
+		.dl_slots = 32,
+		.buf_size = 4096,
+		.ul_attr_off = 0x0940,
+		.dl_attr_off = 0x09c0,
+		.ul_buf_off = 0x0a40,
+		.dl_buf_off = 0x0ac0,
+		.ul_data_off = 0x04000,
+		.dl_data_off = 0x14000,
+		.dev_name = "umts_ipc0",
+	},
+	{
+		.ch_id = 245,
+		.ul_slots = 16,
+		.dl_slots = 32,
+		.buf_size = 2048,
+		.ul_attr_off = 0x0960,
+		.dl_attr_off = 0x09e0,
+		.ul_buf_off = 0x0bc0,
+		.dl_buf_off = 0x0c40,
+		.ul_data_off = 0x34000,
+		.dl_data_off = 0x3c000,
+		.dev_name = "umts_rfs0",
+	},
+	{
+		.ch_id = 244,
+		.ul_slots = 16,
+		.dl_slots = 32,
+		.buf_size = 2048,
+		.ul_attr_off = 0x0980,
+		.dl_attr_off = 0x0a00,
+		.ul_buf_off = 0x0d40,
+		.dl_buf_off = 0x0dc0,
+		.ul_data_off = 0x4c000,
+		.dl_data_off = 0x54000,
+		.dev_name = "ipc_loopback0",
+	},
+	{
+		.ch_id = 0,
+		.ul_slots = 16,
+		.dl_slots = 32,
+		.buf_size = 2048,
+		.ul_attr_off = 0x09a0,
+		.dl_attr_off = 0x0a20,
+		.ul_buf_off = 0x0ec0,
+		.dl_buf_off = 0x0f40,
+		.ul_data_off = 0x64000,
+		.dl_data_off = 0x6c000,
+		.dev_name = "umts_multipdp",
+	},
+};
+
+struct cpboot_sbd_pkt {
+	struct list_head node;
+	size_t len;
+	u8 data[];
+};
+
+struct cpboot_sbd;
+
+struct cpboot_sbd_ch {
+	struct cpboot_sbd *sbd;
+	const struct cpboot_sbd_ch_cfg *cfg;
+	unsigned int idx;
+	struct miscdevice misc;
+	bool registered;
+	spinlock_t q_lock;
+	struct list_head rx_list;
+	unsigned int rx_qlen;
+	wait_queue_head_t rx_wq;
+	wait_queue_head_t ul_wq;
+	u16 dl_tail_shadow;
+	u16 ul_head_shadow;
+	u64 rx_frames;
+	u64 tx_frames;
+	u64 rx_drops;
+};
+
+struct cpboot_sbd {
+	struct exynos_cpboot_ctrl *ctrl;
+	struct mutex ctrl_lock;
+	struct mutex tx_lock;
+	struct mutex rx_lock;
+	void __iomem *base;
+	resource_size_t size;
+	bool enabled;
+	unsigned int open_cnt;
+	struct work_struct rx_work;
+	struct cpboot_sbd_ch ch[CPBOOT_SBD_NUM_CH];
+};
+
 struct exynos_cpboot_ctrl {
 	struct device *dev;
 	struct gpio_desc *gpios[CPBOOT_NUM_GPIOS];
@@ -91,9 +210,13 @@ struct exynos_cpboot_ctrl {
 	bool pinctrl_selected;
 	bool s2mpu_granted;
 	struct cpboot_rmem_dev rmem[CPBOOT_NUM_RMEM];
+	struct cpboot_sbd sbd;
 };
 
 static bool cpboot_pci_optin;
+static DEFINE_SPINLOCK(cpboot_sbd_pci_lock);
+static struct exynos_cpboot_ctrl *cpboot_sbd_ctrl;
+static struct shannon_cpboot_pci *cpboot_sbd_pci;
 
 static void cpboot_read_vals(struct exynos_cpboot_ctrl *ctrl,
 			     int vals[CPBOOT_NUM_GPIOS])
@@ -840,6 +963,349 @@ static const struct file_operations exynos_cpboot_shmem_fops = {
 	.write = exynos_cpboot_shmem_write,
 };
 
+static int cpboot_get_cp_rmem(struct device *dev, struct resource *res);
+static void cpboot_zero_io(void __iomem *base, size_t off, size_t len);
+
+static inline u32 cpboot_sbd_rp_off(unsigned int array_idx, unsigned int ch_idx)
+{
+	return CPBOOT_SBD_RP_OFF + (array_idx * CPBOOT_SBD_NUM_CH + ch_idx) * 2;
+}
+
+static void cpboot_sbd_flush_rx(struct cpboot_sbd_ch *ch)
+{
+	struct cpboot_sbd_pkt *pkt, *tmp;
+	unsigned long flags;
+
+	spin_lock_irqsave(&ch->q_lock, flags);
+	list_for_each_entry_safe(pkt, tmp, &ch->rx_list, node) {
+		list_del(&pkt->node);
+		kfree(pkt);
+	}
+	ch->rx_qlen = 0;
+	spin_unlock_irqrestore(&ch->q_lock, flags);
+}
+
+static void cpboot_sbd_write_tables(struct cpboot_sbd *sbd)
+{
+	unsigned int i, j;
+
+	cpboot_zero_io(sbd->base, CPBOOT_SBD_HDR_OFF, 0x1000);
+	writel(0xaa, sbd->base + 0x0000);
+	writel(1, sbd->base + CPBOOT_SBD_HDR_OFF + 0x00);
+	writel(CPBOOT_SBD_NUM_CH, sbd->base + CPBOOT_SBD_HDR_OFF + 0x04);
+	writel(CPBOOT_SBD_RP_OFF, sbd->base + CPBOOT_SBD_HDR_OFF + 0x08);
+
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
+		const struct cpboot_sbd_ch_cfg *cfg = &cpboot_sbd_cfgs[i];
+		u32 desc_off = CPBOOT_SBD_HDR_OFF + 0x0c + i * 16;
+
+		writel(cfg->ul_attr_off, sbd->base + desc_off + 0x00);
+		writel(cfg->ul_buf_off, sbd->base + desc_off + 0x04);
+		writel(cfg->dl_attr_off, sbd->base + desc_off + 0x08);
+		writel(cfg->dl_buf_off, sbd->base + desc_off + 0x0c);
+
+		cpboot_zero_io(sbd->base, cfg->ul_attr_off, 0x20);
+		writew(cfg->ch_id, sbd->base + cfg->ul_attr_off + 0x00);
+		writew(cfg->ul_slots, sbd->base + cfg->ul_attr_off + 0x0c);
+		writew(cfg->buf_size, sbd->base + cfg->ul_attr_off + 0x10);
+
+		cpboot_zero_io(sbd->base, cfg->dl_attr_off, 0x20);
+		writew(cfg->ch_id, sbd->base + cfg->dl_attr_off + 0x00);
+		writew(cfg->dl_slots, sbd->base + cfg->dl_attr_off + 0x0c);
+		writew(cfg->buf_size, sbd->base + cfg->dl_attr_off + 0x10);
+
+		for (j = 0; j < cfg->ul_slots; j++) {
+			writel(cfg->ul_data_off + j * cfg->buf_size,
+			       sbd->base + cfg->ul_buf_off + j * 4);
+			writel(0, sbd->base + cfg->ul_buf_off +
+			       cfg->ul_slots * 4 + j * 4);
+		}
+		for (j = 0; j < cfg->dl_slots; j++) {
+			writel(cfg->dl_data_off + j * cfg->buf_size,
+			       sbd->base + cfg->dl_buf_off + j * 4);
+			writel(0, sbd->base + cfg->dl_buf_off +
+			       cfg->dl_slots * 4 + j * 4);
+		}
+
+		cpboot_zero_io(sbd->base, cfg->ul_data_off, 0x2000);
+		sbd->ch[i].dl_tail_shadow = 0;
+		sbd->ch[i].ul_head_shadow = 0;
+		sbd->ch[i].rx_frames = 0;
+		sbd->ch[i].tx_frames = 0;
+		sbd->ch[i].rx_drops = 0;
+	}
+	wmb();
+}
+
+static void cpboot_sbd_rx_work(struct work_struct *work)
+{
+	struct cpboot_sbd *sbd = container_of(work, struct cpboot_sbd, rx_work);
+	unsigned int i;
+
+	mutex_lock(&sbd->rx_lock);
+	if (!READ_ONCE(sbd->enabled) || !sbd->base) {
+		mutex_unlock(&sbd->rx_lock);
+		return;
+	}
+
+	rmb();
+	if (readl(sbd->base + 0x0000) != 0xaa ||
+	    readl(sbd->base + CPBOOT_SBD_HDR_OFF) != 1) {
+		mutex_unlock(&sbd->rx_lock);
+		return;
+	}
+
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
+		struct cpboot_sbd_ch *ch = &sbd->ch[i];
+		const struct cpboot_sbd_ch_cfg *cfg = ch->cfg;
+		u16 cur = ch->dl_tail_shadow;
+		u16 dl_head = readw(sbd->base + cpboot_sbd_rp_off(3, i));
+		u16 ul_tail = readw(sbd->base + cpboot_sbd_rp_off(0, i));
+		u16 ul_head = readw(sbd->base + cpboot_sbd_rp_off(1, i));
+		unsigned int drained = 0;
+
+		if (dl_head >= cfg->dl_slots) {
+			dev_warn_ratelimited(sbd->ctrl->dev,
+					     "SBD ch=%u invalid dl_head=%u\n",
+					     cfg->ch_id, dl_head);
+			continue;
+		}
+
+		while (cur != dl_head && drained < cfg->dl_slots) {
+			u32 len_off = cfg->dl_buf_off + cfg->dl_slots * 4 + cur * 4;
+			u32 raw_len = readl(sbd->base + len_off);
+			u16 pkt_len = raw_len & 0xffff;
+
+			if (pkt_len > 0 && pkt_len <= cfg->buf_size) {
+				struct cpboot_sbd_pkt *pkt;
+				unsigned long flags;
+				bool dropped = false;
+
+				pkt = kmalloc(sizeof(*pkt) + pkt_len, GFP_KERNEL);
+				if (!pkt) {
+					ch->rx_drops++;
+				} else {
+					pkt->len = pkt_len;
+					rmb();
+					memcpy_fromio(pkt->data,
+						      sbd->base + cfg->dl_data_off +
+						      cur * cfg->buf_size,
+						      pkt_len);
+
+					spin_lock_irqsave(&ch->q_lock, flags);
+					if (ch->rx_qlen >= CPBOOT_SBD_RX_QUEUE_MAX) {
+						dropped = true;
+						ch->rx_drops++;
+					} else {
+						list_add_tail(&pkt->node, &ch->rx_list);
+						ch->rx_qlen++;
+						ch->rx_frames++;
+					}
+					spin_unlock_irqrestore(&ch->q_lock, flags);
+					if (dropped)
+						kfree(pkt);
+				}
+			} else {
+				ch->rx_drops++;
+			}
+
+			cur = (cur + 1) % cfg->dl_slots;
+			drained++;
+		}
+
+		if (cur != ch->dl_tail_shadow) {
+			ch->dl_tail_shadow = cur;
+			wmb();
+			writew(cur, sbd->base + cpboot_sbd_rp_off(2, i));
+			wmb();
+			wake_up_interruptible_all(&ch->rx_wq);
+		}
+
+		if (((ul_head + 1) % cfg->ul_slots) != ul_tail)
+			wake_up_interruptible_all(&ch->ul_wq);
+	}
+
+	mutex_unlock(&sbd->rx_lock);
+}
+
+static bool cpboot_sbd_ul_has_space(struct cpboot_sbd_ch *ch)
+{
+	struct cpboot_sbd *sbd = ch->sbd;
+	const struct cpboot_sbd_ch_cfg *cfg = ch->cfg;
+	u16 ul_tail, ul_head;
+
+	if (!READ_ONCE(sbd->enabled) || !sbd->base)
+		return false;
+
+	rmb();
+	ul_tail = readw(sbd->base + cpboot_sbd_rp_off(0, ch->idx));
+	ul_head = readw(sbd->base + cpboot_sbd_rp_off(1, ch->idx));
+	return ((ul_head + 1) % cfg->ul_slots) != ul_tail;
+}
+
+static void cpboot_sbd_disable(struct exynos_cpboot_ctrl *ctrl)
+{
+	struct cpboot_sbd *sbd = &ctrl->sbd;
+	unsigned int i;
+
+	mutex_lock(&sbd->ctrl_lock);
+	if (!sbd->enabled) {
+		mutex_unlock(&sbd->ctrl_lock);
+		return;
+	}
+	WRITE_ONCE(sbd->enabled, false);
+	smp_wmb();
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
+		wake_up_interruptible_all(&sbd->ch[i].rx_wq);
+		wake_up_interruptible_all(&sbd->ch[i].ul_wq);
+	}
+	mutex_unlock(&sbd->ctrl_lock);
+
+	cancel_work_sync(&sbd->rx_work);
+
+	mutex_lock(&sbd->ctrl_lock);
+	mutex_lock(&sbd->tx_lock);
+	mutex_lock(&sbd->rx_lock);
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++)
+		cpboot_sbd_flush_rx(&sbd->ch[i]);
+	if (!sbd->open_cnt && sbd->base) {
+		iounmap(sbd->base);
+		sbd->base = NULL;
+	}
+	mutex_unlock(&sbd->rx_lock);
+	mutex_unlock(&sbd->tx_lock);
+	mutex_unlock(&sbd->ctrl_lock);
+
+	dev_info(ctrl->dev, "SBD disabled\n");
+}
+
+static int cpboot_sbd_enable(struct exynos_cpboot_ctrl *ctrl)
+{
+	struct cpboot_sbd *sbd = &ctrl->sbd;
+	struct resource res;
+	unsigned int i;
+	int ret;
+
+	ret = cpboot_get_cp_rmem(ctrl->dev, &res);
+	if (ret)
+		return ret;
+	if (resource_size(&res) < CPBOOT_SBD_MIN_SHMEM_SIZE)
+		return -EINVAL;
+
+	mutex_lock(&sbd->ctrl_lock);
+	if (sbd->enabled) {
+		mutex_unlock(&sbd->ctrl_lock);
+		return 0;
+	}
+	if (sbd->open_cnt) {
+		mutex_unlock(&sbd->ctrl_lock);
+		return -EBUSY;
+	}
+
+	if (!sbd->base) {
+		sbd->base = ioremap_wc(res.start, resource_size(&res));
+		if (!sbd->base) {
+			mutex_unlock(&sbd->ctrl_lock);
+			return -ENOMEM;
+		}
+		sbd->size = resource_size(&res);
+	}
+
+	mutex_lock(&sbd->tx_lock);
+	mutex_lock(&sbd->rx_lock);
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++)
+		cpboot_sbd_flush_rx(&sbd->ch[i]);
+	cpboot_sbd_write_tables(sbd);
+	WRITE_ONCE(sbd->enabled, true);
+	smp_wmb();
+	mutex_unlock(&sbd->rx_lock);
+	mutex_unlock(&sbd->tx_lock);
+	mutex_unlock(&sbd->ctrl_lock);
+
+	dev_info(ctrl->dev, "SBD enabled (base=%pa, 4 channels)\n", &res.start);
+	return 0;
+}
+
+static ssize_t sbd_enable_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	return sysfs_emit(buf, "%u\n", READ_ONCE(ctrl->sbd.enabled) ? 1U : 0U);
+}
+
+static ssize_t sbd_enable_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	unsigned int val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val > 1)
+		return -EINVAL;
+
+	if (val)
+		ret = cpboot_sbd_enable(ctrl);
+	else
+		cpboot_sbd_disable(ctrl);
+
+	return ret ? ret : count;
+}
+
+static ssize_t sbd_status_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	struct cpboot_sbd *sbd = &ctrl->sbd;
+	int len = 0;
+	unsigned int i;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	mutex_lock(&sbd->ctrl_lock);
+	len += sysfs_emit_at(buf, len, "enabled=%u open_cnt=%u\n",
+			     sbd->enabled ? 1U : 0U, sbd->open_cnt);
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
+		struct cpboot_sbd_ch *ch = &sbd->ch[i];
+		const struct cpboot_sbd_ch_cfg *cfg = ch->cfg;
+		u16 ul_t = 0, ul_h = 0, dl_t = 0, dl_h = 0;
+		unsigned long flags;
+		unsigned int qlen;
+
+		if (sbd->enabled && sbd->base) {
+			rmb();
+			ul_t = readw(sbd->base + cpboot_sbd_rp_off(0, i));
+			ul_h = readw(sbd->base + cpboot_sbd_rp_off(1, i));
+			dl_t = readw(sbd->base + cpboot_sbd_rp_off(2, i));
+			dl_h = readw(sbd->base + cpboot_sbd_rp_off(3, i));
+		}
+		spin_lock_irqsave(&ch->q_lock, flags);
+		qlen = ch->rx_qlen;
+		spin_unlock_irqrestore(&ch->q_lock, flags);
+
+		len += sysfs_emit_at(buf, len,
+				     "%s(ch=%u): rp=(%u,%u,%u,%u) rx=%llu tx=%llu drops=%llu qlen=%u\n",
+				     cfg->dev_name, cfg->ch_id,
+				     ul_t, ul_h, dl_t, dl_h,
+				     ch->rx_frames, ch->tx_frames,
+				     ch->rx_drops, qlen);
+	}
+	mutex_unlock(&sbd->ctrl_lock);
+
+	return len;
+}
+
 static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(cp_power, 0600, cp_power_show, cp_power_store);
 static DEVICE_ATTR(ap2cp_wake, 0600, ap2cp_wake_show, ap2cp_wake_store);
@@ -847,6 +1313,8 @@ static DEVICE_ATTR(shmem_dump, 0400, shmem_dump_show, NULL);
 static DEVICE_ATTR(shmem_boot_prep, 0200, NULL, shmem_boot_prep_store);
 static DEVICE_ATTR(pci_optin, 0600, pci_optin_show, pci_optin_store);
 static DEVICE_ATTR(s2mpu_grant, 0600, s2mpu_grant_show, s2mpu_grant_store);
+static DEVICE_ATTR(sbd_enable, 0600, sbd_enable_show, sbd_enable_store);
+static DEVICE_ATTR(sbd_status, 0400, sbd_status_show, NULL);
 
 static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_status.attr,
@@ -856,9 +1324,265 @@ static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_shmem_boot_prep.attr,
 	&dev_attr_pci_optin.attr,
 	&dev_attr_s2mpu_grant.attr,
+	&dev_attr_sbd_enable.attr,
+	&dev_attr_sbd_status.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(exynos_cpboot);
+
+static int cpboot_sbd_open(struct inode *inode, struct file *filp)
+{
+	struct cpboot_sbd_ch *ch = container_of(filp->private_data,
+						struct cpboot_sbd_ch, misc);
+	struct cpboot_sbd *sbd = ch->sbd;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	mutex_lock(&sbd->ctrl_lock);
+	if (!sbd->enabled || !sbd->base) {
+		mutex_unlock(&sbd->ctrl_lock);
+		return -ENODEV;
+	}
+	sbd->open_cnt++;
+	mutex_unlock(&sbd->ctrl_lock);
+
+	filp->private_data = ch;
+	return nonseekable_open(inode, filp);
+}
+
+static int cpboot_sbd_release(struct inode *inode, struct file *filp)
+{
+	struct cpboot_sbd_ch *ch = filp->private_data;
+	struct cpboot_sbd *sbd = ch->sbd;
+
+	mutex_lock(&sbd->ctrl_lock);
+	if (sbd->open_cnt > 0)
+		sbd->open_cnt--;
+	if (!sbd->open_cnt && !sbd->enabled && sbd->base) {
+		mutex_lock(&sbd->tx_lock);
+		mutex_lock(&sbd->rx_lock);
+		iounmap(sbd->base);
+		sbd->base = NULL;
+		mutex_unlock(&sbd->rx_lock);
+		mutex_unlock(&sbd->tx_lock);
+	}
+	mutex_unlock(&sbd->ctrl_lock);
+	return 0;
+}
+
+static bool cpboot_sbd_has_rx(struct cpboot_sbd_ch *ch)
+{
+	unsigned long flags;
+	bool has;
+
+	spin_lock_irqsave(&ch->q_lock, flags);
+	has = !list_empty(&ch->rx_list);
+	spin_unlock_irqrestore(&ch->q_lock, flags);
+	return has;
+}
+
+static ssize_t cpboot_sbd_read(struct file *filp, char __user *ubuf,
+			       size_t count, loff_t *ppos)
+{
+	struct cpboot_sbd_ch *ch = filp->private_data;
+	struct cpboot_sbd *sbd = ch->sbd;
+	struct cpboot_sbd_pkt *pkt = NULL;
+	unsigned long flags;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!count)
+		return 0;
+
+	for (;;) {
+		spin_lock_irqsave(&ch->q_lock, flags);
+		if (!list_empty(&ch->rx_list)) {
+			pkt = list_first_entry(&ch->rx_list,
+					       struct cpboot_sbd_pkt, node);
+			if (count < pkt->len) {
+				spin_unlock_irqrestore(&ch->q_lock, flags);
+				return -EMSGSIZE;
+			}
+			list_del(&pkt->node);
+			ch->rx_qlen--;
+			spin_unlock_irqrestore(&ch->q_lock, flags);
+			break;
+		}
+		spin_unlock_irqrestore(&ch->q_lock, flags);
+
+		if (!READ_ONCE(sbd->enabled))
+			return 0;
+		if (filp->f_flags & O_NONBLOCK)
+			return -EAGAIN;
+
+		ret = wait_event_interruptible(ch->rx_wq,
+					       cpboot_sbd_has_rx(ch) ||
+					       !READ_ONCE(sbd->enabled));
+		if (ret)
+			return ret;
+	}
+
+	ret = copy_to_user(ubuf, pkt->data, pkt->len) ? -EFAULT : pkt->len;
+	kfree(pkt);
+	return ret;
+}
+
+static int cpboot_sbd_ring_doorbell(u32 val);
+
+static ssize_t cpboot_sbd_write(struct file *filp, const char __user *ubuf,
+				size_t count, loff_t *ppos)
+{
+	struct cpboot_sbd_ch *ch = filp->private_data;
+	struct cpboot_sbd *sbd = ch->sbd;
+	const struct cpboot_sbd_ch_cfg *cfg = ch->cfg;
+	void *kbuf;
+	int ret;
+	int tries = 0;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (!count || count > cfg->buf_size)
+		return -EINVAL;
+
+	kbuf = kmalloc(count, GFP_KERNEL);
+	if (!kbuf)
+		return -ENOMEM;
+
+	if (copy_from_user(kbuf, ubuf, count)) {
+		kfree(kbuf);
+		return -EFAULT;
+	}
+
+	for (;;) {
+		u16 ul_tail, ul_head, next_head;
+
+		mutex_lock(&sbd->tx_lock);
+		if (!READ_ONCE(sbd->enabled) || !sbd->base) {
+			mutex_unlock(&sbd->tx_lock);
+			kfree(kbuf);
+			return -ENODEV;
+		}
+
+		rmb();
+		ul_tail = readw(sbd->base + cpboot_sbd_rp_off(0, ch->idx));
+		ul_head = readw(sbd->base + cpboot_sbd_rp_off(1, ch->idx));
+		if (ul_head >= cfg->ul_slots) {
+			mutex_unlock(&sbd->tx_lock);
+			kfree(kbuf);
+			return -EIO;
+		}
+
+		next_head = (ul_head + 1) % cfg->ul_slots;
+		if (next_head != ul_tail) {
+			u32 len_off = cfg->ul_buf_off + cfg->ul_slots * 4 +
+				      ul_head * 4;
+
+			memcpy_toio(sbd->base + cfg->ul_data_off +
+				    ul_head * cfg->buf_size, kbuf, count);
+			writel(count, sbd->base + len_off);
+			wmb();
+			writew(next_head, sbd->base + cpboot_sbd_rp_off(1, ch->idx));
+			ch->ul_head_shadow = next_head;
+			writel(0x80, sbd->base + 0x400);
+			wmb();
+
+			ret = cpboot_sbd_ring_doorbell(0x1);
+			if (!ret)
+				ch->tx_frames++;
+			mutex_unlock(&sbd->tx_lock);
+			kfree(kbuf);
+			return ret ? ret : count;
+		}
+		mutex_unlock(&sbd->tx_lock);
+
+		if (filp->f_flags & O_NONBLOCK) {
+			kfree(kbuf);
+			return -EAGAIN;
+		}
+		if (tries++ >= 100) {
+			kfree(kbuf);
+			return -ETIMEDOUT;
+		}
+
+		ret = wait_event_interruptible_timeout(ch->ul_wq,
+						       cpboot_sbd_ul_has_space(ch) ||
+						       !READ_ONCE(sbd->enabled),
+						       msecs_to_jiffies(20));
+		if (ret < 0) {
+			kfree(kbuf);
+			return ret;
+		}
+	}
+}
+
+static __poll_t cpboot_sbd_poll(struct file *filp, poll_table *wait)
+{
+	struct cpboot_sbd_ch *ch = filp->private_data;
+	struct cpboot_sbd *sbd = ch->sbd;
+	__poll_t mask = 0;
+
+	poll_wait(filp, &ch->rx_wq, wait);
+	poll_wait(filp, &ch->ul_wq, wait);
+
+	if (!READ_ONCE(sbd->enabled))
+		return EPOLLHUP | EPOLLERR;
+
+	if (cpboot_sbd_has_rx(ch))
+		mask |= EPOLLIN | EPOLLRDNORM;
+	if (cpboot_sbd_ul_has_space(ch))
+		mask |= EPOLLOUT | EPOLLWRNORM;
+
+	return mask;
+}
+
+static const struct file_operations cpboot_sbd_fops = {
+	.owner = THIS_MODULE,
+	.open = cpboot_sbd_open,
+	.release = cpboot_sbd_release,
+	.read = cpboot_sbd_read,
+	.write = cpboot_sbd_write,
+	.poll = cpboot_sbd_poll,
+};
+
+static void cpboot_sbd_init_chans(struct exynos_cpboot_ctrl *ctrl)
+{
+	struct cpboot_sbd *sbd = &ctrl->sbd;
+	unsigned int i;
+
+	sbd->ctrl = ctrl;
+	mutex_init(&sbd->ctrl_lock);
+	mutex_init(&sbd->tx_lock);
+	mutex_init(&sbd->rx_lock);
+	INIT_WORK(&sbd->rx_work, cpboot_sbd_rx_work);
+
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
+		struct cpboot_sbd_ch *ch = &sbd->ch[i];
+		const struct cpboot_sbd_ch_cfg *cfg = &cpboot_sbd_cfgs[i];
+		int ret;
+
+		ch->sbd = sbd;
+		ch->cfg = cfg;
+		ch->idx = i;
+		spin_lock_init(&ch->q_lock);
+		INIT_LIST_HEAD(&ch->rx_list);
+		init_waitqueue_head(&ch->rx_wq);
+		init_waitqueue_head(&ch->ul_wq);
+
+		ch->misc.minor = MISC_DYNAMIC_MINOR;
+		ch->misc.name = cfg->dev_name;
+		ch->misc.fops = &cpboot_sbd_fops;
+		ch->misc.mode = 0600;
+		ch->misc.parent = ctrl->dev;
+		ret = misc_register(&ch->misc);
+		if (ret)
+			dev_warn(ctrl->dev, "failed to register /dev/%s: %d\n",
+				 cfg->dev_name, ret);
+		else
+			ch->registered = true;
+	}
+}
 
 static void cpboot_register_rmem(struct exynos_cpboot_ctrl *ctrl, unsigned int idx)
 {
@@ -889,6 +1613,7 @@ static int exynos_cpboot_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct exynos_cpboot_ctrl *ctrl;
+	unsigned long flags;
 	int vals[CPBOOT_NUM_GPIOS];
 	int i;
 
@@ -921,6 +1646,11 @@ static int exynos_cpboot_probe(struct platform_device *pdev)
 
 	for (i = 0; i < CPBOOT_NUM_RMEM; i++)
 		cpboot_register_rmem(ctrl, i);
+	cpboot_sbd_init_chans(ctrl);
+
+	spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
+	cpboot_sbd_ctrl = ctrl;
+	spin_unlock_irqrestore(&cpboot_sbd_pci_lock, flags);
 
 	cpboot_read_vals(ctrl, vals);
 	dev_info(dev,
@@ -938,7 +1668,24 @@ static int exynos_cpboot_probe(struct platform_device *pdev)
 static void exynos_cpboot_remove(struct platform_device *pdev)
 {
 	struct exynos_cpboot_ctrl *ctrl = platform_get_drvdata(pdev);
+	unsigned long flags;
 	int i;
+
+	spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
+	if (cpboot_sbd_ctrl == ctrl)
+		cpboot_sbd_ctrl = NULL;
+	spin_unlock_irqrestore(&cpboot_sbd_pci_lock, flags);
+
+	cpboot_sbd_disable(ctrl);
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
+		if (ctrl->sbd.ch[i].registered)
+			misc_deregister(&ctrl->sbd.ch[i].misc);
+		cpboot_sbd_flush_rx(&ctrl->sbd.ch[i]);
+	}
+	if (ctrl->sbd.base) {
+		iounmap(ctrl->sbd.base);
+		ctrl->sbd.base = NULL;
+	}
 
 	for (i = 0; i < CPBOOT_NUM_RMEM; i++) {
 		if (ctrl->rmem[i].res_valid)
@@ -984,6 +1731,23 @@ struct shannon_cpboot_pci {
 	struct work_struct msi_notify_work;
 };
 
+static int cpboot_sbd_ring_doorbell(u32 val)
+{
+	unsigned long flags;
+	int ret = -ENODEV;
+
+	spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
+	if (cpboot_sbd_pci && cpboot_sbd_pci->bar0 &&
+	    cpboot_sbd_pci->bar0_len >= 0x60004) {
+		iowrite32(val, cpboot_sbd_pci->bar0 + 0x60000);
+		wmb();
+		ret = 0;
+	}
+	spin_unlock_irqrestore(&cpboot_sbd_pci_lock, flags);
+
+	return ret;
+}
+
 static void shannon_cpboot_pci_msi_notify_work(struct work_struct *work)
 {
 	struct shannon_cpboot_pci *priv =
@@ -996,10 +1760,16 @@ static irqreturn_t shannon_cpboot_pci_msi_irq(int irq, void *data)
 {
 	struct shannon_cpboot_pci *priv = data;
 	int count = atomic_inc_return(&priv->msi_count);
+	unsigned long flags;
 
 	if (count <= 8)
 		pci_info(priv->pdev, "Shannon BOOT MSI received (irq=%d count=%d)\n",
 			 irq, count);
+
+	spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
+	if (cpboot_sbd_ctrl && READ_ONCE(cpboot_sbd_ctrl->sbd.enabled))
+		schedule_work(&cpboot_sbd_ctrl->sbd.rx_work);
+	spin_unlock_irqrestore(&cpboot_sbd_pci_lock, flags);
 
 	schedule_work(&priv->msi_notify_work);
 	return IRQ_HANDLED;
@@ -1196,6 +1966,14 @@ static int shannon_cpboot_pci_probe(struct pci_dev *pdev,
 
 	pci_set_drvdata(pdev, priv);
 
+	{
+		unsigned long flags;
+
+		spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
+		cpboot_sbd_pci = priv;
+		spin_unlock_irqrestore(&cpboot_sbd_pci_lock, flags);
+	}
+
 	pci_read_config_word(pdev, PCI_COMMAND, &cmd);
 	msi_cap = pci_find_capability(pdev, PCI_CAP_ID_MSI);
 	if (msi_cap) {
@@ -1236,8 +2014,14 @@ err_free_priv:
 static void shannon_cpboot_pci_remove(struct pci_dev *pdev)
 {
 	struct shannon_cpboot_pci *priv = pci_get_drvdata(pdev);
+	unsigned long flags;
 
 	if (priv) {
+		spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
+		if (cpboot_sbd_pci == priv)
+			cpboot_sbd_pci = NULL;
+		spin_unlock_irqrestore(&cpboot_sbd_pci_lock, flags);
+
 		pci_set_drvdata(pdev, NULL);
 		free_irq(priv->irq, priv);
 		cancel_work_sync(&priv->msi_notify_work);
