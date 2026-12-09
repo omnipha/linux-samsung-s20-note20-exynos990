@@ -80,7 +80,8 @@ for s in ARCH_EXYNOS USB_GADGET USB_CONFIGFS USB_CONFIGFS_NCM USB_CONFIGFS_RNDIS
          INPUT_TOUCHSCREEN TOUCHSCREEN_S6SY761 \
          DRM DRM_SIMPLEDRM DRM_FBDEV_EMULATION DRM_PANFROST \
          EXT4_FS EXT4_FS_POSIX_ACL CGROUPS CGROUP_PIDS CGROUP_DEVICE \
-         CGROUP_CPUACCT CGROUP_SCHED AUTOFS_FS SECCOMP SWIOTLB \
+         CGROUP_CPUACCT CGROUP_SCHED BLK_CGROUP BLK_DEV_THROTTLING \
+         CGROUP_WRITEBACK CPUSETS AUTOFS_FS SECCOMP SWIOTLB \
          PSTORE PSTORE_CONSOLE PSTORE_PMSG PSTORE_RAM \
          PCI PCI_MSI PCIEPORTBUS PCI_EXYNOS \
          CFG80211 BRCMUTIL BRCMFMAC BRCMFMAC_PCIE; do
@@ -111,6 +112,20 @@ if printf '%s\n' "${_neg_out}" | grep -q "FAIL: CONFIG_CGROUPS"; then
 else
 	bad "CONFIG_CGROUPS negative control failed: unset CONFIG_CGROUPS was not rejected: ${_neg_out}"
 fi
+
+# Negative controls for cgroup v2 io and cpuset controller gates (issue #59):
+for _cgsym in BLK_CGROUP BLK_DEV_THROTTLING CGROUP_WRITEBACK CPUSETS; do
+	_neg_cg_cfg=$(mktemp)
+	grep -v "^CONFIG_${_cgsym}=" "${CONFIG}" > "${_neg_cg_cfg}"
+	echo "# CONFIG_${_cgsym} is not set" >> "${_neg_cg_cfg}"
+	_neg_cg_out=$(CONFIG="${_neg_cg_cfg}" require_cfg "${_cgsym}" y)
+	rm -f "${_neg_cg_cfg}"
+	if printf '%s\n' "${_neg_cg_out}" | grep -q "FAIL: CONFIG_${_cgsym}"; then
+		ok "CONFIG_${_cgsym} negative control: unset symbol is rejected (gate is sensitive)"
+	else
+		bad "CONFIG_${_cgsym} negative control failed: ${_neg_cg_out}"
+	fi
+done
 
 # Negative control for CONFIG_UNIX gate: prove that an unset CONFIG_UNIX
 # (the pre-fix diag13 defect where sudo-rs failed with EAFNOSUPPORT / os error 97)
@@ -380,6 +395,60 @@ else
 	bad "Image extract-ikconfig CONFIG_PACKET negative control setup failed"
 fi
 rm -f "${_neg_ik_blob}"
+
+# Built Image extract-ikconfig gate for cgroup v2 io/cpuset controllers (issue #59):
+_check_image_ikconfig_blk_cgroup() {
+	local img="$1"
+	local cfg_tmp rc=0 sym
+	cfg_tmp=$(mktemp)
+	if ! sh "${REPO_DIR}/scripts/extract-ikconfig" "${img}" > "${cfg_tmp}" 2>/dev/null; then
+		echo "extract-ikconfig failed on ${img}"
+		rm -f "${cfg_tmp}"
+		return 1
+	fi
+	for sym in CONFIG_BLK_CGROUP=y CONFIG_BLK_DEV_THROTTLING=y CONFIG_CGROUP_WRITEBACK=y CONFIG_CPUSETS=y; do
+		if ! grep -qx "${sym}" "${cfg_tmp}"; then
+			echo "extracted ikconfig missing ${sym}"
+			rc=1
+			break
+		fi
+	done
+	rm -f "${cfg_tmp}"
+	return "${rc}"
+}
+_make_neg_ikconfig_blk_cgroup_blob() {
+	local src_img="$1" dst_blob="$2"
+	python3 - "${REPO_DIR}/scripts/extract-ikconfig" "${src_img}" "${dst_blob}" <<'PYEOF'
+import gzip, subprocess, sys
+
+extract_sh, src_img, dst_blob = sys.argv[1:4]
+cfg = subprocess.check_output(["sh", extract_sh, src_img], text=True)
+stripped_syms = {
+    "CONFIG_BLK_CGROUP=y": "# CONFIG_BLK_CGROUP is not set",
+    "CONFIG_BLK_DEV_THROTTLING=y": "# CONFIG_BLK_DEV_THROTTLING is not set",
+}
+lines = [stripped_syms.get(line, line) for line in cfg.splitlines()]
+stripped = ("\n".join(lines) + "\n").encode("utf-8")
+with open(dst_blob, "wb") as f:
+    f.write(b"IKCFG_ST" + gzip.compress(stripped) + b"IKCFG_ED")
+PYEOF
+}
+if _ik_cg_out=$(_check_image_ikconfig_blk_cgroup "${IMAGE}" 2>&1); then
+	ok "Image extract-ikconfig confirms BLK_CGROUP, BLK_DEV_THROTTLING, CGROUP_WRITEBACK, and CPUSETS"
+else
+	bad "Image extract-ikconfig cgroup io/cpuset gate failed: ${_ik_cg_out}"
+fi
+_neg_ik_cg_blob=$(mktemp)
+if _make_neg_ikconfig_blk_cgroup_blob "${IMAGE}" "${_neg_ik_cg_blob}" 2>/dev/null; then
+	if _neg_ik_cg_out=$(_check_image_ikconfig_blk_cgroup "${_neg_ik_cg_blob}" 2>&1); then
+		bad "Image extract-ikconfig cgroup io/cpuset negative control failed: missing options were not rejected"
+	else
+		ok "Image extract-ikconfig cgroup io/cpuset negative control: missing BLK_CGROUP/BLK_DEV_THROTTLING rejected (${_neg_ik_cg_out})"
+	fi
+else
+	bad "Image extract-ikconfig cgroup io/cpuset negative control setup failed"
+fi
+rm -f "${_neg_ik_cg_blob}"
 require_cfg CMDLINE_FORCE y
 require_cfg PANIC_TIMEOUT 10
 # pinned release string, see the defconfig comment
@@ -2935,6 +3004,22 @@ PYEOF
 				bad "boot.img packaged Image extract-ikconfig negative control setup failed"
 			fi
 			rm -f "${_neg_pkg_ik_blob}"
+			if _pkg_ik_cg_out=$(_check_image_ikconfig_blk_cgroup "${_pkg_kimg}" 2>&1); then
+				ok "boot.img packaged Image extract-ikconfig confirms BLK_CGROUP, BLK_DEV_THROTTLING, CGROUP_WRITEBACK, and CPUSETS"
+			else
+				bad "boot.img packaged Image extract-ikconfig cgroup io/cpuset gate failed: ${_pkg_ik_cg_out}"
+			fi
+			_neg_pkg_ik_cg_blob=$(mktemp)
+			if _make_neg_ikconfig_blk_cgroup_blob "${_pkg_kimg}" "${_neg_pkg_ik_cg_blob}" 2>/dev/null; then
+				if _neg_pkg_ik_cg_out=$(_check_image_ikconfig_blk_cgroup "${_neg_pkg_ik_cg_blob}" 2>&1); then
+					bad "boot.img packaged Image extract-ikconfig cgroup io/cpuset negative control failed: missing options were not rejected"
+				else
+					ok "boot.img packaged Image extract-ikconfig cgroup io/cpuset negative control: missing BLK_CGROUP/BLK_DEV_THROTTLING rejected (${_neg_pkg_ik_cg_out})"
+				fi
+			else
+				bad "boot.img packaged Image extract-ikconfig cgroup io/cpuset negative control setup failed"
+			fi
+			rm -f "${_neg_pkg_ik_cg_blob}"
 		else
 			bad "boot.img kernel slot extraction failed"
 		fi
