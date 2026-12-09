@@ -225,6 +225,27 @@ struct cpboot_sbd {
 	struct cpboot_sbd_ch ch[CPBOOT_SBD_NUM_CH];
 };
 
+struct cpboot_pktproc {
+	struct exynos_cpboot_ctrl *ctrl;
+	struct mutex lock;
+	void __iomem *base;
+	resource_size_t size;
+	bool enabled;
+	struct work_struct rx_work;
+	u64 rx_pkts;
+	u64 rx_drops;
+};
+
+#define CPBOOT_PKTPROC_CP_BASE		0x28000000U
+#define CPBOOT_PKTPROC_CP2AP_INTR	4U
+#define CPBOOT_PKTPROC_INFO		(1U | (CPBOOT_PKTPROC_CP2AP_INTR << 8))
+#define CPBOOT_PKTPROC_DESC_OFF		0x100U
+#define CPBOOT_PKTPROC_NUM_DESC		4096U
+#define CPBOOT_PKTPROC_DESC_SIZE	16U
+#define CPBOOT_PKTPROC_INIT_BYTES	(CPBOOT_PKTPROC_DESC_OFF + \
+					 CPBOOT_PKTPROC_NUM_DESC * \
+					 CPBOOT_PKTPROC_DESC_SIZE)
+
 struct exynos_cpboot_ctrl {
 	struct device *dev;
 	struct gpio_desc *gpios[CPBOOT_NUM_GPIOS];
@@ -236,6 +257,7 @@ struct exynos_cpboot_ctrl {
 	bool s2mpu_granted;
 	struct cpboot_rmem_dev rmem[CPBOOT_NUM_RMEM];
 	struct cpboot_sbd sbd;
+	struct cpboot_pktproc pktproc;
 };
 
 static bool cpboot_pci_optin;
@@ -828,6 +850,11 @@ static int exynos_cpboot_shmem_open(struct inode *inode, struct file *filp)
 	if (!rdev->res_valid) {
 		mutex_unlock(&ctrl->lock);
 		return -ENODEV;
+	}
+	if (rdev == &ctrl->rmem[CPBOOT_RMEM_PKTPROC] &&
+	    READ_ONCE(ctrl->pktproc.enabled)) {
+		mutex_unlock(&ctrl->lock);
+		return -EBUSY;
 	}
 	if (!rdev->base) {
 		rdev->base = ioremap_wc(rdev->res.start,
@@ -1578,6 +1605,211 @@ static ssize_t sbd_status_show(struct device *dev,
 	return len;
 }
 
+static void cpboot_pktproc_rx_work(struct work_struct *work)
+{
+	struct cpboot_pktproc *pp = container_of(work, struct cpboot_pktproc,
+						 rx_work);
+	u32 fore, rear;
+	unsigned int drained = 0;
+
+	mutex_lock(&pp->lock);
+	if (!READ_ONCE(pp->enabled) || !pp->base) {
+		mutex_unlock(&pp->lock);
+		return;
+	}
+
+	rmb();
+	fore = readl(pp->base + 0x10);
+	rear = readl(pp->base + 0x14);
+	if (fore >= CPBOOT_PKTPROC_NUM_DESC ||
+	    rear >= CPBOOT_PKTPROC_NUM_DESC) {
+		dev_warn_ratelimited(pp->ctrl->dev,
+				     "PktProc invalid ptrs fore=%u rear=%u\n",
+				     fore, rear);
+		mutex_unlock(&pp->lock);
+		return;
+	}
+
+	while (rear != fore && drained < CPBOOT_PKTPROC_NUM_DESC) {
+		u32 off = CPBOOT_PKTPROC_DESC_OFF +
+			  rear * CPBOOT_PKTPROC_DESC_SIZE;
+		u32 w0 = readl(pp->base + off + 0x00);
+		u32 w1 = readl(pp->base + off + 0x04);
+		u32 w2 = readl(pp->base + off + 0x08);
+		u32 w3 = readl(pp->base + off + 0x0c);
+
+		dev_info_ratelimited(pp->ctrl->dev,
+				     "PktProc DL desc[%u]: %#010x %#010x %#010x %#010x\n",
+				     rear, w0, w1, w2, w3);
+		pp->rx_drops++;
+		rear = (rear + 1) % CPBOOT_PKTPROC_NUM_DESC;
+		drained++;
+	}
+
+	if (drained) {
+		wmb();
+		writel(rear, pp->base + 0x14);
+		wmb();
+	}
+	mutex_unlock(&pp->lock);
+}
+
+static int cpboot_pktproc_enable(struct exynos_cpboot_ctrl *ctrl)
+{
+	struct cpboot_rmem_dev *rdev = &ctrl->rmem[CPBOOT_RMEM_PKTPROC];
+	struct cpboot_pktproc *pp = &ctrl->pktproc;
+	int ret = 0;
+
+	mutex_lock(&ctrl->lock);
+	if (!rdev->res_valid) {
+		ret = -ENODEV;
+		goto out_ctrl;
+	}
+	if (resource_size(&rdev->res) < CPBOOT_PKTPROC_INIT_BYTES) {
+		ret = -EINVAL;
+		goto out_ctrl;
+	}
+	if (rdev->open_cnt) {
+		ret = -EBUSY;
+		goto out_ctrl;
+	}
+
+	mutex_lock(&pp->lock);
+	if (pp->enabled) {
+		mutex_unlock(&pp->lock);
+		goto out_ctrl;
+	}
+
+	pp->base = ioremap_wc(rdev->res.start, resource_size(&rdev->res));
+	if (!pp->base) {
+		mutex_unlock(&pp->lock);
+		ret = -ENOMEM;
+		goto out_ctrl;
+	}
+	pp->size = resource_size(&rdev->res);
+
+	cpboot_zero_io(pp->base, 0, CPBOOT_PKTPROC_INIT_BYTES);
+	writel(CPBOOT_PKTPROC_INFO, pp->base + 0x00);
+	writel(CPBOOT_PKTPROC_CP_BASE + CPBOOT_PKTPROC_DESC_OFF,
+	       pp->base + 0x04);
+	writel(CPBOOT_PKTPROC_NUM_DESC, pp->base + 0x08);
+	writel(0, pp->base + 0x0c);
+	writel(0, pp->base + 0x10);
+	writel(0, pp->base + 0x14);
+	wmb();
+
+	pp->rx_pkts = 0;
+	pp->rx_drops = 0;
+	WRITE_ONCE(pp->enabled, true);
+	smp_wmb();
+	mutex_unlock(&pp->lock);
+	mutex_unlock(&ctrl->lock);
+
+	dev_info(ctrl->dev,
+		 "PktProc v2 enabled (base=%pa size=%#zx desc_base=%#x num_desc=%u)\n",
+		 &rdev->res.start, (size_t)pp->size,
+		 CPBOOT_PKTPROC_CP_BASE + CPBOOT_PKTPROC_DESC_OFF,
+		 CPBOOT_PKTPROC_NUM_DESC);
+	return 0;
+
+out_ctrl:
+	mutex_unlock(&ctrl->lock);
+	return ret;
+}
+
+static void cpboot_pktproc_disable(struct exynos_cpboot_ctrl *ctrl)
+{
+	struct cpboot_pktproc *pp = &ctrl->pktproc;
+	bool was_enabled;
+
+	mutex_lock(&pp->lock);
+	was_enabled = pp->enabled;
+	WRITE_ONCE(pp->enabled, false);
+	smp_wmb();
+	mutex_unlock(&pp->lock);
+
+	cancel_work_sync(&pp->rx_work);
+
+	mutex_lock(&pp->lock);
+	if (pp->base) {
+		iounmap(pp->base);
+		pp->base = NULL;
+	}
+	pp->size = 0;
+	mutex_unlock(&pp->lock);
+
+	if (was_enabled)
+		dev_info(ctrl->dev, "PktProc v2 disabled\n");
+}
+
+static ssize_t pktproc_enable_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	return sysfs_emit(buf, "%u\n", READ_ONCE(ctrl->pktproc.enabled) ? 1U : 0U);
+}
+
+static ssize_t pktproc_enable_store(struct device *dev,
+				    struct device_attribute *attr,
+				    const char *buf, size_t count)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	unsigned int val;
+	int ret = 0;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val > 1)
+		return -EINVAL;
+
+	if (val)
+		ret = cpboot_pktproc_enable(ctrl);
+	else
+		cpboot_pktproc_disable(ctrl);
+
+	return ret ? ret : count;
+}
+
+static ssize_t pktproc_status_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	struct cpboot_pktproc *pp = &ctrl->pktproc;
+	u32 info = 0, desc_base = 0, num_desc = 0, fore = 0, rear = 0;
+	bool enabled;
+	u64 rx_pkts, rx_drops;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	mutex_lock(&pp->lock);
+	enabled = pp->enabled;
+	rx_pkts = pp->rx_pkts;
+	rx_drops = pp->rx_drops;
+	if (enabled && pp->base) {
+		rmb();
+		info = readl(pp->base + 0x00);
+		desc_base = readl(pp->base + 0x04);
+		num_desc = readl(pp->base + 0x08);
+		fore = readl(pp->base + 0x10);
+		rear = readl(pp->base + 0x14);
+	}
+	mutex_unlock(&pp->lock);
+
+	return sysfs_emit(buf,
+			 "enabled=%u info=%#x desc_base=%#x num_desc=%u fore=%u rear=%u rx_pkts=%llu rx_drops=%llu\n",
+			 enabled ? 1U : 0U, info, desc_base, num_desc,
+			 fore, rear, rx_pkts, rx_drops);
+}
+
 static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(cp_power, 0600, cp_power_show, cp_power_store);
 static DEVICE_ATTR(ap2cp_wake, 0600, ap2cp_wake_show, ap2cp_wake_store);
@@ -1587,6 +1819,8 @@ static DEVICE_ATTR(pci_optin, 0600, pci_optin_show, pci_optin_store);
 static DEVICE_ATTR(s2mpu_grant, 0600, s2mpu_grant_show, s2mpu_grant_store);
 static DEVICE_ATTR(sbd_enable, 0600, sbd_enable_show, sbd_enable_store);
 static DEVICE_ATTR(sbd_status, 0400, sbd_status_show, NULL);
+static DEVICE_ATTR(pktproc_enable, 0600, pktproc_enable_show, pktproc_enable_store);
+static DEVICE_ATTR(pktproc_status, 0400, pktproc_status_show, NULL);
 
 static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_status.attr,
@@ -1598,6 +1832,8 @@ static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_s2mpu_grant.attr,
 	&dev_attr_sbd_enable.attr,
 	&dev_attr_sbd_status.attr,
+	&dev_attr_pktproc_enable.attr,
+	&dev_attr_pktproc_status.attr,
 	NULL,
 };
 ATTRIBUTE_GROUPS(exynos_cpboot);
@@ -1891,6 +2127,9 @@ static int exynos_cpboot_probe(struct platform_device *pdev)
 
 	for (i = 0; i < CPBOOT_NUM_RMEM; i++)
 		cpboot_register_rmem(ctrl, i);
+	ctrl->pktproc.ctrl = ctrl;
+	mutex_init(&ctrl->pktproc.lock);
+	INIT_WORK(&ctrl->pktproc.rx_work, cpboot_pktproc_rx_work);
 	cpboot_sbd_init_chans(ctrl);
 
 	spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
@@ -1922,6 +2161,7 @@ static void exynos_cpboot_remove(struct platform_device *pdev)
 	spin_unlock_irqrestore(&cpboot_sbd_pci_lock, flags);
 
 	cpboot_sbd_disable(ctrl);
+	cpboot_pktproc_disable(ctrl);
 	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
 		if (ctrl->sbd.ch[i].registered)
 			misc_deregister(&ctrl->sbd.ch[i].misc);
@@ -2012,8 +2252,12 @@ static irqreturn_t shannon_cpboot_pci_msi_irq(int irq, void *data)
 			 irq, count);
 
 	spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
-	if (cpboot_sbd_ctrl && READ_ONCE(cpboot_sbd_ctrl->sbd.enabled))
-		schedule_work(&cpboot_sbd_ctrl->sbd.rx_work);
+	if (cpboot_sbd_ctrl) {
+		if (READ_ONCE(cpboot_sbd_ctrl->sbd.enabled))
+			schedule_work(&cpboot_sbd_ctrl->sbd.rx_work);
+		if (READ_ONCE(cpboot_sbd_ctrl->pktproc.enabled))
+			schedule_work(&cpboot_sbd_ctrl->pktproc.rx_work);
+	}
 	spin_unlock_irqrestore(&cpboot_sbd_pci_lock, flags);
 
 	schedule_work(&priv->msi_notify_work);
