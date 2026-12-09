@@ -366,6 +366,10 @@ int dw_pcie_msi_host_init(struct dw_pcie_rp *pp)
 	 * address if it's a 32-bit address. Otherwise, try 32-bit and 64-bit
 	 * coherent memory allocation one by one.
 	 */
+	/* Allow glue drivers to pre-assign a dedicated 32-bit MSI target (e.g. reserved-memory). */
+	if (pp->msi_data)
+		return 0;
+
 	if (!(pp->cfg0_base & GENMASK_ULL(63, 32))) {
 		pp->msi_data = pp->cfg0_base;
 		return 0;
