@@ -27,6 +27,7 @@
 #include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
+#include <linux/workqueue.h>
 
 /* Exynos990 EL2 S2MPU HVC constants for HSI2 (PCIe2 modem), matching stock exynos-s2mpu. */
 #define EXYNOS_HVC_SET_S2MPU		0xc6000100UL
@@ -980,7 +981,16 @@ struct shannon_cpboot_pci {
 	bool last_valid;
 	atomic_t msi_count;
 	int irq;
+	struct work_struct msi_notify_work;
 };
+
+static void shannon_cpboot_pci_msi_notify_work(struct work_struct *work)
+{
+	struct shannon_cpboot_pci *priv =
+		container_of(work, struct shannon_cpboot_pci, msi_notify_work);
+
+	sysfs_notify(&priv->pdev->dev.kobj, NULL, "msi_count");
+}
 
 static irqreturn_t shannon_cpboot_pci_msi_irq(int irq, void *data)
 {
@@ -991,6 +1001,7 @@ static irqreturn_t shannon_cpboot_pci_msi_irq(int irq, void *data)
 		pci_info(priv->pdev, "Shannon BOOT MSI received (irq=%d count=%d)\n",
 			 irq, count);
 
+	schedule_work(&priv->msi_notify_work);
 	return IRQ_HANDLED;
 }
 
@@ -1175,6 +1186,7 @@ static int shannon_cpboot_pci_probe(struct pci_dev *pdev,
 	}
 
 	priv->irq = pci_irq_vector(pdev, 0);
+	INIT_WORK(&priv->msi_notify_work, shannon_cpboot_pci_msi_notify_work);
 	ret = request_irq(priv->irq, shannon_cpboot_pci_msi_irq, 0,
 			  "shannon-cpboot-pci", priv);
 	if (ret) {
@@ -1228,6 +1240,7 @@ static void shannon_cpboot_pci_remove(struct pci_dev *pdev)
 	if (priv) {
 		pci_set_drvdata(pdev, NULL);
 		free_irq(priv->irq, priv);
+		cancel_work_sync(&priv->msi_notify_work);
 		pci_free_irq_vectors(pdev);
 		pci_iounmap(pdev, priv->bar0);
 		pci_release_region(pdev, 0);
