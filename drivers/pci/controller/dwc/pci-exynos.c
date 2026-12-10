@@ -1369,6 +1369,24 @@ static void exynos990_hsi2_log_elbi_state(struct exynos_pcie *ep, const char *ta
 		 exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_QCH_SEL));
 }
 
+static void exynos990_hsi2_set_irq2_msi_en(struct exynos_pcie *ep, u32 val)
+{
+	struct dw_pcie *pci = &ep->pci;
+
+	if (!val) {
+		exynos_pcie_writel(pci->elbi_base, 0, HSI2_PCIE_IRQ2_EN);
+		if (ep->irq_requested)
+			synchronize_irq(pci->pp.irq);
+		WRITE_ONCE(ep->hsi2_msi_irq_en, 0);
+	} else {
+		ep->hsi2_irq_storm_cnt = 0;
+		WRITE_ONCE(ep->hsi2_storm_tripped, false);
+		WRITE_ONCE(ep->hsi2_msi_irq_en, val);
+		smp_wmb();
+		exynos_pcie_writel(pci->elbi_base, val, HSI2_PCIE_IRQ2_EN);
+	}
+}
+
 static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 			    const char *buf, size_t count)
 {
@@ -1376,6 +1394,7 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 	struct dw_pcie *pci = &ep->pci;
 	struct pci_dev *rp = NULL;
 	bool rp_got = false;
+	u32 saved_irq2_en;
 	unsigned int val;
 	bool link_up;
 	int ret;
@@ -1403,11 +1422,14 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 	 * writes stall until HSI2 clocks, Gen4 PHY, PCS, and DWC soft power
 	 * reset are re-run with PERST asserted, followed by RC/RP re-init.
 	 */
+	saved_irq2_en = READ_ONCE(ep->hsi2_msi_irq_en);
 	exynos990_hsi2_log_elbi_state(ep, "relink-pre");
 	if (ep->perst)
 		gpiod_set_value_cansleep(ep->perst, 1);
 	usleep_range(18000, 20000);
 	exynos_pcie_disable_irq_pulse(ep);
+	if (ep->irq_requested)
+		synchronize_irq(pci->pp.irq);
 
 	ret = exynos990_hsi2_core_init(ep);
 	if (ret)
@@ -1417,6 +1439,9 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 	ret = dw_pcie_setup_rc(&pci->pp);
 	if (ret)
 		goto out_unlock;
+
+	if (saved_irq2_en)
+		exynos990_hsi2_set_irq2_msi_en(ep, saved_irq2_en);
 
 	rp = exynos990_hsi2_get_root_port(ep);
 	if (rp) {
@@ -1540,7 +1565,6 @@ static ssize_t irq2_msi_en_store(struct device *dev,
 				 const char *buf, size_t count)
 {
 	struct exynos_pcie *ep = dev_get_drvdata(dev);
-	struct dw_pcie *pci = &ep->pci;
 	u32 val;
 	int ret;
 
@@ -1559,18 +1583,7 @@ static ssize_t irq2_msi_en_store(struct device *dev,
 		return -EBUSY;
 	}
 
-	if (!val) {
-		exynos_pcie_writel(pci->elbi_base, 0, HSI2_PCIE_IRQ2_EN);
-		if (ep->irq_requested)
-			synchronize_irq(pci->pp.irq);
-		WRITE_ONCE(ep->hsi2_msi_irq_en, 0);
-	} else {
-		ep->hsi2_irq_storm_cnt = 0;
-		WRITE_ONCE(ep->hsi2_storm_tripped, false);
-		WRITE_ONCE(ep->hsi2_msi_irq_en, val);
-		smp_wmb();
-		exynos_pcie_writel(pci->elbi_base, val, HSI2_PCIE_IRQ2_EN);
-	}
+	exynos990_hsi2_set_irq2_msi_en(ep, val);
 	mutex_unlock(&ep->stage_lock);
 
 	dev_info(dev, "PCIe2 irq2_msi_en=0x%08x applied\n", val);
