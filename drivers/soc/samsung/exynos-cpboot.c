@@ -140,14 +140,14 @@ struct cpboot_rmem_dev {
 	unsigned int open_cnt;
 };
 
-#define CPBOOT_SBD_NUM_CH		13
+#define CPBOOT_SBD_NUM_CH		19
 #define CPBOOT_SBD_HDR_OFF		0x0800
-#define CPBOOT_SBD_RP_OFF		0x0900
-#define CPBOOT_SBD_ATTR_OFF		0x0980
-#define CPBOOT_SBD_HDR_END		(CPBOOT_SBD_HDR_OFF + 0x2000)
+#define CPBOOT_SBD_RP_OFF		0x0940
+#define CPBOOT_SBD_ATTR_OFF		0x09e0
+#define CPBOOT_SBD_HDR_END		CPBOOT_SBD_DATA_OFF
 #define CPBOOT_SBD_DATA_OFF		0x004000
 #define CPBOOT_SBD_RX_QUEUE_MAX		256
-#define CPBOOT_SBD_MIN_SHMEM_SIZE	0x200000
+#define CPBOOT_SBD_MIN_SHMEM_SIZE	0x400000
 
 struct cpboot_sbd_ch_cfg {
 	u16 ch_id;
@@ -172,6 +172,12 @@ static const struct cpboot_sbd_ch_cfg cpboot_sbd_cfgs[CPBOOT_SBD_NUM_CH] = {
 	{ .ch_id = 11,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet1" },
 	{ .ch_id = 12,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet2" },
 	{ .ch_id = 13,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet3" },
+	{ .ch_id = 14,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet4" },
+	{ .ch_id = 15,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet5" },
+	{ .ch_id = 16,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet6" },
+	{ .ch_id = 17,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet7" },
+	{ .ch_id = 33,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .dev_name = "smd4" },
+	{ .ch_id = 26,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .dev_name = "umts_ciq0" },
 };
 
 struct cpboot_sbd_pkt {
@@ -1682,7 +1688,8 @@ static void cpboot_sbd_write_tables(struct cpboot_sbd *sbd)
 {
 	unsigned int i;
 
-	cpboot_zero_io(sbd->base, CPBOOT_SBD_HDR_OFF, 0x2000);
+	cpboot_zero_io(sbd->base, CPBOOT_SBD_HDR_OFF,
+		       CPBOOT_SBD_HDR_END - CPBOOT_SBD_HDR_OFF);
 	writel(0xaa, sbd->base + 0x0000);
 	writel(1, sbd->base + CPBOOT_SBD_HDR_OFF + 0x00);
 	writel(CPBOOT_SBD_NUM_CH, sbd->base + CPBOOT_SBD_HDR_OFF + 0x04);
