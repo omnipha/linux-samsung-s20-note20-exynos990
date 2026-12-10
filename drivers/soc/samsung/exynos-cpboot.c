@@ -2950,6 +2950,18 @@ static struct platform_driver exynos_cpboot_driver = {
 	},
 };
 
+#define CPBOOT_PCI_MAX_MSI	32
+
+struct shannon_cpboot_pci;
+
+struct shannon_cpboot_msi_vec {
+	struct shannon_cpboot_pci *priv;
+	unsigned int idx;
+	int irq;
+	atomic_t count;
+	char name[28];
+};
+
 struct shannon_cpboot_pci {
 	struct pci_dev *pdev;
 	void __iomem *bar0;
@@ -2959,7 +2971,9 @@ struct shannon_cpboot_pci {
 	u32 last_val;
 	bool last_valid;
 	atomic_t msi_count;
+	int nvec;
 	int irq;
+	struct shannon_cpboot_msi_vec vecs[CPBOOT_PCI_MAX_MSI];
 	struct work_struct msi_notify_work;
 };
 
@@ -2990,13 +3004,16 @@ static void shannon_cpboot_pci_msi_notify_work(struct work_struct *work)
 
 static irqreturn_t shannon_cpboot_pci_msi_irq(int irq, void *data)
 {
-	struct shannon_cpboot_pci *priv = data;
+	struct shannon_cpboot_msi_vec *vec = data;
+	struct shannon_cpboot_pci *priv = vec->priv;
 	int count = atomic_inc_return(&priv->msi_count);
+	int vcount = atomic_inc_return(&vec->count);
 	unsigned long flags;
 
-	if (count <= 8)
-		pci_info(priv->pdev, "Shannon BOOT MSI received (irq=%d count=%d)\n",
-			 irq, count);
+	if (count <= 8 || (vec->idx > 0 && vcount == 1))
+		pci_info(priv->pdev,
+			 "Shannon BOOT MSI received (irq=%d vec=%u count=%d vcount=%d)\n",
+			 irq, vec->idx, count, vcount);
 
 	spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
 	if (cpboot_sbd_ctrl) {
@@ -3018,15 +3035,33 @@ static ssize_t msi_count_show(struct device *dev,
 			      struct device_attribute *attr, char *buf)
 {
 	struct shannon_cpboot_pci *priv = pci_get_drvdata(to_pci_dev(dev));
+	int len = 0;
+	int i;
+	bool any_vec = false;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
 	if (!priv)
 		return -ENODEV;
 
-	return sysfs_emit(buf, "msi_count=%d irq=%d bar0_len=%pa\n",
-			  atomic_read(&priv->msi_count), priv->irq,
-			  &priv->bar0_len);
+	len += sysfs_emit_at(buf, len,
+			     "msi_count=%d irq=%d bar0_len=%pa nvec=%d vecs=",
+			     atomic_read(&priv->msi_count), priv->irq,
+			     &priv->bar0_len, priv->nvec);
+	for (i = 0; i < priv->nvec; i++) {
+		int vcnt = atomic_read(&priv->vecs[i].count);
+
+		if (!vcnt)
+			continue;
+		len += sysfs_emit_at(buf, len, "%s%d:%d",
+				     any_vec ? "," : "", i, vcnt);
+		any_vec = true;
+	}
+	if (!any_vec)
+		len += sysfs_emit_at(buf, len, "none");
+	len += sysfs_emit_at(buf, len, "\n");
+
+	return len;
 }
 
 static ssize_t bar0_reg_show(struct device *dev,
@@ -3152,6 +3187,7 @@ static int shannon_cpboot_pci_probe(struct pci_dev *pdev,
 	u32 addr_lo = 0, addr_hi = 0;
 	int msi_cap;
 	int nvec;
+	int i;
 	int ret;
 
 	if (!READ_ONCE(cpboot_pci_optin))
@@ -3187,20 +3223,34 @@ static int shannon_cpboot_pci_probe(struct pci_dev *pdev,
 
 	pci_set_master(pdev);
 
-	nvec = pci_alloc_irq_vectors(pdev, 1, 1, PCI_IRQ_MSI);
+	nvec = pci_alloc_irq_vectors(pdev, 1, CPBOOT_PCI_MAX_MSI, PCI_IRQ_MSI);
 	if (nvec < 0) {
 		pci_err(pdev, "pci_alloc_irq_vectors(MSI) failed: %d\n", nvec);
 		ret = nvec;
 		goto err_unmap_bar0;
 	}
 
+	priv->nvec = nvec;
 	priv->irq = pci_irq_vector(pdev, 0);
 	INIT_WORK(&priv->msi_notify_work, shannon_cpboot_pci_msi_notify_work);
-	ret = request_irq(priv->irq, shannon_cpboot_pci_msi_irq, 0,
-			  "shannon-cpboot-pci", priv);
-	if (ret) {
-		pci_err(pdev, "request_irq(%d) failed: %d\n", priv->irq, ret);
-		goto err_free_vecs;
+	for (i = 0; i < nvec; i++) {
+		struct shannon_cpboot_msi_vec *vec = &priv->vecs[i];
+
+		vec->priv = priv;
+		vec->idx = i;
+		vec->irq = pci_irq_vector(pdev, i);
+		atomic_set(&vec->count, 0);
+		scnprintf(vec->name, sizeof(vec->name),
+			  "shannon-cpboot-pci:%d", i);
+		ret = request_irq(vec->irq, shannon_cpboot_pci_msi_irq, 0,
+				  vec->name, vec);
+		if (ret) {
+			pci_err(pdev, "request_irq(%d, vec=%d) failed: %d\n",
+				vec->irq, i, ret);
+			while (i-- > 0)
+				free_irq(priv->vecs[i].irq, &priv->vecs[i]);
+			goto err_free_vecs;
+		}
 	}
 
 	pci_set_drvdata(pdev, priv);
@@ -3256,13 +3306,16 @@ static void shannon_cpboot_pci_remove(struct pci_dev *pdev)
 	unsigned long flags;
 
 	if (priv) {
+		int i;
+
 		spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
 		if (cpboot_sbd_pci == priv)
 			cpboot_sbd_pci = NULL;
 		spin_unlock_irqrestore(&cpboot_sbd_pci_lock, flags);
 
 		pci_set_drvdata(pdev, NULL);
-		free_irq(priv->irq, priv);
+		for (i = 0; i < priv->nvec; i++)
+			free_irq(priv->vecs[i].irq, &priv->vecs[i]);
 		cancel_work_sync(&priv->msi_notify_work);
 		pci_free_irq_vectors(pdev);
 		pci_iounmap(pdev, priv->bar0);
