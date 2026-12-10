@@ -33,6 +33,7 @@
 #include <linux/skbuff.h>
 #include <linux/slab.h>
 #include <linux/spinlock.h>
+#include <linux/timekeeping.h>
 #include <linux/uaccess.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
@@ -45,6 +46,48 @@
 					 EXYNOS_S2MPU_HSI2_INDEX)
 #define EXYNOS_S2MPU_NO_ACCESS		0UL
 #define EXYNOS_S2MPU_READ_WRITE		3UL
+
+/* Stock Shannon 5123 / cpif mailbox offsets inside cp_rmem (cpboot_shmem). */
+#define CPBOOT_MBOX_AP2CP_MSG		0x0400U
+#define CPBOOT_MBOX_CP2AP_MSG		0x0404U
+#define CPBOOT_MBOX_AP2CP_STATUS	0x0408U
+#define CPBOOT_MBOX_CP2AP_STATUS	0x040cU
+#define CPBOOT_MBOX_AP2CP_KERNELTIME	0x0424U
+#define CPBOOT_MBOX_MAP_SIZE		0x0430U
+
+/* ap2cp_united_status (0x408) bitfields (from cpif DT). */
+#define CPBOOT_SBI_AP_STATUS_SHIFT	1
+#define CPBOOT_SBI_AP_STATUS_MASK	0xfU
+#define CPBOOT_SBI_PDA_ACTIVE_BIT	BIT(5)
+#define CPBOOT_SBI_LCD_STATUS_BIT	BIT(27)
+
+/* cp2ap_united_status (0x40c) bitfields (from cpif DT). */
+#define CPBOOT_SBI_CP_STATUS_SHIFT	1
+#define CPBOOT_SBI_CP_STATUS_MASK	0xfU
+#define CPBOOT_SBI_LTE_ACTIVE_SHIFT	5
+#define CPBOOT_SBI_LTE_ACTIVE_MASK	0x1U
+#define CPBOOT_SBI_CP2AP_WK_SHIFT	6
+#define CPBOOT_SBI_CP2AP_WK_MASK	0x1U
+#define CPBOOT_SBI_DS_DET_SHIFT		14
+#define CPBOOT_SBI_DS_DET_MASK		0x3U
+#define CPBOOT_SBI_CRASH_TYPE_SHIFT	23
+#define CPBOOT_SBI_CRASH_TYPE_MASK	0xfU
+#define CPBOOT_SBI_RAT_MODE_SHIFT	26
+#define CPBOOT_SBI_RAT_MODE_MASK	0x3fU
+
+/* ap2cp_kerneltime (0x424) bitfields (from cpif DT). */
+#define CPBOOT_KTIME_SEC_SHIFT		20
+#define CPBOOT_KTIME_SEC_MASK		0xfffU
+#define CPBOOT_KTIME_USEC_MASK		0xfffffU
+
+/* BAR0 + 0x60000 AP->CP doorbell bits (from cpif DT). */
+#define CPBOOT_DB_AP2CP_MSG		BIT(0)
+#define CPBOOT_DB_AP2CP_WAKEUP		BIT(1)
+#define CPBOOT_DB_AP2CP_STATUS		BIT(2)
+#define CPBOOT_DB_AP2CP_ACTIVE		BIT(3)
+#define CPBOOT_DB_AP2CP_LCD_STATUS	BIT(4)
+
+static int cpboot_sbd_ring_doorbell(u32 val);
 
 enum cpboot_gpio_id {
 	CPBOOT_CP_PWR_ON = 0,
@@ -661,6 +704,175 @@ static int cpboot_get_cp_rmem(struct device *dev, struct resource *res)
 	return 0;
 }
 
+static u32 cpboot_write_kerneltime_io(void __iomem *base)
+{
+	struct timespec64 ts;
+	u32 sec, usec, val;
+
+	ktime_get_ts64(&ts);
+	sec = (u32)ts.tv_sec & CPBOOT_KTIME_SEC_MASK;
+	usec = (u32)(ts.tv_nsec / NSEC_PER_USEC) & CPBOOT_KTIME_USEC_MASK;
+	val = (sec << CPBOOT_KTIME_SEC_SHIFT) | usec;
+	writel(val, base + CPBOOT_MBOX_AP2CP_KERNELTIME);
+	return val;
+}
+
+static ssize_t pda_active_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	int val;
+
+	mutex_lock(&ctrl->lock);
+	val = gpiod_get_value_cansleep(ctrl->gpios[CPBOOT_PDA_ACTIVE]);
+	mutex_unlock(&ctrl->lock);
+
+	return sysfs_emit(buf, "%d\n", val);
+}
+
+static ssize_t pda_active_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	struct resource res;
+	void __iomem *base;
+	unsigned int val;
+	u32 mbox_val;
+	int db_ret;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val > 1)
+		return -EINVAL;
+
+	ret = cpboot_get_cp_rmem(dev, &res);
+	if (ret)
+		return ret;
+	if (resource_size(&res) < CPBOOT_MBOX_MAP_SIZE)
+		return -EINVAL;
+
+	mutex_lock(&ctrl->lock);
+	if (!ctrl->power_state) {
+		mutex_unlock(&ctrl->lock);
+		return -EBUSY;
+	}
+
+	ret = cpboot_ensure_active_pinctrl(ctrl);
+	if (ret) {
+		mutex_unlock(&ctrl->lock);
+		return ret;
+	}
+
+	ret = gpiod_direction_output(ctrl->gpios[CPBOOT_PDA_ACTIVE], val);
+	if (ret) {
+		mutex_unlock(&ctrl->lock);
+		return ret;
+	}
+
+	base = ioremap_wc(res.start, CPBOOT_MBOX_MAP_SIZE);
+	if (!base) {
+		mutex_unlock(&ctrl->lock);
+		return -ENOMEM;
+	}
+
+	rmb();
+	mbox_val = readl(base + CPBOOT_MBOX_AP2CP_STATUS);
+	if (val)
+		mbox_val |= CPBOOT_SBI_PDA_ACTIVE_BIT;
+	else
+		mbox_val &= ~CPBOOT_SBI_PDA_ACTIVE_BIT;
+	writel(mbox_val, base + CPBOOT_MBOX_AP2CP_STATUS);
+	wmb();
+	iounmap(base);
+
+	db_ret = cpboot_sbd_ring_doorbell(CPBOOT_DB_AP2CP_ACTIVE);
+	dev_info(ctrl->dev,
+		 "pda_active=%u applied (ap2cp_status=%#010x db=%d phone_active=%d cp2ap_wake=%d)\n",
+		 val, mbox_val, db_ret,
+		 gpiod_get_value_cansleep(ctrl->gpios[CPBOOT_PHONE_ACTIVE]),
+		 gpiod_get_value_cansleep(ctrl->gpios[CPBOOT_CP2AP_WAKE]));
+	mutex_unlock(&ctrl->lock);
+
+	return count;
+}
+
+static ssize_t cp_mbox_show(struct device *dev, struct device_attribute *attr,
+			    char *buf)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	struct resource res;
+	void __iomem *base;
+	u32 ap2cp_msg, cp2ap_msg, ap2cp_status, cp2ap_status, ap2cp_ktime;
+	unsigned int ap_status, pda_active, lcd_status;
+	unsigned int cp_status, lte_active, cp2ap_wk, ds_det, crash_type, rat_mode;
+	unsigned int kt_sec, kt_usec;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = cpboot_get_cp_rmem(dev, &res);
+	if (ret)
+		return ret;
+	if (resource_size(&res) < CPBOOT_MBOX_MAP_SIZE)
+		return -EINVAL;
+
+	mutex_lock(&ctrl->lock);
+	base = ioremap_wc(res.start, CPBOOT_MBOX_MAP_SIZE);
+	if (!base) {
+		mutex_unlock(&ctrl->lock);
+		return -ENOMEM;
+	}
+
+	rmb();
+	ap2cp_msg = readl(base + CPBOOT_MBOX_AP2CP_MSG);
+	cp2ap_msg = readl(base + CPBOOT_MBOX_CP2AP_MSG);
+	ap2cp_status = readl(base + CPBOOT_MBOX_AP2CP_STATUS);
+	cp2ap_status = readl(base + CPBOOT_MBOX_CP2AP_STATUS);
+	ap2cp_ktime = readl(base + CPBOOT_MBOX_AP2CP_KERNELTIME);
+	iounmap(base);
+	mutex_unlock(&ctrl->lock);
+
+	ap_status = (ap2cp_status >> CPBOOT_SBI_AP_STATUS_SHIFT) &
+		    CPBOOT_SBI_AP_STATUS_MASK;
+	pda_active = (ap2cp_status & CPBOOT_SBI_PDA_ACTIVE_BIT) ? 1U : 0U;
+	lcd_status = (ap2cp_status & CPBOOT_SBI_LCD_STATUS_BIT) ? 1U : 0U;
+
+	cp_status = (cp2ap_status >> CPBOOT_SBI_CP_STATUS_SHIFT) &
+		    CPBOOT_SBI_CP_STATUS_MASK;
+	lte_active = (cp2ap_status >> CPBOOT_SBI_LTE_ACTIVE_SHIFT) &
+		     CPBOOT_SBI_LTE_ACTIVE_MASK;
+	cp2ap_wk = (cp2ap_status >> CPBOOT_SBI_CP2AP_WK_SHIFT) &
+		   CPBOOT_SBI_CP2AP_WK_MASK;
+	ds_det = (cp2ap_status >> CPBOOT_SBI_DS_DET_SHIFT) &
+		 CPBOOT_SBI_DS_DET_MASK;
+	crash_type = (cp2ap_status >> CPBOOT_SBI_CRASH_TYPE_SHIFT) &
+		     CPBOOT_SBI_CRASH_TYPE_MASK;
+	rat_mode = (cp2ap_status >> CPBOOT_SBI_RAT_MODE_SHIFT) &
+		   CPBOOT_SBI_RAT_MODE_MASK;
+
+	kt_sec = (ap2cp_ktime >> CPBOOT_KTIME_SEC_SHIFT) & CPBOOT_KTIME_SEC_MASK;
+	kt_usec = ap2cp_ktime & CPBOOT_KTIME_USEC_MASK;
+
+	return sysfs_emit(buf,
+			 "raw ap2cp_msg=%#010x cp2ap_msg=%#010x ap2cp_status=%#010x cp2ap_status=%#010x ap2cp_kerneltime=%#010x\n"
+			 "ap ap_status=%u pda_active=%u lcd_status=%u\n"
+			 "cp cp_status=%u lte_active=%u cp2ap_wakelock=%u ds_det=%u crash_type=%u rat_mode=%u\n"
+			 "ktime sec=%u usec=%u\n",
+			 ap2cp_msg, cp2ap_msg, ap2cp_status, cp2ap_status,
+			 ap2cp_ktime,
+			 ap_status, pda_active, lcd_status,
+			 cp_status, lte_active, cp2ap_wk, ds_det, crash_type,
+			 rat_mode,
+			 kt_sec, kt_usec);
+}
+
 static void cpboot_zero_io(void __iomem *base, size_t off, size_t len)
 {
 	size_t i;
@@ -1265,8 +1477,6 @@ static void cpboot_sbd_write_tables(struct cpboot_sbd *sbd)
 	wmb();
 }
 
-static int cpboot_sbd_ring_doorbell(u32 val);
-
 static void cpboot_sbd_rx_netdev(struct cpboot_sbd_ch *ch, u32 dl_data_off,
 				 u16 cur, u16 pkt_len)
 {
@@ -1476,10 +1686,11 @@ static int cpboot_sbd_tx_locked(struct cpboot_sbd_ch *ch, const void *data,
 	wmb();
 	writew(next_head, sbd->base + cpboot_sbd_rp_off(1, ch->idx));
 	ch->ul_head_shadow = next_head;
-	writel(0x80, sbd->base + 0x400);
+	cpboot_write_kerneltime_io(sbd->base);
+	writel(0x80, sbd->base + CPBOOT_MBOX_AP2CP_MSG);
 	wmb();
 
-	ret = cpboot_sbd_ring_doorbell(0x1);
+	ret = cpboot_sbd_ring_doorbell(CPBOOT_DB_AP2CP_MSG);
 	if (!ret)
 		ch->tx_frames++;
 	if (ring_full)
@@ -2022,6 +2233,8 @@ static ssize_t cp_events_show(struct device *dev,
 static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(cp_power, 0600, cp_power_show, cp_power_store);
 static DEVICE_ATTR(ap2cp_wake, 0600, ap2cp_wake_show, ap2cp_wake_store);
+static DEVICE_ATTR(pda_active, 0600, pda_active_show, pda_active_store);
+static DEVICE_ATTR(cp_mbox, 0400, cp_mbox_show, NULL);
 static DEVICE_ATTR(cp_events, 0400, cp_events_show, NULL);
 static DEVICE_ATTR(shmem_dump, 0400, shmem_dump_show, NULL);
 static DEVICE_ATTR(shmem_boot_prep, 0200, NULL, shmem_boot_prep_store);
@@ -2036,6 +2249,8 @@ static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_status.attr,
 	&dev_attr_cp_power.attr,
 	&dev_attr_ap2cp_wake.attr,
+	&dev_attr_pda_active.attr,
+	&dev_attr_cp_mbox.attr,
 	&dev_attr_cp_events.attr,
 	&dev_attr_shmem_dump.attr,
 	&dev_attr_shmem_boot_prep.attr,
