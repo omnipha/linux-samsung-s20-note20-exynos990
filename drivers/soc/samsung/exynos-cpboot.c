@@ -61,6 +61,8 @@
 #define CPBOOT_SBI_PDA_ACTIVE_BIT	BIT(5)
 #define CPBOOT_SBI_AP_DS_DET_SHIFT	14
 #define CPBOOT_SBI_AP_DS_DET_MASK	0x3U
+#define CPBOOT_SBI_AP_UART_NOTI_SHIFT	16
+#define CPBOOT_SBI_AP_UART_NOTI_MASK	0x1U
 #define CPBOOT_SBI_LCD_STATUS_SHIFT	27
 #define CPBOOT_SBI_LCD_STATUS_MASK	0x1U
 #define CPBOOT_SBI_LCD_STATUS_BIT	BIT(CPBOOT_SBI_LCD_STATUS_SHIFT)
@@ -90,6 +92,7 @@
 #define CPBOOT_DB_AP2CP_STATUS		BIT(2)
 #define CPBOOT_DB_AP2CP_ACTIVE		BIT(3)
 #define CPBOOT_DB_AP2CP_LCD_STATUS	BIT(4)
+#define CPBOOT_DB_AP2CP_UART_NOTI	BIT(15)
 
 static int cpboot_sbd_ring_doorbell(u32 val);
 
@@ -1023,6 +1026,24 @@ static ssize_t ds_det_store(struct device *dev,
 					 CPBOOT_DB_AP2CP_STATUS, "ds_det");
 }
 
+static ssize_t uart_noti_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	return cpboot_mbox_read_field(dev, CPBOOT_SBI_AP_UART_NOTI_SHIFT,
+				      CPBOOT_SBI_AP_UART_NOTI_MASK, buf);
+}
+
+static ssize_t uart_noti_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	return cpboot_mbox_update_status(dev, buf, count, 10,
+					 CPBOOT_SBI_AP_UART_NOTI_SHIFT,
+					 CPBOOT_SBI_AP_UART_NOTI_MASK,
+					 CPBOOT_DB_AP2CP_UART_NOTI,
+					 "uart_noti");
+}
+
 static ssize_t ap2cp_msg_show(struct device *dev,
 			      struct device_attribute *attr, char *buf)
 {
@@ -1086,7 +1107,7 @@ static ssize_t cp_mbox_show(struct device *dev, struct device_attribute *attr,
 	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
 	void __iomem *base;
 	u32 ap2cp_msg, cp2ap_msg, ap2cp_status, cp2ap_status, ap2cp_ktime;
-	unsigned int ap_status, pda_active, ap_ds_det, lcd_status;
+	unsigned int ap_status, pda_active, ap_ds_det, ap_uart_noti, lcd_status;
 	unsigned int cp_status, lte_active, cp2ap_wk, ds_det, crash_type, rat_mode;
 	unsigned int kt_sec, kt_usec;
 	int ret;
@@ -1115,6 +1136,8 @@ static ssize_t cp_mbox_show(struct device *dev, struct device_attribute *attr,
 	pda_active = (ap2cp_status & CPBOOT_SBI_PDA_ACTIVE_BIT) ? 1U : 0U;
 	ap_ds_det = (ap2cp_status >> CPBOOT_SBI_AP_DS_DET_SHIFT) &
 		    CPBOOT_SBI_AP_DS_DET_MASK;
+	ap_uart_noti = (ap2cp_status >> CPBOOT_SBI_AP_UART_NOTI_SHIFT) &
+		       CPBOOT_SBI_AP_UART_NOTI_MASK;
 	lcd_status = (ap2cp_status & CPBOOT_SBI_LCD_STATUS_BIT) ? 1U : 0U;
 
 	cp_status = (cp2ap_status >> CPBOOT_SBI_CP_STATUS_SHIFT) &
@@ -1135,12 +1158,13 @@ static ssize_t cp_mbox_show(struct device *dev, struct device_attribute *attr,
 
 	return sysfs_emit(buf,
 			 "raw ap2cp_msg=%#010x cp2ap_msg=%#010x ap2cp_status=%#010x cp2ap_status=%#010x ap2cp_kerneltime=%#010x\n"
-			 "ap ap_status=%u pda_active=%u ap_ds_det=%u lcd_status=%u\n"
+			 "ap ap_status=%u pda_active=%u ap_ds_det=%u ap_uart_noti=%u lcd_status=%u\n"
 			 "cp cp_status=%u lte_active=%u cp2ap_wakelock=%u ds_det=%u crash_type=%u rat_mode=%u\n"
 			 "ktime sec=%u usec=%u\n",
 			 ap2cp_msg, cp2ap_msg, ap2cp_status, cp2ap_status,
 			 ap2cp_ktime,
-			 ap_status, pda_active, ap_ds_det, lcd_status,
+			 ap_status, pda_active, ap_ds_det, ap_uart_noti,
+			 lcd_status,
 			 cp_status, lte_active, cp2ap_wk, ds_det, crash_type,
 			 rat_mode,
 			 kt_sec, kt_usec);
@@ -2511,6 +2535,7 @@ static DEVICE_ATTR(pda_active, 0600, pda_active_show, pda_active_store);
 static DEVICE_ATTR(ap_status, 0600, ap_status_show, ap_status_store);
 static DEVICE_ATTR(lcd_status, 0600, lcd_status_show, lcd_status_store);
 static DEVICE_ATTR(ds_det, 0600, ds_det_show, ds_det_store);
+static DEVICE_ATTR(uart_noti, 0600, uart_noti_show, uart_noti_store);
 static DEVICE_ATTR(ap2cp_msg, 0600, ap2cp_msg_show, ap2cp_msg_store);
 static DEVICE_ATTR(cp_mbox, 0400, cp_mbox_show, NULL);
 static DEVICE_ATTR(cp_events, 0400, cp_events_show, NULL);
@@ -2531,6 +2556,7 @@ static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_ap_status.attr,
 	&dev_attr_lcd_status.attr,
 	&dev_attr_ds_det.attr,
+	&dev_attr_uart_noti.attr,
 	&dev_attr_ap2cp_msg.attr,
 	&dev_attr_cp_mbox.attr,
 	&dev_attr_cp_events.attr,
