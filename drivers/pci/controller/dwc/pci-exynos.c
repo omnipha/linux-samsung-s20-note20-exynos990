@@ -1332,7 +1332,7 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 	ret = kstrtouint(buf, 10, &val);
 	if (ret)
 		return ret;
-	if (val != 1)
+	if (val > 2)
 		return -EINVAL;
 
 	mutex_lock(&ep->stage_lock);
@@ -1341,12 +1341,21 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 		return -EBUSY;
 	}
 
-	/*
-	 * Assert PERST and disable LTSSM before restarting link training so an
-	 * endpoint booted after stage 4 sees a clean reset/LTSSM handshake.
-	 */
-	exynos_pcie_stop_link(pci);
-	usleep_range(18000, 20000);
+	if (val == 0) {
+		exynos_pcie_stop_link(pci);
+		exynos990_pcie_log_stage(ep, ep->stage, "relink: link stopped");
+		mutex_unlock(&ep->stage_lock);
+		return count;
+	}
+
+	if (val == 1) {
+		/*
+		 * Assert PERST and disable LTSSM before restarting link training so an
+		 * endpoint booted after stage 4 sees a clean reset/LTSSM handshake.
+		 */
+		exynos_pcie_stop_link(pci);
+		usleep_range(18000, 20000);
+	}
 
 	ret = exynos_pcie_start_link(pci);
 	if (ret) {
