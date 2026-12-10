@@ -246,6 +246,26 @@ struct cpboot_pktproc {
 					 CPBOOT_PKTPROC_NUM_DESC * \
 					 CPBOOT_PKTPROC_DESC_SIZE)
 
+#define CPBOOT_EVENT_IRQ_LIMIT		2048U
+
+enum cpboot_event_irq_id {
+	CPBOOT_EVT_PHONE_ACTIVE = 0,
+	CPBOOT_EVT_CP2AP_WAKE,
+	CPBOOT_NUM_EVT_IRQS,
+};
+
+struct cpboot_event_irq {
+	struct exynos_cpboot_ctrl *ctrl;
+	unsigned int gpio_idx;
+	const char *name;
+	int irq;
+	bool requested;
+	atomic_t total;
+	atomic_t rise;
+	atomic_t fall;
+	atomic_t storm_disabled;
+};
+
 struct exynos_cpboot_ctrl {
 	struct device *dev;
 	struct gpio_desc *gpios[CPBOOT_NUM_GPIOS];
@@ -260,6 +280,8 @@ struct exynos_cpboot_ctrl {
 	struct cpboot_pktproc pktproc;
 	wait_queue_head_t msi_wq;
 	atomic64_t msi_seq;
+	struct cpboot_event_irq evt_irqs[CPBOOT_NUM_EVT_IRQS];
+	struct work_struct evt_notify_work;
 };
 
 static bool cpboot_pci_optin;
@@ -300,26 +322,126 @@ static void cpboot_poll_cp2ap(struct exynos_cpboot_ctrl *ctrl)
 		 ps_hold, phone_active, cp2ap_wake);
 }
 
+static void cpboot_evt_notify_work(struct work_struct *work)
+{
+	struct exynos_cpboot_ctrl *ctrl =
+		container_of(work, struct exynos_cpboot_ctrl, evt_notify_work);
+
+	sysfs_notify(&ctrl->dev->kobj, NULL, "cp_events");
+}
+
+static irqreturn_t cpboot_event_irq_thread(int irq, void *data)
+{
+	struct cpboot_event_irq *eirq = data;
+	struct exynos_cpboot_ctrl *ctrl = eirq->ctrl;
+	int total = atomic_inc_return(&eirq->total);
+	int val = gpiod_get_value_cansleep(ctrl->gpios[eirq->gpio_idx]);
+
+	if (val > 0)
+		atomic_inc(&eirq->rise);
+	else if (val == 0)
+		atomic_inc(&eirq->fall);
+
+	if (total > CPBOOT_EVENT_IRQ_LIMIT) {
+		if (!atomic_xchg(&eirq->storm_disabled, 1)) {
+			disable_irq_nosync(irq);
+			dev_warn(ctrl->dev,
+				 "%s IRQ %d storm guard tripped at %d edges\n",
+				 eirq->name, irq, total);
+		}
+	} else if (total <= 8) {
+		dev_info(ctrl->dev, "%s IRQ %d edge val=%d total=%d\n",
+			 eirq->name, irq, val, total);
+	} else if (eirq->gpio_idx == CPBOOT_PHONE_ACTIVE && val == 0 &&
+		   READ_ONCE(ctrl->power_state)) {
+		dev_warn_ratelimited(ctrl->dev,
+				     "phone_active dropped while power_state=1 (total=%d)\n",
+				     total);
+	}
+
+	schedule_work(&ctrl->evt_notify_work);
+	return IRQ_HANDLED;
+}
+
+static void cpboot_request_event_irqs(struct exynos_cpboot_ctrl *ctrl)
+{
+	unsigned int i;
+
+	for (i = 0; i < CPBOOT_NUM_EVT_IRQS; i++) {
+		struct cpboot_event_irq *eirq = &ctrl->evt_irqs[i];
+		int irq, ret;
+
+		if (eirq->requested)
+			continue;
+
+		atomic_set(&eirq->total, 0);
+		atomic_set(&eirq->rise, 0);
+		atomic_set(&eirq->fall, 0);
+		atomic_set(&eirq->storm_disabled, 0);
+
+		irq = gpiod_to_irq(ctrl->gpios[eirq->gpio_idx]);
+		if (irq <= 0) {
+			dev_warn(ctrl->dev, "%s gpiod_to_irq failed: %d\n",
+				 eirq->name, irq);
+			continue;
+		}
+
+		ret = request_threaded_irq(irq, NULL, cpboot_event_irq_thread,
+					   IRQF_TRIGGER_RISING |
+					   IRQF_TRIGGER_FALLING |
+					   IRQF_ONESHOT,
+					   eirq->name, eirq);
+		if (ret) {
+			dev_warn(ctrl->dev, "failed to request %s IRQ %d: %d\n",
+				 eirq->name, irq, ret);
+			continue;
+		}
+
+		eirq->irq = irq;
+		eirq->requested = true;
+	}
+}
+
+static void cpboot_free_event_irqs(struct exynos_cpboot_ctrl *ctrl)
+{
+	unsigned int i;
+
+	for (i = 0; i < CPBOOT_NUM_EVT_IRQS; i++) {
+		struct cpboot_event_irq *eirq = &ctrl->evt_irqs[i];
+
+		if (!eirq->requested)
+			continue;
+
+		free_irq(eirq->irq, eirq);
+		eirq->requested = false;
+		eirq->irq = 0;
+	}
+	cancel_work_sync(&ctrl->evt_notify_work);
+}
+
 static int cpboot_power_off(struct exynos_cpboot_ctrl *ctrl)
 {
 	int ret;
 
+	WRITE_ONCE(ctrl->power_state, 0);
+
 	ret = gpiod_direction_output(ctrl->gpios[CPBOOT_NRESET_N], 0);
 	if (ret)
-		return ret;
+		goto out_free;
 	ret = gpiod_direction_output(ctrl->gpios[CPBOOT_CP_PWR_ON], 0);
 	if (ret)
-		return ret;
+		goto out_free;
 	ret = gpiod_direction_output(ctrl->gpios[CPBOOT_PDA_ACTIVE], 0);
 	if (ret)
-		return ret;
+		goto out_free;
 	ret = gpiod_direction_output(ctrl->gpios[CPBOOT_AP2CP_WAKE], 0);
 	if (ret)
-		return ret;
+		goto out_free;
 
-	ctrl->power_state = 0;
 	dev_info(ctrl->dev, "CP powered off (nreset_n=0 cp_pwr_on=0 pda_active=0)\n");
-	return 0;
+out_free:
+	cpboot_free_event_irqs(ctrl);
+	return ret;
 }
 
 static int cpboot_ensure_active_pinctrl(struct exynos_cpboot_ctrl *ctrl)
@@ -349,32 +471,38 @@ static int cpboot_power_on(struct exynos_cpboot_ctrl *ctrl)
 	if (ret)
 		return ret;
 
+	cpboot_request_event_irqs(ctrl);
+
 	ret = gpiod_direction_output(ctrl->gpios[CPBOOT_PDA_ACTIVE], 1);
 	if (ret)
-		return ret;
+		goto err_free_irqs;
 	ret = gpiod_direction_output(ctrl->gpios[CPBOOT_AP2CP_WAKE], 0);
 	if (ret)
-		return ret;
+		goto err_free_irqs;
 	ret = gpiod_direction_output(ctrl->gpios[CPBOOT_NRESET_N], 0);
 	if (ret)
-		return ret;
+		goto err_free_irqs;
 
 	msleep(10);
 
 	ret = gpiod_direction_output(ctrl->gpios[CPBOOT_CP_PWR_ON], 1);
 	if (ret)
-		return ret;
+		goto err_free_irqs;
 
 	msleep(50);
 
 	ret = gpiod_direction_output(ctrl->gpios[CPBOOT_NRESET_N], 1);
 	if (ret)
-		return ret;
+		goto err_free_irqs;
 
-	ctrl->power_state = 1;
+	WRITE_ONCE(ctrl->power_state, 1);
 	dev_info(ctrl->dev, "CP power-on sequence applied (cp_pwr_on=1 nreset_n=1 pda_active=1)\n");
 	cpboot_poll_cp2ap(ctrl);
 	return 0;
+
+err_free_irqs:
+	cpboot_free_event_irqs(ctrl);
+	return ret;
 }
 
 static int cpboot_reset_pulse(struct exynos_cpboot_ctrl *ctrl)
@@ -1858,9 +1986,43 @@ static ssize_t pktproc_status_show(struct device *dev,
 			 fore, rear, rx_pkts, rx_drops);
 }
 
+static ssize_t cp_events_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	struct cpboot_event_irq *pa = &ctrl->evt_irqs[CPBOOT_EVT_PHONE_ACTIVE];
+	struct cpboot_event_irq *cw = &ctrl->evt_irqs[CPBOOT_EVT_CP2AP_WAKE];
+	bool active;
+	int pa_irq, cw_irq;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	mutex_lock(&ctrl->lock);
+	active = pa->requested || cw->requested;
+	pa_irq = pa->irq;
+	cw_irq = cw->irq;
+	mutex_unlock(&ctrl->lock);
+
+	return sysfs_emit(buf,
+			  "irqs_active=%u phone_active_irq=%d phone_active_total=%d phone_active_rise=%d phone_active_fall=%d phone_active_storm=%d cp2ap_wake_irq=%d cp2ap_wake_total=%d cp2ap_wake_rise=%d cp2ap_wake_fall=%d cp2ap_wake_storm=%d\n",
+			  active ? 1U : 0U,
+			  pa_irq,
+			  atomic_read(&pa->total),
+			  atomic_read(&pa->rise),
+			  atomic_read(&pa->fall),
+			  atomic_read(&pa->storm_disabled),
+			  cw_irq,
+			  atomic_read(&cw->total),
+			  atomic_read(&cw->rise),
+			  atomic_read(&cw->fall),
+			  atomic_read(&cw->storm_disabled));
+}
+
 static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(cp_power, 0600, cp_power_show, cp_power_store);
 static DEVICE_ATTR(ap2cp_wake, 0600, ap2cp_wake_show, ap2cp_wake_store);
+static DEVICE_ATTR(cp_events, 0400, cp_events_show, NULL);
 static DEVICE_ATTR(shmem_dump, 0400, shmem_dump_show, NULL);
 static DEVICE_ATTR(shmem_boot_prep, 0200, NULL, shmem_boot_prep_store);
 static DEVICE_ATTR(pci_optin, 0600, pci_optin_show, pci_optin_store);
@@ -1874,6 +2036,7 @@ static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_status.attr,
 	&dev_attr_cp_power.attr,
 	&dev_attr_ap2cp_wake.attr,
+	&dev_attr_cp_events.attr,
 	&dev_attr_shmem_dump.attr,
 	&dev_attr_shmem_boot_prep.attr,
 	&dev_attr_pci_optin.attr,
@@ -2180,6 +2343,13 @@ static int exynos_cpboot_probe(struct platform_device *pdev)
 	INIT_WORK(&ctrl->pktproc.rx_work, cpboot_pktproc_rx_work);
 	init_waitqueue_head(&ctrl->msi_wq);
 	atomic64_set(&ctrl->msi_seq, 0);
+	INIT_WORK(&ctrl->evt_notify_work, cpboot_evt_notify_work);
+	ctrl->evt_irqs[CPBOOT_EVT_PHONE_ACTIVE].ctrl = ctrl;
+	ctrl->evt_irqs[CPBOOT_EVT_PHONE_ACTIVE].gpio_idx = CPBOOT_PHONE_ACTIVE;
+	ctrl->evt_irqs[CPBOOT_EVT_PHONE_ACTIVE].name = "cpboot-phone-active";
+	ctrl->evt_irqs[CPBOOT_EVT_CP2AP_WAKE].ctrl = ctrl;
+	ctrl->evt_irqs[CPBOOT_EVT_CP2AP_WAKE].gpio_idx = CPBOOT_CP2AP_WAKE;
+	ctrl->evt_irqs[CPBOOT_EVT_CP2AP_WAKE].name = "cpboot-cp2ap-wake";
 	cpboot_sbd_init_chans(ctrl);
 
 	spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
@@ -2229,6 +2399,7 @@ static void exynos_cpboot_remove(struct platform_device *pdev)
 	}
 
 	mutex_lock(&ctrl->lock);
+	cpboot_free_event_irqs(ctrl);
 	for (i = 0; i < CPBOOT_NUM_RMEM; i++) {
 		if (ctrl->rmem[i].base) {
 			iounmap(ctrl->rmem[i].base);
