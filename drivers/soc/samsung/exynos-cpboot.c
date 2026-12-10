@@ -59,7 +59,11 @@
 #define CPBOOT_SBI_AP_STATUS_SHIFT	1
 #define CPBOOT_SBI_AP_STATUS_MASK	0xfU
 #define CPBOOT_SBI_PDA_ACTIVE_BIT	BIT(5)
-#define CPBOOT_SBI_LCD_STATUS_BIT	BIT(27)
+#define CPBOOT_SBI_AP_DS_DET_SHIFT	14
+#define CPBOOT_SBI_AP_DS_DET_MASK	0x3U
+#define CPBOOT_SBI_LCD_STATUS_SHIFT	27
+#define CPBOOT_SBI_LCD_STATUS_MASK	0x1U
+#define CPBOOT_SBI_LCD_STATUS_BIT	BIT(CPBOOT_SBI_LCD_STATUS_SHIFT)
 
 /* cp2ap_united_status (0x40c) bitfields (from cpif DT). */
 #define CPBOOT_SBI_CP_STATUS_SHIFT	1
@@ -916,8 +920,8 @@ static ssize_t pda_active_store(struct device *dev,
 	return count;
 }
 
-static ssize_t ap_status_show(struct device *dev,
-			      struct device_attribute *attr, char *buf)
+static ssize_t cpboot_mbox_read_field(struct device *dev, u32 shift, u32 mask,
+				      char *buf)
 {
 	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
 	u32 val = 0;
@@ -930,98 +934,93 @@ static ssize_t ap_status_show(struct device *dev,
 	if (ret)
 		return ret;
 
-	return sysfs_emit(buf, "%u\n",
-			  (val >> CPBOOT_SBI_AP_STATUS_SHIFT) &
-			  CPBOOT_SBI_AP_STATUS_MASK);
+	return sysfs_emit(buf, "%u\n", (val >> shift) & mask);
+}
+
+static ssize_t cpboot_mbox_update_status(struct device *dev, const char *buf,
+					 size_t count, int base, u32 shift,
+					 u32 mask, u32 doorbell,
+					 const char *name)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	unsigned int val;
+	u32 mbox_val = 0;
+	int db_ret;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, base, &val);
+	if (ret)
+		return ret;
+	if (val > mask)
+		return -EINVAL;
+
+	mutex_lock(&ctrl->lock);
+	db_ret = cpboot_mbox_rmw_status_locked(ctrl, mask << shift,
+					       val << shift, doorbell,
+					       &mbox_val);
+	mutex_unlock(&ctrl->lock);
+
+	if (db_ret && db_ret != -ENODEV)
+		return db_ret;
+
+	dev_info(ctrl->dev, "%s=%u applied (ap2cp_status=%#010x db=%d)\n",
+		 name, val, mbox_val, db_ret);
+	return count;
+}
+
+static ssize_t ap_status_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	return cpboot_mbox_read_field(dev, CPBOOT_SBI_AP_STATUS_SHIFT,
+				      CPBOOT_SBI_AP_STATUS_MASK, buf);
 }
 
 static ssize_t ap_status_store(struct device *dev,
 			       struct device_attribute *attr,
 			       const char *buf, size_t count)
 {
-	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
-	unsigned int val;
-	u32 mbox_val = 0;
-	int db_ret;
-	int ret;
-
-	if (!capable(CAP_SYS_ADMIN))
-		return -EPERM;
-
-	ret = kstrtouint(buf, 0, &val);
-	if (ret)
-		return ret;
-	if (val > CPBOOT_SBI_AP_STATUS_MASK)
-		return -EINVAL;
-
-	mutex_lock(&ctrl->lock);
-	db_ret = cpboot_mbox_rmw_status_locked(ctrl,
-					       CPBOOT_SBI_AP_STATUS_MASK <<
-					       CPBOOT_SBI_AP_STATUS_SHIFT,
-					       val << CPBOOT_SBI_AP_STATUS_SHIFT,
-					       CPBOOT_DB_AP2CP_STATUS,
-					       &mbox_val);
-	mutex_unlock(&ctrl->lock);
-
-	if (db_ret && db_ret != -ENODEV)
-		return db_ret;
-
-	dev_info(ctrl->dev, "ap_status=%u applied (ap2cp_status=%#010x db=%d)\n",
-		 val, mbox_val, db_ret);
-	return count;
+	return cpboot_mbox_update_status(dev, buf, count, 0,
+					 CPBOOT_SBI_AP_STATUS_SHIFT,
+					 CPBOOT_SBI_AP_STATUS_MASK,
+					 CPBOOT_DB_AP2CP_STATUS, "ap_status");
 }
 
 static ssize_t lcd_status_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
-	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
-	u32 val = 0;
-	int ret;
-
-	if (!capable(CAP_SYS_ADMIN))
-		return -EPERM;
-
-	ret = cpboot_mbox_read_u32(ctrl, CPBOOT_MBOX_AP2CP_STATUS, &val);
-	if (ret)
-		return ret;
-
-	return sysfs_emit(buf, "%u\n",
-			  (val & CPBOOT_SBI_LCD_STATUS_BIT) ? 1U : 0U);
+	return cpboot_mbox_read_field(dev, CPBOOT_SBI_LCD_STATUS_SHIFT,
+				      CPBOOT_SBI_LCD_STATUS_MASK, buf);
 }
 
 static ssize_t lcd_status_store(struct device *dev,
 				struct device_attribute *attr,
 				const char *buf, size_t count)
 {
-	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
-	unsigned int val;
-	u32 mbox_val = 0;
-	int db_ret;
-	int ret;
+	return cpboot_mbox_update_status(dev, buf, count, 10,
+					 CPBOOT_SBI_LCD_STATUS_SHIFT,
+					 CPBOOT_SBI_LCD_STATUS_MASK,
+					 CPBOOT_DB_AP2CP_LCD_STATUS,
+					 "lcd_status");
+}
 
-	if (!capable(CAP_SYS_ADMIN))
-		return -EPERM;
+static ssize_t ds_det_show(struct device *dev,
+			   struct device_attribute *attr, char *buf)
+{
+	return cpboot_mbox_read_field(dev, CPBOOT_SBI_AP_DS_DET_SHIFT,
+				      CPBOOT_SBI_AP_DS_DET_MASK, buf);
+}
 
-	ret = kstrtouint(buf, 10, &val);
-	if (ret)
-		return ret;
-	if (val > 1)
-		return -EINVAL;
-
-	mutex_lock(&ctrl->lock);
-	db_ret = cpboot_mbox_rmw_status_locked(ctrl,
-					       CPBOOT_SBI_LCD_STATUS_BIT,
-					       val ? CPBOOT_SBI_LCD_STATUS_BIT : 0,
-					       CPBOOT_DB_AP2CP_LCD_STATUS,
-					       &mbox_val);
-	mutex_unlock(&ctrl->lock);
-
-	if (db_ret && db_ret != -ENODEV)
-		return db_ret;
-
-	dev_info(ctrl->dev, "lcd_status=%u applied (ap2cp_status=%#010x db=%d)\n",
-		 val, mbox_val, db_ret);
-	return count;
+static ssize_t ds_det_store(struct device *dev,
+			    struct device_attribute *attr,
+			    const char *buf, size_t count)
+{
+	return cpboot_mbox_update_status(dev, buf, count, 0,
+					 CPBOOT_SBI_AP_DS_DET_SHIFT,
+					 CPBOOT_SBI_AP_DS_DET_MASK,
+					 CPBOOT_DB_AP2CP_STATUS, "ds_det");
 }
 
 static ssize_t ap2cp_msg_show(struct device *dev,
@@ -1087,7 +1086,7 @@ static ssize_t cp_mbox_show(struct device *dev, struct device_attribute *attr,
 	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
 	void __iomem *base;
 	u32 ap2cp_msg, cp2ap_msg, ap2cp_status, cp2ap_status, ap2cp_ktime;
-	unsigned int ap_status, pda_active, lcd_status;
+	unsigned int ap_status, pda_active, ap_ds_det, lcd_status;
 	unsigned int cp_status, lte_active, cp2ap_wk, ds_det, crash_type, rat_mode;
 	unsigned int kt_sec, kt_usec;
 	int ret;
@@ -1114,6 +1113,8 @@ static ssize_t cp_mbox_show(struct device *dev, struct device_attribute *attr,
 	ap_status = (ap2cp_status >> CPBOOT_SBI_AP_STATUS_SHIFT) &
 		    CPBOOT_SBI_AP_STATUS_MASK;
 	pda_active = (ap2cp_status & CPBOOT_SBI_PDA_ACTIVE_BIT) ? 1U : 0U;
+	ap_ds_det = (ap2cp_status >> CPBOOT_SBI_AP_DS_DET_SHIFT) &
+		    CPBOOT_SBI_AP_DS_DET_MASK;
 	lcd_status = (ap2cp_status & CPBOOT_SBI_LCD_STATUS_BIT) ? 1U : 0U;
 
 	cp_status = (cp2ap_status >> CPBOOT_SBI_CP_STATUS_SHIFT) &
@@ -1134,12 +1135,12 @@ static ssize_t cp_mbox_show(struct device *dev, struct device_attribute *attr,
 
 	return sysfs_emit(buf,
 			 "raw ap2cp_msg=%#010x cp2ap_msg=%#010x ap2cp_status=%#010x cp2ap_status=%#010x ap2cp_kerneltime=%#010x\n"
-			 "ap ap_status=%u pda_active=%u lcd_status=%u\n"
+			 "ap ap_status=%u pda_active=%u ap_ds_det=%u lcd_status=%u\n"
 			 "cp cp_status=%u lte_active=%u cp2ap_wakelock=%u ds_det=%u crash_type=%u rat_mode=%u\n"
 			 "ktime sec=%u usec=%u\n",
 			 ap2cp_msg, cp2ap_msg, ap2cp_status, cp2ap_status,
 			 ap2cp_ktime,
-			 ap_status, pda_active, lcd_status,
+			 ap_status, pda_active, ap_ds_det, lcd_status,
 			 cp_status, lte_active, cp2ap_wk, ds_det, crash_type,
 			 rat_mode,
 			 kt_sec, kt_usec);
@@ -2509,6 +2510,7 @@ static DEVICE_ATTR(ap2cp_wake, 0600, ap2cp_wake_show, ap2cp_wake_store);
 static DEVICE_ATTR(pda_active, 0600, pda_active_show, pda_active_store);
 static DEVICE_ATTR(ap_status, 0600, ap_status_show, ap_status_store);
 static DEVICE_ATTR(lcd_status, 0600, lcd_status_show, lcd_status_store);
+static DEVICE_ATTR(ds_det, 0600, ds_det_show, ds_det_store);
 static DEVICE_ATTR(ap2cp_msg, 0600, ap2cp_msg_show, ap2cp_msg_store);
 static DEVICE_ATTR(cp_mbox, 0400, cp_mbox_show, NULL);
 static DEVICE_ATTR(cp_events, 0400, cp_events_show, NULL);
@@ -2528,6 +2530,7 @@ static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_pda_active.attr,
 	&dev_attr_ap_status.attr,
 	&dev_attr_lcd_status.attr,
+	&dev_attr_ds_det.attr,
 	&dev_attr_ap2cp_msg.attr,
 	&dev_attr_cp_mbox.attr,
 	&dev_attr_cp_events.attr,
