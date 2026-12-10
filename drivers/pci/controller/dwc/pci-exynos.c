@@ -23,6 +23,7 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/phy/phy.h>
+#include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/mod_devicetable.h>
@@ -1021,6 +1022,16 @@ static void exynos990_pcie_log_stage(struct exynos_pcie *ep, unsigned int stage,
 		 stage, msg, linkup, irq0, irq1, irq2);
 }
 
+static struct pci_dev *exynos990_hsi2_get_root_port(struct exynos_pcie *ep)
+{
+	struct dw_pcie *pci = &ep->pci;
+
+	if (!ep->is_exynos990_hsi2 || !pci->pp.bridge || !pci->pp.bridge->bus)
+		return NULL;
+
+	return pci_get_slot(pci->pp.bridge->bus, 0);
+}
+
 static int exynos990_pcie_set_stage(struct exynos_pcie *ep, unsigned int target)
 {
 	struct dw_pcie *pci = &ep->pci;
@@ -1219,6 +1230,21 @@ err_stage2_clks:
 		ret = dw_pcie_host_finish_probe(&pci->pp);
 		if (ret)
 			return ret;
+		if (ep->is_exynos990_hsi2) {
+			struct pci_dev *rp = exynos990_hsi2_get_root_port(ep);
+
+			if (rp) {
+				/*
+				 * Prevent pcieport from autosuspending the HSI2
+				 * Root Port into D3hot after endpoint removal;
+				 * ELBI/LTSSM stop hangs while RC is in D3hot.
+				 */
+				pci_d3cold_disable(rp);
+				rp->bridge_d3 = false;
+				pm_runtime_forbid(&rp->dev);
+				pci_dev_put(rp);
+			}
+		}
 		ep->stage = 6;
 		exynos990_pcie_log_stage(ep, 6,
 					 "resources assigned and devices added (endpoint probe gated)");
@@ -1319,6 +1345,8 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 {
 	struct exynos_pcie *ep = dev_get_drvdata(dev);
 	struct dw_pcie *pci = &ep->pci;
+	struct pci_dev *rp = NULL;
+	bool rp_got = false;
 	unsigned int val;
 	bool link_up;
 	int ret;
@@ -1341,6 +1369,24 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 		return -EBUSY;
 	}
 
+	rp = exynos990_hsi2_get_root_port(ep);
+	if (rp) {
+		ret = pm_runtime_resume_and_get(&rp->dev);
+		if (ret < 0) {
+			dev_warn(dev, "PCIe2 relink refused: RP resume failed (%d)\n",
+				 ret);
+			ret = -EBUSY;
+			goto out_put;
+		}
+		rp_got = true;
+		if (rp->current_state != PCI_D0) {
+			dev_warn(dev, "PCIe2 relink refused: RP in %s\n",
+				 pci_power_name(rp->current_state));
+			ret = -EBUSY;
+			goto out_put;
+		}
+	}
+
 	/*
 	 * Assert PERST and disable LTSSM before restarting link training so an
 	 * endpoint booted after stage 4 sees a clean reset/LTSSM handshake.
@@ -1349,10 +1395,8 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 	usleep_range(18000, 20000);
 
 	ret = exynos_pcie_start_link(pci);
-	if (ret) {
-		mutex_unlock(&ep->stage_lock);
-		return ret;
-	}
+	if (ret)
+		goto out_put;
 
 	ret = dw_pcie_wait_for_link(pci);
 	link_up = exynos_pcie_link_up(pci);
@@ -1367,12 +1411,13 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 					 link_up ? "relink: link up"
 						 : "relink: link down");
 	}
+out_put:
+	if (rp_got)
+		pm_runtime_put(&rp->dev);
+	pci_dev_put(rp);
 	mutex_unlock(&ep->stage_lock);
 
-	if (ret == -ETIMEDOUT)
-		return ret;
-
-	return count;
+	return ret < 0 ? ret : count;
 }
 
 static ssize_t msi_diag_show(struct device *dev, struct device_attribute *attr,
