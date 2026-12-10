@@ -140,10 +140,12 @@ struct cpboot_rmem_dev {
 	unsigned int open_cnt;
 };
 
-#define CPBOOT_SBD_NUM_CH		9
-#define CPBOOT_SBD_RMNET_IDX		4
+#define CPBOOT_SBD_NUM_CH		13
 #define CPBOOT_SBD_HDR_OFF		0x0800
 #define CPBOOT_SBD_RP_OFF		0x0900
+#define CPBOOT_SBD_ATTR_OFF		0x0980
+#define CPBOOT_SBD_HDR_END		(CPBOOT_SBD_HDR_OFF + 0x2000)
+#define CPBOOT_SBD_DATA_OFF		0x004000
 #define CPBOOT_SBD_RX_QUEUE_MAX		256
 #define CPBOOT_SBD_MIN_SHMEM_SIZE	0x200000
 
@@ -152,135 +154,24 @@ struct cpboot_sbd_ch_cfg {
 	u16 ul_slots;
 	u16 dl_slots;
 	u16 buf_size;
-	u32 ul_attr_off;
-	u32 dl_attr_off;
-	u32 ul_buf_off;
-	u32 dl_buf_off;
-	u32 ul_data_off;
-	u32 dl_data_off;
 	bool is_netdev;
 	const char *dev_name;
 };
 
 static const struct cpboot_sbd_ch_cfg cpboot_sbd_cfgs[CPBOOT_SBD_NUM_CH] = {
-	{
-		.ch_id = 235,
-		.ul_slots = 16,
-		.dl_slots = 32,
-		.buf_size = 4096,
-		.ul_attr_off = 0x0960,
-		.dl_attr_off = 0x0a80,
-		.ul_buf_off = 0x0bc0,
-		.dl_buf_off = 0x0c40,
-		.ul_data_off = 0x004000,
-		.dl_data_off = 0x014000,
-		.dev_name = "umts_ipc0",
-	},
-	{
-		.ch_id = 245,
-		.ul_slots = 16,
-		.dl_slots = 64,
-		.buf_size = 2048,
-		.ul_attr_off = 0x0980,
-		.dl_attr_off = 0x0aa0,
-		.ul_buf_off = 0x0d40,
-		.dl_buf_off = 0x0dc0,
-		.ul_data_off = 0x034000,
-		.dl_data_off = 0x03c000,
-		.dev_name = "umts_rfs0",
-	},
-	{
-		.ch_id = 244,
-		.ul_slots = 16,
-		.dl_slots = 32,
-		.buf_size = 2048,
-		.ul_attr_off = 0x09a0,
-		.dl_attr_off = 0x0ac0,
-		.ul_buf_off = 0x0fc0,
-		.dl_buf_off = 0x1040,
-		.ul_data_off = 0x05c000,
-		.dl_data_off = 0x064000,
-		.dev_name = "ipc_loopback0",
-	},
-	{
-		.ch_id = 0,
-		.ul_slots = 16,
-		.dl_slots = 32,
-		.buf_size = 2048,
-		.ul_attr_off = 0x09c0,
-		.dl_attr_off = 0x0ae0,
-		.ul_buf_off = 0x1140,
-		.dl_buf_off = 0x11c0,
-		.ul_data_off = 0x074000,
-		.dl_data_off = 0x07c000,
-		.dev_name = "umts_multipdp",
-	},
-	{
-		.ch_id = 10,
-		.ul_slots = 16,
-		.dl_slots = 32,
-		.buf_size = 2048,
-		.ul_attr_off = 0x09e0,
-		.dl_attr_off = 0x0b00,
-		.ul_buf_off = 0x12c0,
-		.dl_buf_off = 0x1340,
-		.ul_data_off = 0x08c000,
-		.dl_data_off = 0x094000,
-		.is_netdev = true,
-		.dev_name = "rmnet0",
-	},
-	{
-		.ch_id = 236,
-		.ul_slots = 16,
-		.dl_slots = 32,
-		.buf_size = 4096,
-		.ul_attr_off = 0x0a00,
-		.dl_attr_off = 0x0b20,
-		.ul_buf_off = 0x1440,
-		.dl_buf_off = 0x14c0,
-		.ul_data_off = 0x0a4000,
-		.dl_data_off = 0x0b4000,
-		.dev_name = "umts_ipc1",
-	},
-	{
-		.ch_id = 25,
-		.ul_slots = 16,
-		.dl_slots = 16,
-		.buf_size = 2048,
-		.ul_attr_off = 0x0a20,
-		.dl_attr_off = 0x0b40,
-		.ul_buf_off = 0x15c0,
-		.dl_buf_off = 0x1640,
-		.ul_data_off = 0x0d4000,
-		.dl_data_off = 0x0dc000,
-		.dev_name = "umts_router",
-	},
-	{
-		.ch_id = 28,
-		.ul_slots = 16,
-		.dl_slots = 64,
-		.buf_size = 2048,
-		.ul_attr_off = 0x0a40,
-		.dl_attr_off = 0x0b60,
-		.ul_buf_off = 0x16c0,
-		.dl_buf_off = 0x1740,
-		.ul_data_off = 0x0e4000,
-		.dl_data_off = 0x0ec000,
-		.dev_name = "umts_dm0",
-	},
-	{
-		.ch_id = 1,
-		.ul_slots = 16,
-		.dl_slots = 32,
-		.buf_size = 2048,
-		.ul_attr_off = 0x0a60,
-		.dl_attr_off = 0x0b80,
-		.ul_buf_off = 0x1940,
-		.dl_buf_off = 0x19c0,
-		.ul_data_off = 0x10c000,
-		.dl_data_off = 0x114000,
-		.dev_name = "umts_csd",
-	},
+	{ .ch_id = 235, .ul_slots = 16, .dl_slots = 32, .buf_size = 4096, .dev_name = "umts_ipc0" },
+	{ .ch_id = 245, .ul_slots = 16, .dl_slots = 64, .buf_size = 2048, .dev_name = "umts_rfs0" },
+	{ .ch_id = 244, .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .dev_name = "ipc_loopback0" },
+	{ .ch_id = 0,   .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .dev_name = "umts_multipdp" },
+	{ .ch_id = 10,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet0" },
+	{ .ch_id = 236, .ul_slots = 16, .dl_slots = 32, .buf_size = 4096, .dev_name = "umts_ipc1" },
+	{ .ch_id = 25,  .ul_slots = 16, .dl_slots = 16, .buf_size = 2048, .dev_name = "umts_router" },
+	{ .ch_id = 28,  .ul_slots = 16, .dl_slots = 64, .buf_size = 2048, .dev_name = "umts_dm0" },
+	{ .ch_id = 1,   .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .dev_name = "umts_csd" },
+	{ .ch_id = 35,  .ul_slots = 16, .dl_slots = 16, .buf_size = 2048, .dev_name = "umts_cass" },
+	{ .ch_id = 11,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet1" },
+	{ .ch_id = 12,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet2" },
+	{ .ch_id = 13,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet3" },
 };
 
 struct cpboot_sbd_pkt {
@@ -295,7 +186,14 @@ struct cpboot_sbd_ch {
 	struct cpboot_sbd *sbd;
 	const struct cpboot_sbd_ch_cfg *cfg;
 	unsigned int idx;
+	u32 ul_attr_off;
+	u32 dl_attr_off;
+	u32 ul_buf_off;
+	u32 dl_buf_off;
+	u32 ul_data_off;
+	u32 dl_data_off;
 	struct miscdevice misc;
+	struct net_device *netdev;
 	bool registered;
 	spinlock_t q_lock;
 	struct list_head rx_list;
@@ -323,7 +221,6 @@ struct cpboot_sbd {
 	resource_size_t size;
 	bool enabled;
 	unsigned int open_cnt;
-	struct net_device *rmnet_dev;
 	struct work_struct rx_work;
 	struct cpboot_sbd_ch ch[CPBOOT_SBD_NUM_CH];
 };
@@ -1764,9 +1661,26 @@ static void cpboot_sbd_flush_rx(struct cpboot_sbd_ch *ch)
 	spin_unlock_irqrestore(&ch->q_lock, flags);
 }
 
+static void cpboot_sbd_init_dir(void __iomem *base, u16 ch_id, u16 slots,
+				u16 buf_size, u32 attr_off, u32 buf_off,
+				u32 data_off)
+{
+	unsigned int j;
+
+	cpboot_zero_io(base, attr_off, 0x20);
+	writew(ch_id, base + attr_off + 0x00);
+	writew(slots, base + attr_off + 0x0c);
+	writew(buf_size, base + attr_off + 0x10);
+
+	for (j = 0; j < slots; j++) {
+		writel(data_off + j * buf_size, base + buf_off + j * 4);
+		writel(0, base + buf_off + slots * 4 + j * 4);
+	}
+}
+
 static void cpboot_sbd_write_tables(struct cpboot_sbd *sbd)
 {
-	unsigned int i, j;
+	unsigned int i;
 
 	cpboot_zero_io(sbd->base, CPBOOT_SBD_HDR_OFF, 0x2000);
 	writel(0xaa, sbd->base + 0x0000);
@@ -1775,54 +1689,38 @@ static void cpboot_sbd_write_tables(struct cpboot_sbd *sbd)
 	writel(CPBOOT_SBD_RP_OFF, sbd->base + CPBOOT_SBD_HDR_OFF + 0x08);
 
 	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
-		const struct cpboot_sbd_ch_cfg *cfg = &cpboot_sbd_cfgs[i];
+		struct cpboot_sbd_ch *ch = &sbd->ch[i];
+		const struct cpboot_sbd_ch_cfg *cfg = ch->cfg;
 		u32 desc_off = CPBOOT_SBD_HDR_OFF + 0x0c + i * 16;
 
-		writel(cfg->ul_attr_off, sbd->base + desc_off + 0x00);
-		writel(cfg->ul_buf_off, sbd->base + desc_off + 0x04);
-		writel(cfg->dl_attr_off, sbd->base + desc_off + 0x08);
-		writel(cfg->dl_buf_off, sbd->base + desc_off + 0x0c);
+		writel(ch->ul_attr_off, sbd->base + desc_off + 0x00);
+		writel(ch->ul_buf_off, sbd->base + desc_off + 0x04);
+		writel(ch->dl_attr_off, sbd->base + desc_off + 0x08);
+		writel(ch->dl_buf_off, sbd->base + desc_off + 0x0c);
 
-		cpboot_zero_io(sbd->base, cfg->ul_attr_off, 0x20);
-		writew(cfg->ch_id, sbd->base + cfg->ul_attr_off + 0x00);
-		writew(cfg->ul_slots, sbd->base + cfg->ul_attr_off + 0x0c);
-		writew(cfg->buf_size, sbd->base + cfg->ul_attr_off + 0x10);
+		cpboot_sbd_init_dir(sbd->base, cfg->ch_id, cfg->ul_slots,
+				    cfg->buf_size, ch->ul_attr_off,
+				    ch->ul_buf_off, ch->ul_data_off);
+		cpboot_sbd_init_dir(sbd->base, cfg->ch_id, cfg->dl_slots,
+				    cfg->buf_size, ch->dl_attr_off,
+				    ch->dl_buf_off, ch->dl_data_off);
 
-		cpboot_zero_io(sbd->base, cfg->dl_attr_off, 0x20);
-		writew(cfg->ch_id, sbd->base + cfg->dl_attr_off + 0x00);
-		writew(cfg->dl_slots, sbd->base + cfg->dl_attr_off + 0x0c);
-		writew(cfg->buf_size, sbd->base + cfg->dl_attr_off + 0x10);
-
-		for (j = 0; j < cfg->ul_slots; j++) {
-			writel(cfg->ul_data_off + j * cfg->buf_size,
-			       sbd->base + cfg->ul_buf_off + j * 4);
-			writel(0, sbd->base + cfg->ul_buf_off +
-			       cfg->ul_slots * 4 + j * 4);
-		}
-		for (j = 0; j < cfg->dl_slots; j++) {
-			writel(cfg->dl_data_off + j * cfg->buf_size,
-			       sbd->base + cfg->dl_buf_off + j * 4);
-			writel(0, sbd->base + cfg->dl_buf_off +
-			       cfg->dl_slots * 4 + j * 4);
-		}
-
-		cpboot_zero_io(sbd->base, cfg->ul_data_off,
+		cpboot_zero_io(sbd->base, ch->ul_data_off,
 			       (size_t)cfg->ul_slots * cfg->buf_size);
-		sbd->ch[i].dl_tail_shadow = 0;
-		sbd->ch[i].ul_head_shadow = 0;
-		sbd->ch[i].rx_frames = 0;
-		sbd->ch[i].tx_frames = 0;
-		sbd->ch[i].rx_drops = 0;
+		ch->dl_tail_shadow = 0;
+		ch->ul_head_shadow = 0;
+		ch->rx_frames = 0;
+		ch->tx_frames = 0;
+		ch->rx_drops = 0;
 	}
 	wmb();
 }
 
-static void cpboot_sbd_rx_netdev(struct cpboot_sbd_ch *ch, u32 dl_data_off,
-				 u16 cur, u16 pkt_len)
+static void cpboot_sbd_rx_netdev(struct cpboot_sbd_ch *ch, u16 cur, u16 pkt_len)
 {
 	struct cpboot_sbd *sbd = ch->sbd;
 	const struct cpboot_sbd_ch_cfg *cfg = ch->cfg;
-	struct net_device *netdev = READ_ONCE(sbd->rmnet_dev);
+	struct net_device *netdev = READ_ONCE(ch->netdev);
 	struct sk_buff *skb;
 	__be16 proto;
 	u8 ver;
@@ -1842,7 +1740,8 @@ static void cpboot_sbd_rx_netdev(struct cpboot_sbd_ch *ch, u32 dl_data_off,
 
 	rmb();
 	memcpy_fromio(skb_put(skb, pkt_len),
-		      sbd->base + dl_data_off + cur * cfg->buf_size, pkt_len);
+		      sbd->base + ch->dl_data_off + cur * cfg->buf_size,
+		      pkt_len);
 
 	ver = skb->data[0] >> 4;
 	if (ver == 4) {
@@ -1901,14 +1800,13 @@ static void cpboot_sbd_rx_work(struct work_struct *work)
 		}
 
 		while (cur != dl_head && drained < cfg->dl_slots) {
-			u32 len_off = cfg->dl_buf_off + cfg->dl_slots * 4 + cur * 4;
+			u32 len_off = ch->dl_buf_off + cfg->dl_slots * 4 + cur * 4;
 			u32 raw_len = readl(sbd->base + len_off);
 			u16 pkt_len = raw_len & 0xffff;
 
 			if (pkt_len > 0 && pkt_len <= cfg->buf_size) {
 				if (cfg->is_netdev) {
-					cpboot_sbd_rx_netdev(ch, cfg->dl_data_off,
-							     cur, pkt_len);
+					cpboot_sbd_rx_netdev(ch, cur, pkt_len);
 				} else {
 					struct cpboot_sbd_pkt *pkt;
 					unsigned long flags;
@@ -1922,7 +1820,7 @@ static void cpboot_sbd_rx_work(struct work_struct *work)
 						pkt->len = pkt_len;
 						rmb();
 						memcpy_fromio(pkt->data,
-							      sbd->base + cfg->dl_data_off +
+							      sbd->base + ch->dl_data_off +
 							      cur * cfg->buf_size,
 							      pkt_len);
 
@@ -1960,7 +1858,7 @@ static void cpboot_sbd_rx_work(struct work_struct *work)
 
 		if (((ul_head + 1) % cfg->ul_slots) != ul_tail) {
 			if (cfg->is_netdev) {
-				struct net_device *netdev = READ_ONCE(sbd->rmnet_dev);
+				struct net_device *netdev = READ_ONCE(ch->netdev);
 
 				if (netdev &&
 				    netdev->reg_state == NETREG_REGISTERED &&
@@ -2016,11 +1914,11 @@ static int cpboot_sbd_tx_locked(struct cpboot_sbd_ch *ch, const void *data,
 		return -ENOSPC;
 	}
 
-	len_off = cfg->ul_buf_off + cfg->ul_slots * 4 + ul_head * 4;
+	len_off = ch->ul_buf_off + cfg->ul_slots * 4 + ul_head * 4;
 	/* MAIN ch=10..19 reads channel ID from raw_len >> 16 */
 	raw_len = cfg->is_netdev ? (((u32)cfg->ch_id << 16) | len) : len;
 
-	memcpy_toio(sbd->base + cfg->ul_data_off + ul_head * cfg->buf_size,
+	memcpy_toio(sbd->base + ch->ul_data_off + ul_head * cfg->buf_size,
 		    data, len);
 	writel(raw_len, sbd->base + len_off);
 	wmb();
@@ -2111,25 +2009,30 @@ static void cpboot_rmnet_setup(struct net_device *dev)
 }
 
 static void cpboot_sbd_cleanup_state(struct cpboot_sbd *sbd,
-				     struct net_device *unreg_netdev)
+				     struct net_device *unreg_devs[CPBOOT_SBD_NUM_CH])
 {
 	unsigned long flags;
 	unsigned int i;
 
 	cancel_work_sync(&sbd->rx_work);
 
-	/* Unregister netdev outside locks (RTNL safety) before unmapping base */
-	if (unreg_netdev) {
-		unregister_netdev(unreg_netdev);
-		free_netdev(unreg_netdev);
+	/* Unregister netdevs outside locks (RTNL safety) before unmapping base */
+	if (unreg_devs) {
+		for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
+			if (!unreg_devs[i])
+				continue;
+			unregister_netdev(unreg_devs[i]);
+			free_netdev(unreg_devs[i]);
+		}
 	}
 
 	mutex_lock(&sbd->ctrl_lock);
-	sbd->rmnet_dev = NULL;
 	spin_lock_irqsave(&sbd->tx_lock, flags);
 	mutex_lock(&sbd->rx_lock);
-	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++)
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
+		WRITE_ONCE(sbd->ch[i].netdev, NULL);
 		cpboot_sbd_flush_rx(&sbd->ch[i]);
+	}
 	if (!sbd->open_cnt && sbd->base) {
 		iounmap(sbd->base);
 		sbd->base = NULL;
@@ -2142,7 +2045,7 @@ static void cpboot_sbd_cleanup_state(struct cpboot_sbd *sbd,
 static void cpboot_sbd_disable(struct exynos_cpboot_ctrl *ctrl)
 {
 	struct cpboot_sbd *sbd = &ctrl->sbd;
-	struct net_device *netdev;
+	struct net_device *unreg_devs[CPBOOT_SBD_NUM_CH] = { };
 	unsigned int i;
 
 	mutex_lock(&sbd->enable_lock);
@@ -2153,15 +2056,16 @@ static void cpboot_sbd_disable(struct exynos_cpboot_ctrl *ctrl)
 		return;
 	}
 	WRITE_ONCE(sbd->enabled, false);
-	netdev = sbd->rmnet_dev;
-	smp_wmb();
 	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
+		unreg_devs[i] = sbd->ch[i].netdev;
+		WRITE_ONCE(sbd->ch[i].netdev, NULL);
 		wake_up_interruptible_all(&sbd->ch[i].rx_wq);
 		wake_up_interruptible_all(&sbd->ch[i].ul_wq);
 	}
+	smp_wmb();
 	mutex_unlock(&sbd->ctrl_lock);
 
-	cpboot_sbd_cleanup_state(sbd, netdev);
+	cpboot_sbd_cleanup_state(sbd, unreg_devs);
 	mutex_unlock(&sbd->enable_lock);
 
 	dev_info(ctrl->dev, "SBD disabled\n");
@@ -2170,11 +2074,10 @@ static void cpboot_sbd_disable(struct exynos_cpboot_ctrl *ctrl)
 static int cpboot_sbd_enable(struct exynos_cpboot_ctrl *ctrl)
 {
 	struct cpboot_sbd *sbd = &ctrl->sbd;
-	struct cpboot_rmnet_priv *priv;
-	struct net_device *netdev;
+	struct net_device *netdevs[CPBOOT_SBD_NUM_CH] = { };
 	struct resource res;
 	unsigned long flags;
-	unsigned int i;
+	unsigned int i, j, netdev_cnt = 0;
 	int ret;
 
 	ret = cpboot_get_cp_rmem(ctrl->dev, &res);
@@ -2197,24 +2100,31 @@ static int cpboot_sbd_enable(struct exynos_cpboot_ctrl *ctrl)
 	}
 	mutex_unlock(&sbd->ctrl_lock);
 
-	netdev = alloc_netdev(sizeof(*priv), "rmnet0", NET_NAME_ENUM,
-			      cpboot_rmnet_setup);
-	if (!netdev) {
-		mutex_unlock(&sbd->enable_lock);
-		return -ENOMEM;
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
+		const struct cpboot_sbd_ch_cfg *cfg = sbd->ch[i].cfg;
+		struct cpboot_rmnet_priv *priv;
+
+		if (!cfg->is_netdev)
+			continue;
+		netdevs[i] = alloc_netdev(sizeof(*priv), cfg->dev_name,
+					  NET_NAME_ENUM, cpboot_rmnet_setup);
+		if (!netdevs[i]) {
+			ret = -ENOMEM;
+			goto err_free_netdevs;
+		}
+		priv = netdev_priv(netdevs[i]);
+		priv->ch = &sbd->ch[i];
+		SET_NETDEV_DEV(netdevs[i], ctrl->dev);
+		netdev_cnt++;
 	}
-	priv = netdev_priv(netdev);
-	priv->ch = &sbd->ch[CPBOOT_SBD_RMNET_IDX];
-	SET_NETDEV_DEV(netdev, ctrl->dev);
 
 	mutex_lock(&sbd->ctrl_lock);
 	if (!sbd->base) {
 		sbd->base = ioremap_wc(res.start, resource_size(&res));
 		if (!sbd->base) {
 			mutex_unlock(&sbd->ctrl_lock);
-			free_netdev(netdev);
-			mutex_unlock(&sbd->enable_lock);
-			return -ENOMEM;
+			ret = -ENOMEM;
+			goto err_free_netdevs;
 		}
 		sbd->size = resource_size(&res);
 	}
@@ -2225,31 +2135,46 @@ static int cpboot_sbd_enable(struct exynos_cpboot_ctrl *ctrl)
 
 	spin_lock_irqsave(&sbd->tx_lock, flags);
 	mutex_lock(&sbd->rx_lock);
-	sbd->rmnet_dev = netdev;
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++)
+		WRITE_ONCE(sbd->ch[i].netdev, netdevs[i]);
 	WRITE_ONCE(sbd->enabled, true);
 	smp_wmb();
 	mutex_unlock(&sbd->rx_lock);
 	spin_unlock_irqrestore(&sbd->tx_lock, flags);
 	mutex_unlock(&sbd->ctrl_lock);
 
-	ret = register_netdev(netdev);
-	if (ret) {
-		mutex_lock(&sbd->ctrl_lock);
-		WRITE_ONCE(sbd->enabled, false);
-		smp_wmb();
-		mutex_unlock(&sbd->ctrl_lock);
-
-		cpboot_sbd_cleanup_state(sbd, NULL);
-		free_netdev(netdev);
-		mutex_unlock(&sbd->enable_lock);
-		return ret;
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
+		if (!netdevs[i])
+			continue;
+		ret = register_netdev(netdevs[i]);
+		if (ret)
+			goto err_unreg_netdevs;
 	}
 
 	mutex_unlock(&sbd->enable_lock);
 
-	dev_info(ctrl->dev, "SBD enabled (base=%pa, %u channels, %s registered)\n",
-		 &res.start, CPBOOT_SBD_NUM_CH, netdev_name(netdev));
+	dev_info(ctrl->dev,
+		 "SBD enabled (base=%pa, %u channels, %u rmnet netdevs registered)\n",
+		 &res.start, CPBOOT_SBD_NUM_CH, netdev_cnt);
 	return 0;
+
+err_unreg_netdevs:
+	for (j = 0; j < i; j++) {
+		if (netdevs[j])
+			unregister_netdev(netdevs[j]);
+	}
+	mutex_lock(&sbd->ctrl_lock);
+	WRITE_ONCE(sbd->enabled, false);
+	smp_wmb();
+	mutex_unlock(&sbd->ctrl_lock);
+	cpboot_sbd_cleanup_state(sbd, NULL);
+err_free_netdevs:
+	for (j = 0; j < CPBOOT_SBD_NUM_CH; j++) {
+		if (netdevs[j])
+			free_netdev(netdevs[j]);
+	}
+	mutex_unlock(&sbd->enable_lock);
+	return ret;
 }
 
 static ssize_t sbd_enable_show(struct device *dev,
@@ -2801,10 +2726,17 @@ static const struct file_operations cpboot_sbd_fops = {
 	.poll = cpboot_sbd_poll,
 };
 
-static void cpboot_sbd_init_chans(struct exynos_cpboot_ctrl *ctrl)
+static int cpboot_sbd_init_chans(struct exynos_cpboot_ctrl *ctrl)
 {
 	struct cpboot_sbd *sbd = &ctrl->sbd;
+	u32 buf_off = CPBOOT_SBD_ATTR_OFF + CPBOOT_SBD_NUM_CH * 0x40U;
+	u32 data_off = CPBOOT_SBD_DATA_OFF;
 	unsigned int i;
+
+	BUILD_BUG_ON(CPBOOT_SBD_HDR_OFF + 0x0cU + CPBOOT_SBD_NUM_CH * 16U >
+		     CPBOOT_SBD_RP_OFF);
+	BUILD_BUG_ON(CPBOOT_SBD_RP_OFF + CPBOOT_SBD_NUM_CH * 8U >
+		     CPBOOT_SBD_ATTR_OFF);
 
 	sbd->ctrl = ctrl;
 	mutex_init(&sbd->enable_lock);
@@ -2814,13 +2746,41 @@ static void cpboot_sbd_init_chans(struct exynos_cpboot_ctrl *ctrl)
 	INIT_WORK(&sbd->rx_work, cpboot_sbd_rx_work);
 
 	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
+		const struct cpboot_sbd_ch_cfg *cfg = &cpboot_sbd_cfgs[i];
+
+		buf_off += ((u32)cfg->ul_slots + cfg->dl_slots) * 8U;
+		data_off += ((u32)cfg->ul_slots + cfg->dl_slots) * cfg->buf_size;
+		if (buf_off > CPBOOT_SBD_HDR_END ||
+		    data_off > CPBOOT_SBD_MIN_SHMEM_SIZE)
+			return -EINVAL;
+	}
+
+	buf_off = CPBOOT_SBD_ATTR_OFF + CPBOOT_SBD_NUM_CH * 0x40U;
+	data_off = CPBOOT_SBD_DATA_OFF;
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
 		struct cpboot_sbd_ch *ch = &sbd->ch[i];
 		const struct cpboot_sbd_ch_cfg *cfg = &cpboot_sbd_cfgs[i];
+		u32 ul_buf_bytes = (u32)cfg->ul_slots * 8U;
+		u32 dl_buf_bytes = (u32)cfg->dl_slots * 8U;
+		u32 ul_data_bytes = (u32)cfg->ul_slots * cfg->buf_size;
+		u32 dl_data_bytes = (u32)cfg->dl_slots * cfg->buf_size;
 		int ret;
 
 		ch->sbd = sbd;
 		ch->cfg = cfg;
 		ch->idx = i;
+		ch->ul_attr_off = CPBOOT_SBD_ATTR_OFF + i * 0x20U;
+		ch->dl_attr_off = CPBOOT_SBD_ATTR_OFF +
+				  (CPBOOT_SBD_NUM_CH + i) * 0x20U;
+		ch->ul_buf_off = buf_off;
+		buf_off += ul_buf_bytes;
+		ch->dl_buf_off = buf_off;
+		buf_off += dl_buf_bytes;
+		ch->ul_data_off = data_off;
+		data_off += ul_data_bytes;
+		ch->dl_data_off = data_off;
+		data_off += dl_data_bytes;
+
 		spin_lock_init(&ch->q_lock);
 		INIT_LIST_HEAD(&ch->rx_list);
 		init_waitqueue_head(&ch->rx_wq);
@@ -2841,6 +2801,8 @@ static void cpboot_sbd_init_chans(struct exynos_cpboot_ctrl *ctrl)
 		else
 			ch->registered = true;
 	}
+
+	return 0;
 }
 
 static void cpboot_register_rmem(struct exynos_cpboot_ctrl *ctrl, unsigned int idx)
@@ -2918,7 +2880,16 @@ static int exynos_cpboot_probe(struct platform_device *pdev)
 	ctrl->evt_irqs[CPBOOT_EVT_CP2AP_WAKE].ctrl = ctrl;
 	ctrl->evt_irqs[CPBOOT_EVT_CP2AP_WAKE].gpio_idx = CPBOOT_CP2AP_WAKE;
 	ctrl->evt_irqs[CPBOOT_EVT_CP2AP_WAKE].name = "cpboot-cp2ap-wake";
-	cpboot_sbd_init_chans(ctrl);
+	int ret;
+
+	ret = cpboot_sbd_init_chans(ctrl);
+	if (ret) {
+		for (i = 0; i < CPBOOT_NUM_RMEM; i++) {
+			if (ctrl->rmem[i].res_valid)
+				misc_deregister(&ctrl->rmem[i].misc);
+		}
+		return ret;
+	}
 
 	spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
 	cpboot_sbd_ctrl = ctrl;
