@@ -23,8 +23,10 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/phy/phy.h>
+#include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
+#include <linux/slab.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 
@@ -89,6 +91,7 @@ struct exynos_pcie {
 	atomic_t			hsi2_irq_hits;
 	atomic_t			hsi2_msi_hits;
 	bool				hsi2_storm_tripped;
+	struct pci_saved_state		*hsi2_rp_state;
 	struct regulator_bulk_data	supplies[2];
 };
 
@@ -796,6 +799,31 @@ static void exynos990_pcie_disable_aspm(struct exynos_pcie *ep)
 		 tag, before, after);
 }
 
+static void exynos990_hsi2_rc_init(struct exynos_pcie *ep)
+{
+	struct dw_pcie *pci = &ep->pci;
+	struct dw_pcie_rp *pp = &pci->pp;
+
+	exynos990_pcie_disable_aspm(ep);
+
+	/*
+	 * Mask Root Port BAR0/BAR1/ROM BAR in DBI2 (+0x100000)
+	 * so EP BAR0 sits at CPU 0x14000000 (PCI 0x14d00000),
+	 * matching stock /cpif/pci_db_addr = 0x14d60000.
+	 */
+	pci->dbi_base2 = pci->dbi_base + EXYNOS990_HSI2_DBI2_OFFSET;
+	dw_pcie_dbi_ro_wr_en(pci);
+	dw_pcie_writel_dbi2(pci, PCI_BASE_ADDRESS_0, 0);
+	dw_pcie_writel_dbi2(pci, PCI_BASE_ADDRESS_1, 0);
+	dw_pcie_writel_dbi2(pci, PCI_ROM_ADDRESS1, 0);
+	dw_pcie_dbi_ro_wr_dis(pci);
+	if (ep->hsi2_msi_target)
+		pp->msi_data = ep->hsi2_msi_target;
+	dev_info(pci->dev,
+		 "Exynos990 PCIe2 cleared RP DBI2 BAR0/BAR1/ROM1 masks\n");
+	exynos_pcie_enable_irq_pulse(ep);
+}
+
 static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
 {
 	struct dw_pcie *pci = to_dw_pcie_from_pp(pp);
@@ -813,25 +841,11 @@ static int exynos_pcie_host_init(struct dw_pcie_rp *pp)
 		if (ret)
 			return ret;
 
-		exynos990_pcie_disable_aspm(ep);
 		if (ep->is_exynos990_hsi2) {
-			/*
-			 * Mask Root Port BAR0/BAR1/ROM BAR in DBI2 (+0x100000)
-			 * so EP BAR0 sits at CPU 0x14000000 (PCI 0x14d00000),
-			 * matching stock /cpif/pci_db_addr = 0x14d60000.
-			 */
-			pci->dbi_base2 = pci->dbi_base +
-					 EXYNOS990_HSI2_DBI2_OFFSET;
-			dw_pcie_dbi_ro_wr_en(pci);
-			dw_pcie_writel_dbi2(pci, PCI_BASE_ADDRESS_0, 0);
-			dw_pcie_writel_dbi2(pci, PCI_BASE_ADDRESS_1, 0);
-			dw_pcie_writel_dbi2(pci, PCI_ROM_ADDRESS1, 0);
-			dw_pcie_dbi_ro_wr_dis(pci);
-			if (ep->hsi2_msi_target)
-				pp->msi_data = ep->hsi2_msi_target;
-			dev_info(pci->dev,
-				 "Exynos990 PCIe2 cleared RP DBI2 BAR0/BAR1/ROM1 masks\n");
+			exynos990_hsi2_rc_init(ep);
+			return 0;
 		}
+		exynos990_pcie_disable_aspm(ep);
 		exynos_pcie_enable_irq_pulse(ep);
 		return 0;
 	}
@@ -1021,6 +1035,46 @@ static void exynos990_pcie_log_stage(struct exynos_pcie *ep, unsigned int stage,
 		 stage, msg, linkup, irq0, irq1, irq2);
 }
 
+static struct pci_dev *exynos990_hsi2_get_root_port(struct exynos_pcie *ep)
+{
+	struct dw_pcie *pci = &ep->pci;
+
+	if (!ep->is_exynos990_hsi2 || !pci->pp.bridge || !pci->pp.bridge->bus)
+		return NULL;
+
+	return pci_get_slot(pci->pp.bridge->bus, 0);
+}
+
+static int exynos990_hsi2_core_init(struct exynos_pcie *ep)
+{
+	struct dw_pcie *pci = &ep->pci;
+	struct device *dev = pci->dev;
+	u32 srst;
+	int ret;
+
+	exynos990_hsi2_enable_clocks(ep);
+	ret = exynos990_hsi2_phy_init(ep);
+	if (ret) {
+		dev_err(dev, "Exynos990 PCIe2 PHY init failed: %d\n", ret);
+		return ret;
+	}
+	srst = readl(pci->elbi_base + HSI2_PCIE_SOFT_RESET);
+	srst &= ~HSI2_SOFT_PWR_RESET;
+	writel(srst, pci->elbi_base + HSI2_PCIE_SOFT_RESET);
+	udelay(20);
+	srst |= HSI2_SOFT_PWR_RESET;
+	writel(srst, pci->elbi_base + HSI2_PCIE_SOFT_RESET);
+	mdelay(1);
+	writel(0x1, pci->elbi_base + HSI2_PCS_PHY_INIT_RESET);
+	mdelay(1);
+	writel(0x1, pci->elbi_base + HSI2_PHY_CMN_RESET);
+	mdelay(1);
+	writel(readl(pci->elbi_base + HSI2_PCIE_QCH_SEL) & ~GENMASK(11, 0),
+	       pci->elbi_base + HSI2_PCIE_QCH_SEL);
+
+	return exynos990_pcie_check_dbi(ep);
+}
+
 static int exynos990_pcie_set_stage(struct exynos_pcie *ep, unsigned int target)
 {
 	struct dw_pcie *pci = &ep->pci;
@@ -1139,29 +1193,7 @@ err_stage2_clks:
 
 	case 3:
 		if (ep->is_exynos990_hsi2) {
-			u32 srst;
-
-			exynos990_hsi2_enable_clocks(ep);
-			ret = exynos990_hsi2_phy_init(ep);
-			if (ret) {
-				dev_err(dev, "Exynos990 PCIe2 stage 3 PHY init failed: %d\n", ret);
-				return ret;
-			}
-			srst = readl(pci->elbi_base + HSI2_PCIE_SOFT_RESET);
-			srst &= ~HSI2_SOFT_PWR_RESET;
-			writel(srst, pci->elbi_base + HSI2_PCIE_SOFT_RESET);
-			udelay(20);
-			srst |= HSI2_SOFT_PWR_RESET;
-			writel(srst, pci->elbi_base + HSI2_PCIE_SOFT_RESET);
-			mdelay(1);
-			writel(0x1, pci->elbi_base + HSI2_PCS_PHY_INIT_RESET);
-			mdelay(1);
-			writel(0x1, pci->elbi_base + HSI2_PHY_CMN_RESET);
-			mdelay(1);
-			writel(readl(pci->elbi_base + HSI2_PCIE_QCH_SEL) &
-			       ~GENMASK(11, 0),
-			       pci->elbi_base + HSI2_PCIE_QCH_SEL);
-			ret = exynos990_pcie_check_dbi(ep);
+			ret = exynos990_hsi2_core_init(ep);
 			if (ret)
 				return ret;
 			ep->stage = 3;
@@ -1219,6 +1251,16 @@ err_stage2_clks:
 		ret = dw_pcie_host_finish_probe(&pci->pp);
 		if (ret)
 			return ret;
+		if (ep->is_exynos990_hsi2 && !ep->hsi2_rp_state) {
+			struct pci_dev *rp = exynos990_hsi2_get_root_port(ep);
+
+			if (rp) {
+				pci_save_state(rp);
+				ep->hsi2_rp_state = pci_store_saved_state(rp);
+				rp->state_saved = false;
+				pci_dev_put(rp);
+			}
+		}
 		ep->stage = 6;
 		exynos990_pcie_log_stage(ep, 6,
 					 "resources assigned and devices added (endpoint probe gated)");
@@ -1314,11 +1356,27 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 	return n;
 }
 
+static void exynos990_hsi2_log_elbi_state(struct exynos_pcie *ep, const char *tag)
+{
+	struct dw_pcie *pci = &ep->pci;
+
+	dev_info(pci->dev,
+		 "Exynos990 PCIe2 %s: linkup=0x%08x ltssm_en=0x%08x ldn_rst=0x%08x srst=0x%08x qch=0x%08x\n",
+		 tag,
+		 exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_ELBI_RDLH_LINKUP),
+		 exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_APP_LTSSM_ENABLE),
+		 exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_LINKDOWN_RST_CTRL_SEL),
+		 exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_SOFT_RESET),
+		 exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_QCH_SEL));
+}
+
 static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 			    const char *buf, size_t count)
 {
 	struct exynos_pcie *ep = dev_get_drvdata(dev);
 	struct dw_pcie *pci = &ep->pci;
+	struct pci_dev *rp = NULL;
+	bool rp_got = false;
 	unsigned int val;
 	bool link_up;
 	int ret;
@@ -1342,17 +1400,44 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 	}
 
 	/*
-	 * Assert PERST and disable LTSSM before restarting link training so an
-	 * endpoint booted after stage 4 sees a clean reset/LTSSM handshake.
+	 * After L0 linkdown (e.g. modem power-off), DBI and APP_LTSSM_ENABLE
+	 * writes stall until HSI2 clocks, Gen4 PHY, PCS, and DWC soft power
+	 * reset are re-run with PERST asserted, followed by RC/RP re-init.
 	 */
-	exynos_pcie_stop_link(pci);
+	exynos990_hsi2_log_elbi_state(ep, "relink-pre");
+	if (ep->perst)
+		gpiod_set_value_cansleep(ep->perst, 1);
 	usleep_range(18000, 20000);
+	exynos_pcie_disable_irq_pulse(ep);
+
+	ret = exynos990_hsi2_core_init(ep);
+	if (ret)
+		goto out_unlock;
+
+	exynos990_hsi2_rc_init(ep);
+	ret = dw_pcie_setup_rc(&pci->pp);
+	if (ret)
+		goto out_unlock;
+
+	rp = exynos990_hsi2_get_root_port(ep);
+	if (rp) {
+		ret = pm_runtime_resume_and_get(&rp->dev);
+		if (ret < 0) {
+			dev_warn(dev, "PCIe2 relink: RP resume failed (%d)\n",
+				 ret);
+			ret = -EBUSY;
+			goto out_put;
+		}
+		rp_got = true;
+		if (ep->hsi2_rp_state) {
+			pci_load_saved_state(rp, ep->hsi2_rp_state);
+			pci_restore_state(rp);
+		}
+	}
 
 	ret = exynos_pcie_start_link(pci);
-	if (ret) {
-		mutex_unlock(&ep->stage_lock);
-		return ret;
-	}
+	if (ret)
+		goto out_put;
 
 	ret = dw_pcie_wait_for_link(pci);
 	link_up = exynos_pcie_link_up(pci);
@@ -1367,9 +1452,14 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 					 link_up ? "relink: link up"
 						 : "relink: link down");
 	}
+out_put:
+	if (rp_got)
+		pm_runtime_put(&rp->dev);
+	pci_dev_put(rp);
+out_unlock:
 	mutex_unlock(&ep->stage_lock);
 
-	if (ret == -ETIMEDOUT)
+	if (ret == -ETIMEDOUT || ret < 0)
 		return ret;
 
 	return count;
@@ -1666,6 +1756,8 @@ static void exynos_pcie_remove(struct platform_device *pdev)
 
 	if (ep->is_exynos990) {
 		mutex_lock(&ep->stage_lock);
+		kfree(ep->hsi2_rp_state);
+		ep->hsi2_rp_state = NULL;
 		if (ep->host_initialized) {
 			dw_pcie_host_deinit(&ep->pci.pp);
 			ep->host_initialized = false;
