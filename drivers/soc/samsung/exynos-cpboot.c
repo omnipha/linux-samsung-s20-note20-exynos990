@@ -145,8 +145,8 @@ struct cpboot_rmem_dev {
 #define CPBOOT_SBD_RP_OFF		0x0940
 #define CPBOOT_SBD_ATTR_OFF		0x09e0
 #define CPBOOT_SBD_HDR_END		CPBOOT_SBD_DATA_OFF
-#define CPBOOT_SBD_DATA_OFF		0x004000
-#define CPBOOT_SBD_RX_QUEUE_MAX		256
+#define CPBOOT_SBD_DATA_OFF		0x008000
+#define CPBOOT_SBD_RX_QUEUE_MAX		1024
 #define CPBOOT_SBD_MIN_SHMEM_SIZE	0x400000
 
 struct cpboot_sbd_ch_cfg {
@@ -159,25 +159,25 @@ struct cpboot_sbd_ch_cfg {
 };
 
 static const struct cpboot_sbd_ch_cfg cpboot_sbd_cfgs[CPBOOT_SBD_NUM_CH] = {
-	{ .ch_id = 235, .ul_slots = 16, .dl_slots = 32, .buf_size = 4096, .dev_name = "umts_ipc0" },
-	{ .ch_id = 245, .ul_slots = 16, .dl_slots = 64, .buf_size = 2048, .dev_name = "umts_rfs0" },
-	{ .ch_id = 244, .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .dev_name = "ipc_loopback0" },
-	{ .ch_id = 0,   .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .dev_name = "umts_multipdp" },
-	{ .ch_id = 10,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet0" },
-	{ .ch_id = 236, .ul_slots = 16, .dl_slots = 32, .buf_size = 4096, .dev_name = "umts_ipc1" },
-	{ .ch_id = 25,  .ul_slots = 16, .dl_slots = 16, .buf_size = 2048, .dev_name = "umts_router" },
-	{ .ch_id = 28,  .ul_slots = 16, .dl_slots = 64, .buf_size = 2048, .dev_name = "umts_dm0" },
-	{ .ch_id = 1,   .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .dev_name = "umts_csd" },
-	{ .ch_id = 35,  .ul_slots = 16, .dl_slots = 16, .buf_size = 2048, .dev_name = "umts_cass" },
-	{ .ch_id = 11,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet1" },
-	{ .ch_id = 12,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet2" },
-	{ .ch_id = 13,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet3" },
-	{ .ch_id = 14,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet4" },
-	{ .ch_id = 15,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet5" },
-	{ .ch_id = 16,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet6" },
-	{ .ch_id = 17,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet7" },
-	{ .ch_id = 33,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .dev_name = "smd4" },
-	{ .ch_id = 26,  .ul_slots = 16, .dl_slots = 32, .buf_size = 2048, .dev_name = "umts_ciq0" },
+	{ .ch_id = 235, .ul_slots = 16, .dl_slots = 32,  .buf_size = 4096, .dev_name = "umts_ipc0" },
+	{ .ch_id = 245, .ul_slots = 16, .dl_slots = 512, .buf_size = 2048, .dev_name = "umts_rfs0" },
+	{ .ch_id = 244, .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .dev_name = "ipc_loopback0" },
+	{ .ch_id = 0,   .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .dev_name = "umts_multipdp" },
+	{ .ch_id = 10,  .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet0" },
+	{ .ch_id = 236, .ul_slots = 16, .dl_slots = 32,  .buf_size = 4096, .dev_name = "umts_ipc1" },
+	{ .ch_id = 25,  .ul_slots = 16, .dl_slots = 16,  .buf_size = 2048, .dev_name = "umts_router" },
+	{ .ch_id = 28,  .ul_slots = 16, .dl_slots = 128, .buf_size = 2048, .dev_name = "umts_dm0" },
+	{ .ch_id = 1,   .ul_slots = 32, .dl_slots = 64,  .buf_size = 2048, .dev_name = "umts_csd" },
+	{ .ch_id = 35,  .ul_slots = 16, .dl_slots = 16,  .buf_size = 2048, .dev_name = "umts_cass" },
+	{ .ch_id = 11,  .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet1" },
+	{ .ch_id = 12,  .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet2" },
+	{ .ch_id = 13,  .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet3" },
+	{ .ch_id = 14,  .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet4" },
+	{ .ch_id = 15,  .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet5" },
+	{ .ch_id = 16,  .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet6" },
+	{ .ch_id = 17,  .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet7" },
+	{ .ch_id = 33,  .ul_slots = 16, .dl_slots = 128, .buf_size = 2048, .dev_name = "smd4" },
+	{ .ch_id = 26,  .ul_slots = 16, .dl_slots = 128, .buf_size = 2048, .dev_name = "umts_ciq0" },
 };
 
 struct cpboot_sbd_pkt {
