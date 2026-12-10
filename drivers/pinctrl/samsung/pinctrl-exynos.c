@@ -759,6 +759,41 @@ out:
 	chained_irq_exit(chip, desc);
 }
 
+static void __init exynos_wkup_bank_mask_and_ack(struct samsung_pin_bank *bank,
+						  const struct exynos_irq_chip *irq_chip)
+{
+	unsigned long reg_mask, reg_pend, flags;
+	u32 pin_mask = GENMASK(bank->nr_pins - 1, 0);
+	u32 val;
+
+	reg_mask = bank->eint_mask_offset ?
+		   bank->pctl_offset + bank->eint_mask_offset :
+		   irq_chip->eint_mask + bank->eint_offset;
+	reg_pend = bank->eint_pend_offset ?
+		   bank->pctl_offset + bank->eint_pend_offset :
+		   irq_chip->eint_pend + bank->eint_offset;
+
+	if ((!bank->eint_mask_offset && !irq_chip->eint_mask) ||
+	    (!bank->eint_pend_offset && !irq_chip->eint_pend))
+		return;
+
+	if (clk_enable(bank->drvdata->pclk)) {
+		dev_warn(bank->drvdata->dev,
+			 "unable to enable clock for masking wakeup bank %s\n",
+			 bank->name);
+		return;
+	}
+
+	raw_spin_lock_irqsave(&bank->slock, flags);
+	val = readl(bank->eint_base + reg_mask);
+	val |= pin_mask;
+	writel(val, bank->eint_base + reg_mask);
+	writel(pin_mask, bank->eint_base + reg_pend);
+	raw_spin_unlock_irqrestore(&bank->slock, flags);
+
+	clk_disable(bank->drvdata->pclk);
+}
+
 static int eint_num;
 /*
  * exynos_eint_wkup_init() - setup handling of external wakeup interrupts.
@@ -810,6 +845,8 @@ __init int exynos_eint_wkup_init(struct samsung_pinctrl_drv_data *d)
 
 		bank->eint_num = eint_num;
 		eint_num = eint_num + bank->nr_pins;
+
+		exynos_wkup_bank_mask_and_ack(bank, irq_chip);
 
 		if (!fwnode_property_present(bank->fwnode, "interrupts")) {
 			bank->eint_type = EINT_TYPE_WKUP_MUX;
