@@ -255,7 +255,8 @@ struct cpboot_pktproc {
 #define CPBOOT_EVENT_IRQ_LIMIT		2048U
 
 enum cpboot_event_irq_id {
-	CPBOOT_EVT_PHONE_ACTIVE = 0,
+	CPBOOT_EVT_CP_PS_HOLD = 0,
+	CPBOOT_EVT_PHONE_ACTIVE,
 	CPBOOT_EVT_CP2AP_WAKE,
 	CPBOOT_NUM_EVT_IRQS,
 };
@@ -367,11 +368,12 @@ static irqreturn_t cpboot_event_irq_thread(int irq, void *data)
 	} else if (total <= 8) {
 		dev_info(ctrl->dev, "%s IRQ %d edge val=%d total=%d\n",
 			 eirq->name, irq, val, total);
-	} else if (eirq->gpio_idx == CPBOOT_PHONE_ACTIVE && val == 0 &&
-		   READ_ONCE(ctrl->power_state)) {
+	} else if ((eirq->gpio_idx == CPBOOT_PHONE_ACTIVE ||
+		    eirq->gpio_idx == CPBOOT_CP_PS_HOLD) &&
+		   val == 0 && READ_ONCE(ctrl->power_state)) {
 		dev_warn_ratelimited(ctrl->dev,
-				     "phone_active dropped while power_state=1 (total=%d)\n",
-				     total);
+				     "%s dropped while power_state=1 (total=%d)\n",
+				     eirq->name, total);
 	}
 
 	schedule_work(&ctrl->evt_notify_work);
@@ -2473,23 +2475,30 @@ static ssize_t cp_events_show(struct device *dev,
 			      struct device_attribute *attr, char *buf)
 {
 	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	struct cpboot_event_irq *ps = &ctrl->evt_irqs[CPBOOT_EVT_CP_PS_HOLD];
 	struct cpboot_event_irq *pa = &ctrl->evt_irqs[CPBOOT_EVT_PHONE_ACTIVE];
 	struct cpboot_event_irq *cw = &ctrl->evt_irqs[CPBOOT_EVT_CP2AP_WAKE];
 	bool active;
-	int pa_irq, cw_irq;
+	int ps_irq, pa_irq, cw_irq;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
 
 	mutex_lock(&ctrl->lock);
-	active = pa->requested || cw->requested;
+	active = ps->requested || pa->requested || cw->requested;
+	ps_irq = ps->irq;
 	pa_irq = pa->irq;
 	cw_irq = cw->irq;
 	mutex_unlock(&ctrl->lock);
 
 	return sysfs_emit(buf,
-			  "irqs_active=%u phone_active_irq=%d phone_active_total=%d phone_active_rise=%d phone_active_fall=%d phone_active_storm=%d cp2ap_wake_irq=%d cp2ap_wake_total=%d cp2ap_wake_rise=%d cp2ap_wake_fall=%d cp2ap_wake_storm=%d\n",
+			  "irqs_active=%u cp_ps_hold_irq=%d cp_ps_hold_total=%d cp_ps_hold_rise=%d cp_ps_hold_fall=%d cp_ps_hold_storm=%d phone_active_irq=%d phone_active_total=%d phone_active_rise=%d phone_active_fall=%d phone_active_storm=%d cp2ap_wake_irq=%d cp2ap_wake_total=%d cp2ap_wake_rise=%d cp2ap_wake_fall=%d cp2ap_wake_storm=%d\n",
 			  active ? 1U : 0U,
+			  ps_irq,
+			  atomic_read(&ps->total),
+			  atomic_read(&ps->rise),
+			  atomic_read(&ps->fall),
+			  atomic_read(&ps->storm_disabled),
 			  pa_irq,
 			  atomic_read(&pa->total),
 			  atomic_read(&pa->rise),
@@ -2881,6 +2890,9 @@ static int exynos_cpboot_probe(struct platform_device *pdev)
 	atomic64_set(&ctrl->msi_seq, 0);
 	INIT_WORK(&ctrl->evt_notify_work, cpboot_evt_notify_work);
 	INIT_WORK(&ctrl->mbox_notify_work, cpboot_mbox_notify_work);
+	ctrl->evt_irqs[CPBOOT_EVT_CP_PS_HOLD].ctrl = ctrl;
+	ctrl->evt_irqs[CPBOOT_EVT_CP_PS_HOLD].gpio_idx = CPBOOT_CP_PS_HOLD;
+	ctrl->evt_irqs[CPBOOT_EVT_CP_PS_HOLD].name = "cpboot-cp-ps-hold";
 	ctrl->evt_irqs[CPBOOT_EVT_PHONE_ACTIVE].ctrl = ctrl;
 	ctrl->evt_irqs[CPBOOT_EVT_PHONE_ACTIVE].gpio_idx = CPBOOT_PHONE_ACTIVE;
 	ctrl->evt_irqs[CPBOOT_EVT_PHONE_ACTIVE].name = "cpboot-phone-active";

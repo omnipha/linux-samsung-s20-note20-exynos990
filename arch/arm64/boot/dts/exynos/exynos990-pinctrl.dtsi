@@ -672,7 +672,7 @@
 
 	cpboot_cp_ps_hold: cpboot-cp-ps-hold-pins {
 		samsung,pins = "gpm31-0";
-		samsung,pin-function = <EXYNOS_PIN_FUNC_INPUT>;
+		samsung,pin-function = <EXYNOS_PIN_FUNC_EINT>;
 		samsung,pin-pud = <EXYNOS_PIN_PULL_DOWN>;
 	};
 
