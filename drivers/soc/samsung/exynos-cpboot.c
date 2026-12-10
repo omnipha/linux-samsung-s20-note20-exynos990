@@ -92,6 +92,7 @@
 #define CPBOOT_DB_AP2CP_STATUS		BIT(2)
 #define CPBOOT_DB_AP2CP_ACTIVE		BIT(3)
 #define CPBOOT_DB_AP2CP_LCD_STATUS	BIT(4)
+#define CPBOOT_DB_AP2CP_PCIE_LINK_ACK	BIT(14)
 #define CPBOOT_DB_AP2CP_UART_NOTI	BIT(15)
 
 static int cpboot_sbd_ring_doorbell(u32 val);
@@ -719,6 +720,7 @@ static ssize_t ap2cp_wake_store(struct device *dev,
 {
 	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
 	unsigned int val;
+	int db_ret = 0;
 	int ret;
 
 	if (!capable(CAP_SYS_ADMIN))
@@ -748,9 +750,17 @@ static ssize_t ap2cp_wake_store(struct device *dev,
 		return ret;
 	}
 
+	if (val) {
+		db_ret = cpboot_sbd_ring_doorbell(CPBOOT_DB_AP2CP_WAKEUP);
+		if (db_ret && db_ret != -ENODEV) {
+			mutex_unlock(&ctrl->lock);
+			return db_ret;
+		}
+	}
+
 	dev_info(ctrl->dev,
-		 "ap2cp_wake=%u applied (cp_ps_hold=%d phone_active=%d cp2ap_wake=%d)\n",
-		 val,
+		 "ap2cp_wake=%u applied (db=%d cp_ps_hold=%d phone_active=%d cp2ap_wake=%d)\n",
+		 val, db_ret,
 		 gpiod_get_value_cansleep(ctrl->gpios[CPBOOT_CP_PS_HOLD]),
 		 gpiod_get_value_cansleep(ctrl->gpios[CPBOOT_PHONE_ACTIVE]),
 		 gpiod_get_value_cansleep(ctrl->gpios[CPBOOT_CP2AP_WAKE]));
@@ -758,6 +768,38 @@ static ssize_t ap2cp_wake_store(struct device *dev,
 		cpboot_poll_cp2ap(ctrl);
 	mutex_unlock(&ctrl->lock);
 
+	return count;
+}
+
+static ssize_t pcie_link_ack_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	unsigned int val;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val != 1)
+		return -EINVAL;
+
+	mutex_lock(&ctrl->lock);
+	if (!ctrl->power_state) {
+		mutex_unlock(&ctrl->lock);
+		return -EBUSY;
+	}
+
+	ret = cpboot_sbd_ring_doorbell(CPBOOT_DB_AP2CP_PCIE_LINK_ACK);
+	mutex_unlock(&ctrl->lock);
+	if (ret)
+		return ret;
+
+	dev_info(ctrl->dev, "pcie_link_ack=1 applied (db=0)\n");
 	return count;
 }
 
@@ -2531,6 +2573,7 @@ static ssize_t cp_events_show(struct device *dev,
 static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(cp_power, 0600, cp_power_show, cp_power_store);
 static DEVICE_ATTR(ap2cp_wake, 0600, ap2cp_wake_show, ap2cp_wake_store);
+static DEVICE_ATTR(pcie_link_ack, 0200, NULL, pcie_link_ack_store);
 static DEVICE_ATTR(pda_active, 0600, pda_active_show, pda_active_store);
 static DEVICE_ATTR(ap_status, 0600, ap_status_show, ap_status_store);
 static DEVICE_ATTR(lcd_status, 0600, lcd_status_show, lcd_status_store);
@@ -2552,6 +2595,7 @@ static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_status.attr,
 	&dev_attr_cp_power.attr,
 	&dev_attr_ap2cp_wake.attr,
+	&dev_attr_pcie_link_ack.attr,
 	&dev_attr_pda_active.attr,
 	&dev_attr_ap_status.attr,
 	&dev_attr_lcd_status.attr,
