@@ -23,6 +23,7 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/phy/phy.h>
+#include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/mod_devicetable.h>
@@ -1314,14 +1315,40 @@ static ssize_t status_show(struct device *dev, struct device_attribute *attr,
 	return n;
 }
 
+static struct pci_dev *exynos990_hsi2_get_root_port(struct exynos_pcie *ep)
+{
+	struct dw_pcie *pci = &ep->pci;
+
+	if (!ep->is_exynos990_hsi2 || !pci->pp.bridge || !pci->pp.bridge->bus)
+		return NULL;
+
+	return pci_get_slot(pci->pp.bridge->bus, 0);
+}
+
+static void exynos990_hsi2_log_elbi_state(struct exynos_pcie *ep, const char *tag)
+{
+	struct dw_pcie *pci = &ep->pci;
+
+	dev_info(pci->dev,
+		 "Exynos990 PCIe2 %s: linkup=0x%08x ltssm_en=0x%08x ldn_rst=0x%08x srst=0x%08x qch=0x%08x\n",
+		 tag,
+		 exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_ELBI_RDLH_LINKUP),
+		 exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_APP_LTSSM_ENABLE),
+		 exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_LINKDOWN_RST_CTRL_SEL),
+		 exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_SOFT_RESET),
+		 exynos_pcie_readl(pci->elbi_base, HSI2_PCIE_QCH_SEL));
+}
+
 static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 			    const char *buf, size_t count)
 {
 	struct exynos_pcie *ep = dev_get_drvdata(dev);
 	struct dw_pcie *pci = &ep->pci;
+	struct pci_dev *rp = NULL;
+	bool rp_got = false;
 	unsigned int val;
 	bool link_up;
-	int ret;
+	int ret = 0;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
@@ -1332,7 +1359,7 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 	ret = kstrtouint(buf, 10, &val);
 	if (ret)
 		return ret;
-	if (val != 1)
+	if (val < 1 || val > 4)
 		return -EINVAL;
 
 	mutex_lock(&ep->stage_lock);
@@ -1341,18 +1368,54 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 		return -EBUSY;
 	}
 
-	/*
-	 * Assert PERST and disable LTSSM before restarting link training so an
-	 * endpoint booted after stage 4 sees a clean reset/LTSSM handshake.
-	 */
-	exynos_pcie_stop_link(pci);
-	usleep_range(18000, 20000);
+	exynos990_hsi2_log_elbi_state(ep, "relink-pre");
+
+	if (val == 2) {
+		if (ep->perst)
+			gpiod_set_value_cansleep(ep->perst, 1);
+		usleep_range(18000, 20000);
+		exynos990_hsi2_log_elbi_state(ep, "relink-perst");
+		exynos990_pcie_log_stage(ep, ep->stage, "relink: perst asserted");
+		goto out_unlock;
+	}
+
+	if (val == 4) {
+		exynos_pcie_writel(pci->elbi_base, 0,
+				   HSI2_PCIE_APP_LTSSM_ENABLE);
+		exynos990_hsi2_log_elbi_state(ep, "relink-ltssm-off");
+		exynos990_pcie_log_stage(ep, ep->stage, "relink: ltssm disabled");
+		goto out_unlock;
+	}
+
+	rp = exynos990_hsi2_get_root_port(ep);
+	if (rp) {
+		pci_power_t pre_state = rp->current_state;
+
+		ret = pm_runtime_resume_and_get(&rp->dev);
+		if (ret < 0) {
+			dev_warn(dev, "PCIe2 relink: RP resume failed (%d, state=%s)\n",
+				 ret, pci_power_name(pre_state));
+			ret = -EBUSY;
+			goto out_put;
+		}
+		rp_got = true;
+		dev_info(dev, "PCIe2 relink: RP power %s -> %s\n",
+			 pci_power_name(pre_state),
+			 pci_power_name(rp->current_state));
+	}
+
+	if (val == 1) {
+		/*
+		 * Assert PERST and disable LTSSM before restarting link training so an
+		 * endpoint booted after stage 4 sees a clean reset/LTSSM handshake.
+		 */
+		exynos_pcie_stop_link(pci);
+		usleep_range(18000, 20000);
+	}
 
 	ret = exynos_pcie_start_link(pci);
-	if (ret) {
-		mutex_unlock(&ep->stage_lock);
-		return ret;
-	}
+	if (ret)
+		goto out_put;
 
 	ret = dw_pcie_wait_for_link(pci);
 	link_up = exynos_pcie_link_up(pci);
@@ -1367,9 +1430,14 @@ static ssize_t relink_store(struct device *dev, struct device_attribute *attr,
 					 link_up ? "relink: link up"
 						 : "relink: link down");
 	}
+out_put:
+	if (rp_got)
+		pm_runtime_put(&rp->dev);
+	pci_dev_put(rp);
+out_unlock:
 	mutex_unlock(&ep->stage_lock);
 
-	if (ret == -ETIMEDOUT)
+	if (ret == -ETIMEDOUT || ret < 0)
 		return ret;
 
 	return count;
