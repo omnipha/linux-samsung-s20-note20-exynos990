@@ -258,6 +258,8 @@ struct exynos_cpboot_ctrl {
 	struct cpboot_rmem_dev rmem[CPBOOT_NUM_RMEM];
 	struct cpboot_sbd sbd;
 	struct cpboot_pktproc pktproc;
+	wait_queue_head_t msi_wq;
+	atomic64_t msi_seq;
 };
 
 static bool cpboot_pci_optin;
@@ -836,24 +838,36 @@ out_free:
 	return ret ? ret : count;
 }
 
+struct cpboot_rmem_fh {
+	struct cpboot_rmem_dev *rdev;
+	atomic64_t seen_msi_seq;
+};
+
 static int exynos_cpboot_shmem_open(struct inode *inode, struct file *filp)
 {
 	struct cpboot_rmem_dev *rdev = container_of(filp->private_data,
 						    struct cpboot_rmem_dev,
 						    misc);
 	struct exynos_cpboot_ctrl *ctrl = rdev->ctrl;
+	struct cpboot_rmem_fh *fh;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
 
+	fh = kzalloc(sizeof(*fh), GFP_KERNEL);
+	if (!fh)
+		return -ENOMEM;
+
 	mutex_lock(&ctrl->lock);
 	if (!rdev->res_valid) {
 		mutex_unlock(&ctrl->lock);
+		kfree(fh);
 		return -ENODEV;
 	}
 	if (rdev == &ctrl->rmem[CPBOOT_RMEM_PKTPROC] &&
 	    READ_ONCE(ctrl->pktproc.enabled)) {
 		mutex_unlock(&ctrl->lock);
+		kfree(fh);
 		return -EBUSY;
 	}
 	if (!rdev->base) {
@@ -861,10 +875,14 @@ static int exynos_cpboot_shmem_open(struct inode *inode, struct file *filp)
 					resource_size(&rdev->res));
 		if (!rdev->base) {
 			mutex_unlock(&ctrl->lock);
+			kfree(fh);
 			return -ENOMEM;
 		}
 	}
 	rdev->open_cnt++;
+	fh->rdev = rdev;
+	atomic64_set(&fh->seen_msi_seq, atomic64_read(&ctrl->msi_seq));
+	filp->private_data = fh;
 	mutex_unlock(&ctrl->lock);
 
 	return 0;
@@ -872,9 +890,8 @@ static int exynos_cpboot_shmem_open(struct inode *inode, struct file *filp)
 
 static int exynos_cpboot_shmem_release(struct inode *inode, struct file *filp)
 {
-	struct cpboot_rmem_dev *rdev = container_of(filp->private_data,
-						    struct cpboot_rmem_dev,
-						    misc);
+	struct cpboot_rmem_fh *fh = filp->private_data;
+	struct cpboot_rmem_dev *rdev = fh->rdev;
 	struct exynos_cpboot_ctrl *ctrl = rdev->ctrl;
 
 	mutex_lock(&ctrl->lock);
@@ -885,6 +902,7 @@ static int exynos_cpboot_shmem_release(struct inode *inode, struct file *filp)
 		rdev->base = NULL;
 	}
 	mutex_unlock(&ctrl->lock);
+	kfree(fh);
 
 	return 0;
 }
@@ -892,9 +910,8 @@ static int exynos_cpboot_shmem_release(struct inode *inode, struct file *filp)
 static loff_t exynos_cpboot_shmem_llseek(struct file *filp, loff_t offset,
 					 int whence)
 {
-	struct cpboot_rmem_dev *rdev = container_of(filp->private_data,
-						    struct cpboot_rmem_dev,
-						    misc);
+	struct cpboot_rmem_fh *fh = filp->private_data;
+	struct cpboot_rmem_dev *rdev = fh->rdev;
 
 	if (!rdev->res_valid)
 		return -ENODEV;
@@ -908,9 +925,8 @@ static int cpboot_shmem_prepare_xfer(struct file *filp, size_t count, loff_t pos
 				     struct cpboot_rmem_dev **rdev_out,
 				     size_t *len_out)
 {
-	struct cpboot_rmem_dev *rdev = container_of(filp->private_data,
-						    struct cpboot_rmem_dev,
-						    misc);
+	struct cpboot_rmem_fh *fh = filp->private_data;
+	struct cpboot_rmem_dev *rdev = fh->rdev;
 	resource_size_t size;
 
 	if (!capable(CAP_SYS_ADMIN))
@@ -932,9 +948,11 @@ static int cpboot_shmem_prepare_xfer(struct file *filp, size_t count, loff_t pos
 static ssize_t exynos_cpboot_shmem_read(struct file *filp, char __user *ubuf,
 					size_t count, loff_t *ppos)
 {
+	struct cpboot_rmem_fh *fh = filp->private_data;
 	struct cpboot_rmem_dev *rdev;
 	size_t len;
 	void *kbuf;
+	s64 seq;
 	int ret;
 
 	ret = cpboot_shmem_prepare_xfer(filp, count, *ppos, false, &rdev, &len);
@@ -947,6 +965,13 @@ static ssize_t exynos_cpboot_shmem_read(struct file *filp, char __user *ubuf,
 	if (!kbuf)
 		return -ENOMEM;
 
+	/*
+	 * Snapshot msi_seq before copying I/O so an MSI arriving during
+	 * memcpy_fromio remains visible on the next poll().
+	 */
+	seq = atomic64_read(&rdev->ctrl->msi_seq);
+	smp_rmb();
+
 	mutex_lock(&rdev->ctrl->lock);
 	if (!rdev->base) {
 		mutex_unlock(&rdev->ctrl->lock);
@@ -956,6 +981,8 @@ static ssize_t exynos_cpboot_shmem_read(struct file *filp, char __user *ubuf,
 	rmb();
 	memcpy_fromio(kbuf, rdev->base + *ppos, len);
 	mutex_unlock(&rdev->ctrl->lock);
+
+	atomic64_set(&fh->seen_msi_seq, seq);
 
 	if (copy_to_user(ubuf, kbuf, len)) {
 		kvfree(kbuf);
@@ -1006,6 +1033,26 @@ static ssize_t exynos_cpboot_shmem_write(struct file *filp,
 	return len;
 }
 
+static __poll_t exynos_cpboot_shmem_poll(struct file *filp, poll_table *wait)
+{
+	struct cpboot_rmem_fh *fh = filp->private_data;
+	struct cpboot_rmem_dev *rdev = fh->rdev;
+	struct exynos_cpboot_ctrl *ctrl = rdev->ctrl;
+	__poll_t mask = EPOLLOUT | EPOLLWRNORM;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return EPOLLERR;
+	if (!rdev->res_valid)
+		return EPOLLERR | EPOLLHUP;
+
+	poll_wait(filp, &ctrl->msi_wq, wait);
+
+	if (atomic64_read(&ctrl->msi_seq) != atomic64_read(&fh->seen_msi_seq))
+		mask |= EPOLLIN | EPOLLRDNORM;
+
+	return mask;
+}
+
 static const struct file_operations exynos_cpboot_shmem_fops = {
 	.owner = THIS_MODULE,
 	.open = exynos_cpboot_shmem_open,
@@ -1013,6 +1060,7 @@ static const struct file_operations exynos_cpboot_shmem_fops = {
 	.llseek = exynos_cpboot_shmem_llseek,
 	.read = exynos_cpboot_shmem_read,
 	.write = exynos_cpboot_shmem_write,
+	.poll = exynos_cpboot_shmem_poll,
 };
 
 static int cpboot_get_cp_rmem(struct device *dev, struct resource *res);
@@ -2130,6 +2178,8 @@ static int exynos_cpboot_probe(struct platform_device *pdev)
 	ctrl->pktproc.ctrl = ctrl;
 	mutex_init(&ctrl->pktproc.lock);
 	INIT_WORK(&ctrl->pktproc.rx_work, cpboot_pktproc_rx_work);
+	init_waitqueue_head(&ctrl->msi_wq);
+	atomic64_set(&ctrl->msi_seq, 0);
 	cpboot_sbd_init_chans(ctrl);
 
 	spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
@@ -2159,6 +2209,7 @@ static void exynos_cpboot_remove(struct platform_device *pdev)
 	if (cpboot_sbd_ctrl == ctrl)
 		cpboot_sbd_ctrl = NULL;
 	spin_unlock_irqrestore(&cpboot_sbd_pci_lock, flags);
+	wake_up_interruptible_all(&ctrl->msi_wq);
 
 	cpboot_sbd_disable(ctrl);
 	cpboot_pktproc_disable(ctrl);
@@ -2253,6 +2304,8 @@ static irqreturn_t shannon_cpboot_pci_msi_irq(int irq, void *data)
 
 	spin_lock_irqsave(&cpboot_sbd_pci_lock, flags);
 	if (cpboot_sbd_ctrl) {
+		atomic64_inc(&cpboot_sbd_ctrl->msi_seq);
+		wake_up_interruptible(&cpboot_sbd_ctrl->msi_wq);
 		if (READ_ONCE(cpboot_sbd_ctrl->sbd.enabled))
 			schedule_work(&cpboot_sbd_ctrl->sbd.rx_work);
 		if (READ_ONCE(cpboot_sbd_ctrl->pktproc.enabled))
