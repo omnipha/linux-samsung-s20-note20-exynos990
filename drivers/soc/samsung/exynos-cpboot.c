@@ -325,6 +325,7 @@ struct exynos_cpboot_ctrl {
 	atomic64_t msi_seq;
 	struct cpboot_event_irq evt_irqs[CPBOOT_NUM_EVT_IRQS];
 	struct work_struct evt_notify_work;
+	struct work_struct mbox_notify_work;
 };
 
 static bool cpboot_pci_optin;
@@ -371,6 +372,14 @@ static void cpboot_evt_notify_work(struct work_struct *work)
 		container_of(work, struct exynos_cpboot_ctrl, evt_notify_work);
 
 	sysfs_notify(&ctrl->dev->kobj, NULL, "cp_events");
+}
+
+static void cpboot_mbox_notify_work(struct work_struct *work)
+{
+	struct exynos_cpboot_ctrl *ctrl =
+		container_of(work, struct exynos_cpboot_ctrl, mbox_notify_work);
+
+	sysfs_notify(&ctrl->dev->kobj, NULL, "cp_mbox");
 }
 
 static irqreturn_t cpboot_event_irq_thread(int irq, void *data)
@@ -484,6 +493,7 @@ static int cpboot_power_off(struct exynos_cpboot_ctrl *ctrl)
 	dev_info(ctrl->dev, "CP powered off (nreset_n=0 cp_pwr_on=0 pda_active=0)\n");
 out_free:
 	cpboot_free_event_irqs(ctrl);
+	cancel_work_sync(&ctrl->mbox_notify_work);
 	return ret;
 }
 
@@ -717,6 +727,74 @@ static u32 cpboot_write_kerneltime_io(void __iomem *base)
 	return val;
 }
 
+static int cpboot_mbox_map(struct exynos_cpboot_ctrl *ctrl,
+			   void __iomem **base_out)
+{
+	struct resource res;
+	void __iomem *base;
+	int ret;
+
+	ret = cpboot_get_cp_rmem(ctrl->dev, &res);
+	if (ret)
+		return ret;
+	if (resource_size(&res) < CPBOOT_MBOX_MAP_SIZE)
+		return -EINVAL;
+
+	base = ioremap_wc(res.start, CPBOOT_MBOX_MAP_SIZE);
+	if (!base)
+		return -ENOMEM;
+
+	*base_out = base;
+	return 0;
+}
+
+/* Caller must hold ctrl->lock. */
+static int cpboot_mbox_rmw_status_locked(struct exynos_cpboot_ctrl *ctrl,
+					 u32 mask, u32 bits, u32 doorbell,
+					 u32 *new_val_out)
+{
+	void __iomem *base;
+	u32 mbox_val;
+	int ret;
+
+	if (!ctrl->power_state)
+		return -EBUSY;
+
+	ret = cpboot_mbox_map(ctrl, &base);
+	if (ret)
+		return ret;
+
+	rmb();
+	mbox_val = readl(base + CPBOOT_MBOX_AP2CP_STATUS);
+	mbox_val = (mbox_val & ~mask) | (bits & mask);
+	writel(mbox_val, base + CPBOOT_MBOX_AP2CP_STATUS);
+	wmb();
+	iounmap(base);
+
+	if (new_val_out)
+		*new_val_out = mbox_val;
+
+	return doorbell ? cpboot_sbd_ring_doorbell(doorbell) : 0;
+}
+
+static int cpboot_mbox_read_u32(struct exynos_cpboot_ctrl *ctrl, u32 off,
+				u32 *val_out)
+{
+	void __iomem *base;
+	int ret;
+
+	mutex_lock(&ctrl->lock);
+	ret = cpboot_mbox_map(ctrl, &base);
+	if (!ret) {
+		rmb();
+		*val_out = readl(base + off);
+		iounmap(base);
+	}
+	mutex_unlock(&ctrl->lock);
+
+	return ret;
+}
+
 static ssize_t pda_active_show(struct device *dev,
 			       struct device_attribute *attr, char *buf)
 {
@@ -735,10 +813,8 @@ static ssize_t pda_active_store(struct device *dev,
 				const char *buf, size_t count)
 {
 	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
-	struct resource res;
-	void __iomem *base;
 	unsigned int val;
-	u32 mbox_val;
+	u32 mbox_val = 0;
 	int db_ret;
 	int ret;
 
@@ -749,12 +825,6 @@ static ssize_t pda_active_store(struct device *dev,
 	if (ret)
 		return ret;
 	if (val > 1)
-		return -EINVAL;
-
-	ret = cpboot_get_cp_rmem(dev, &res);
-	if (ret)
-		return ret;
-	if (resource_size(&res) < CPBOOT_MBOX_MAP_SIZE)
 		return -EINVAL;
 
 	mutex_lock(&ctrl->lock);
@@ -775,23 +845,15 @@ static ssize_t pda_active_store(struct device *dev,
 		return ret;
 	}
 
-	base = ioremap_wc(res.start, CPBOOT_MBOX_MAP_SIZE);
-	if (!base) {
+	db_ret = cpboot_mbox_rmw_status_locked(ctrl,
+					       CPBOOT_SBI_PDA_ACTIVE_BIT,
+					       val ? CPBOOT_SBI_PDA_ACTIVE_BIT : 0,
+					       CPBOOT_DB_AP2CP_ACTIVE,
+					       &mbox_val);
+	if (db_ret && db_ret != -ENODEV) {
 		mutex_unlock(&ctrl->lock);
-		return -ENOMEM;
+		return db_ret;
 	}
-
-	rmb();
-	mbox_val = readl(base + CPBOOT_MBOX_AP2CP_STATUS);
-	if (val)
-		mbox_val |= CPBOOT_SBI_PDA_ACTIVE_BIT;
-	else
-		mbox_val &= ~CPBOOT_SBI_PDA_ACTIVE_BIT;
-	writel(mbox_val, base + CPBOOT_MBOX_AP2CP_STATUS);
-	wmb();
-	iounmap(base);
-
-	db_ret = cpboot_sbd_ring_doorbell(CPBOOT_DB_AP2CP_ACTIVE);
 	dev_info(ctrl->dev,
 		 "pda_active=%u applied (ap2cp_status=%#010x db=%d phone_active=%d cp2ap_wake=%d)\n",
 		 val, mbox_val, db_ret,
@@ -802,11 +864,175 @@ static ssize_t pda_active_store(struct device *dev,
 	return count;
 }
 
+static ssize_t ap_status_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	u32 val = 0;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = cpboot_mbox_read_u32(ctrl, CPBOOT_MBOX_AP2CP_STATUS, &val);
+	if (ret)
+		return ret;
+
+	return sysfs_emit(buf, "%u\n",
+			  (val >> CPBOOT_SBI_AP_STATUS_SHIFT) &
+			  CPBOOT_SBI_AP_STATUS_MASK);
+}
+
+static ssize_t ap_status_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	unsigned int val;
+	u32 mbox_val = 0;
+	int db_ret;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 0, &val);
+	if (ret)
+		return ret;
+	if (val > CPBOOT_SBI_AP_STATUS_MASK)
+		return -EINVAL;
+
+	mutex_lock(&ctrl->lock);
+	db_ret = cpboot_mbox_rmw_status_locked(ctrl,
+					       CPBOOT_SBI_AP_STATUS_MASK <<
+					       CPBOOT_SBI_AP_STATUS_SHIFT,
+					       val << CPBOOT_SBI_AP_STATUS_SHIFT,
+					       CPBOOT_DB_AP2CP_STATUS,
+					       &mbox_val);
+	mutex_unlock(&ctrl->lock);
+
+	if (db_ret && db_ret != -ENODEV)
+		return db_ret;
+
+	dev_info(ctrl->dev, "ap_status=%u applied (ap2cp_status=%#010x db=%d)\n",
+		 val, mbox_val, db_ret);
+	return count;
+}
+
+static ssize_t lcd_status_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	u32 val = 0;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = cpboot_mbox_read_u32(ctrl, CPBOOT_MBOX_AP2CP_STATUS, &val);
+	if (ret)
+		return ret;
+
+	return sysfs_emit(buf, "%u\n",
+			  (val & CPBOOT_SBI_LCD_STATUS_BIT) ? 1U : 0U);
+}
+
+static ssize_t lcd_status_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t count)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	unsigned int val;
+	u32 mbox_val = 0;
+	int db_ret;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+	if (val > 1)
+		return -EINVAL;
+
+	mutex_lock(&ctrl->lock);
+	db_ret = cpboot_mbox_rmw_status_locked(ctrl,
+					       CPBOOT_SBI_LCD_STATUS_BIT,
+					       val ? CPBOOT_SBI_LCD_STATUS_BIT : 0,
+					       CPBOOT_DB_AP2CP_LCD_STATUS,
+					       &mbox_val);
+	mutex_unlock(&ctrl->lock);
+
+	if (db_ret && db_ret != -ENODEV)
+		return db_ret;
+
+	dev_info(ctrl->dev, "lcd_status=%u applied (ap2cp_status=%#010x db=%d)\n",
+		 val, mbox_val, db_ret);
+	return count;
+}
+
+static ssize_t ap2cp_msg_show(struct device *dev,
+			      struct device_attribute *attr, char *buf)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	u32 val = 0;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = cpboot_mbox_read_u32(ctrl, CPBOOT_MBOX_AP2CP_MSG, &val);
+	if (ret)
+		return ret;
+
+	return sysfs_emit(buf, "%#010x\n", val);
+}
+
+static ssize_t ap2cp_msg_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
+	void __iomem *base;
+	u32 val;
+	int db_ret;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtou32(buf, 0, &val);
+	if (ret)
+		return ret;
+
+	mutex_lock(&ctrl->lock);
+	if (!ctrl->power_state) {
+		mutex_unlock(&ctrl->lock);
+		return -EBUSY;
+	}
+
+	ret = cpboot_mbox_map(ctrl, &base);
+	if (ret) {
+		mutex_unlock(&ctrl->lock);
+		return ret;
+	}
+
+	writel(val, base + CPBOOT_MBOX_AP2CP_MSG);
+	wmb();
+	iounmap(base);
+
+	db_ret = cpboot_sbd_ring_doorbell(CPBOOT_DB_AP2CP_MSG);
+	mutex_unlock(&ctrl->lock);
+
+	dev_info(ctrl->dev, "ap2cp_msg=%#010x sent (db=%d)\n", val, db_ret);
+	return count;
+}
+
 static ssize_t cp_mbox_show(struct device *dev, struct device_attribute *attr,
 			    char *buf)
 {
 	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
-	struct resource res;
 	void __iomem *base;
 	u32 ap2cp_msg, cp2ap_msg, ap2cp_status, cp2ap_status, ap2cp_ktime;
 	unsigned int ap_status, pda_active, lcd_status;
@@ -817,17 +1043,11 @@ static ssize_t cp_mbox_show(struct device *dev, struct device_attribute *attr,
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
 
-	ret = cpboot_get_cp_rmem(dev, &res);
-	if (ret)
-		return ret;
-	if (resource_size(&res) < CPBOOT_MBOX_MAP_SIZE)
-		return -EINVAL;
-
 	mutex_lock(&ctrl->lock);
-	base = ioremap_wc(res.start, CPBOOT_MBOX_MAP_SIZE);
-	if (!base) {
+	ret = cpboot_mbox_map(ctrl, &base);
+	if (ret) {
 		mutex_unlock(&ctrl->lock);
-		return -ENOMEM;
+		return ret;
 	}
 
 	rmb();
@@ -2234,6 +2454,9 @@ static DEVICE_ATTR(status, 0400, status_show, NULL);
 static DEVICE_ATTR(cp_power, 0600, cp_power_show, cp_power_store);
 static DEVICE_ATTR(ap2cp_wake, 0600, ap2cp_wake_show, ap2cp_wake_store);
 static DEVICE_ATTR(pda_active, 0600, pda_active_show, pda_active_store);
+static DEVICE_ATTR(ap_status, 0600, ap_status_show, ap_status_store);
+static DEVICE_ATTR(lcd_status, 0600, lcd_status_show, lcd_status_store);
+static DEVICE_ATTR(ap2cp_msg, 0600, ap2cp_msg_show, ap2cp_msg_store);
 static DEVICE_ATTR(cp_mbox, 0400, cp_mbox_show, NULL);
 static DEVICE_ATTR(cp_events, 0400, cp_events_show, NULL);
 static DEVICE_ATTR(shmem_dump, 0400, shmem_dump_show, NULL);
@@ -2250,6 +2473,9 @@ static struct attribute *exynos_cpboot_attrs[] = {
 	&dev_attr_cp_power.attr,
 	&dev_attr_ap2cp_wake.attr,
 	&dev_attr_pda_active.attr,
+	&dev_attr_ap_status.attr,
+	&dev_attr_lcd_status.attr,
+	&dev_attr_ap2cp_msg.attr,
 	&dev_attr_cp_mbox.attr,
 	&dev_attr_cp_events.attr,
 	&dev_attr_shmem_dump.attr,
@@ -2559,6 +2785,7 @@ static int exynos_cpboot_probe(struct platform_device *pdev)
 	init_waitqueue_head(&ctrl->msi_wq);
 	atomic64_set(&ctrl->msi_seq, 0);
 	INIT_WORK(&ctrl->evt_notify_work, cpboot_evt_notify_work);
+	INIT_WORK(&ctrl->mbox_notify_work, cpboot_mbox_notify_work);
 	ctrl->evt_irqs[CPBOOT_EVT_PHONE_ACTIVE].ctrl = ctrl;
 	ctrl->evt_irqs[CPBOOT_EVT_PHONE_ACTIVE].gpio_idx = CPBOOT_PHONE_ACTIVE;
 	ctrl->evt_irqs[CPBOOT_EVT_PHONE_ACTIVE].name = "cpboot-phone-active";
@@ -2615,6 +2842,7 @@ static void exynos_cpboot_remove(struct platform_device *pdev)
 
 	mutex_lock(&ctrl->lock);
 	cpboot_free_event_irqs(ctrl);
+	cancel_work_sync(&ctrl->mbox_notify_work);
 	for (i = 0; i < CPBOOT_NUM_RMEM; i++) {
 		if (ctrl->rmem[i].base) {
 			iounmap(ctrl->rmem[i].base);
@@ -2696,6 +2924,7 @@ static irqreturn_t shannon_cpboot_pci_msi_irq(int irq, void *data)
 			schedule_work(&cpboot_sbd_ctrl->sbd.rx_work);
 		if (READ_ONCE(cpboot_sbd_ctrl->pktproc.enabled))
 			schedule_work(&cpboot_sbd_ctrl->pktproc.rx_work);
+		schedule_work(&cpboot_sbd_ctrl->mbox_notify_work);
 	}
 	spin_unlock_irqrestore(&cpboot_sbd_pci_lock, flags);
 
