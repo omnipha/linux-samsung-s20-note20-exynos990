@@ -132,12 +132,12 @@ struct cpboot_rmem_dev {
 	unsigned int open_cnt;
 };
 
-#define CPBOOT_SBD_NUM_CH		5
+#define CPBOOT_SBD_NUM_CH		9
 #define CPBOOT_SBD_RMNET_IDX		4
 #define CPBOOT_SBD_HDR_OFF		0x0800
 #define CPBOOT_SBD_RP_OFF		0x0900
 #define CPBOOT_SBD_RX_QUEUE_MAX		256
-#define CPBOOT_SBD_MIN_SHMEM_SIZE	0x100000
+#define CPBOOT_SBD_MIN_SHMEM_SIZE	0x200000
 
 struct cpboot_sbd_ch_cfg {
 	u16 ch_id;
@@ -160,25 +160,25 @@ static const struct cpboot_sbd_ch_cfg cpboot_sbd_cfgs[CPBOOT_SBD_NUM_CH] = {
 		.ul_slots = 16,
 		.dl_slots = 32,
 		.buf_size = 4096,
-		.ul_attr_off = 0x0940,
-		.dl_attr_off = 0x0a00,
-		.ul_buf_off = 0x0ac0,
-		.dl_buf_off = 0x0b40,
-		.ul_data_off = 0x04000,
-		.dl_data_off = 0x14000,
+		.ul_attr_off = 0x0960,
+		.dl_attr_off = 0x0a80,
+		.ul_buf_off = 0x0bc0,
+		.dl_buf_off = 0x0c40,
+		.ul_data_off = 0x004000,
+		.dl_data_off = 0x014000,
 		.dev_name = "umts_ipc0",
 	},
 	{
 		.ch_id = 245,
 		.ul_slots = 16,
-		.dl_slots = 32,
+		.dl_slots = 64,
 		.buf_size = 2048,
-		.ul_attr_off = 0x0960,
-		.dl_attr_off = 0x0a20,
-		.ul_buf_off = 0x0c40,
-		.dl_buf_off = 0x0cc0,
-		.ul_data_off = 0x34000,
-		.dl_data_off = 0x3c000,
+		.ul_attr_off = 0x0980,
+		.dl_attr_off = 0x0aa0,
+		.ul_buf_off = 0x0d40,
+		.dl_buf_off = 0x0dc0,
+		.ul_data_off = 0x034000,
+		.dl_data_off = 0x03c000,
 		.dev_name = "umts_rfs0",
 	},
 	{
@@ -186,12 +186,12 @@ static const struct cpboot_sbd_ch_cfg cpboot_sbd_cfgs[CPBOOT_SBD_NUM_CH] = {
 		.ul_slots = 16,
 		.dl_slots = 32,
 		.buf_size = 2048,
-		.ul_attr_off = 0x0980,
-		.dl_attr_off = 0x0a40,
-		.ul_buf_off = 0x0dc0,
-		.dl_buf_off = 0x0e40,
-		.ul_data_off = 0x4c000,
-		.dl_data_off = 0x54000,
+		.ul_attr_off = 0x09a0,
+		.dl_attr_off = 0x0ac0,
+		.ul_buf_off = 0x0fc0,
+		.dl_buf_off = 0x1040,
+		.ul_data_off = 0x05c000,
+		.dl_data_off = 0x064000,
 		.dev_name = "ipc_loopback0",
 	},
 	{
@@ -199,12 +199,12 @@ static const struct cpboot_sbd_ch_cfg cpboot_sbd_cfgs[CPBOOT_SBD_NUM_CH] = {
 		.ul_slots = 16,
 		.dl_slots = 32,
 		.buf_size = 2048,
-		.ul_attr_off = 0x09a0,
-		.dl_attr_off = 0x0a60,
-		.ul_buf_off = 0x0f40,
-		.dl_buf_off = 0x0fc0,
-		.ul_data_off = 0x64000,
-		.dl_data_off = 0x6c000,
+		.ul_attr_off = 0x09c0,
+		.dl_attr_off = 0x0ae0,
+		.ul_buf_off = 0x1140,
+		.dl_buf_off = 0x11c0,
+		.ul_data_off = 0x074000,
+		.dl_data_off = 0x07c000,
 		.dev_name = "umts_multipdp",
 	},
 	{
@@ -212,14 +212,66 @@ static const struct cpboot_sbd_ch_cfg cpboot_sbd_cfgs[CPBOOT_SBD_NUM_CH] = {
 		.ul_slots = 16,
 		.dl_slots = 32,
 		.buf_size = 2048,
-		.ul_attr_off = 0x09c0,
-		.dl_attr_off = 0x0a80,
-		.ul_buf_off = 0x10c0,
-		.dl_buf_off = 0x1140,
-		.ul_data_off = 0x7c000,
-		.dl_data_off = 0x84000,
+		.ul_attr_off = 0x09e0,
+		.dl_attr_off = 0x0b00,
+		.ul_buf_off = 0x12c0,
+		.dl_buf_off = 0x1340,
+		.ul_data_off = 0x08c000,
+		.dl_data_off = 0x094000,
 		.is_netdev = true,
 		.dev_name = "rmnet0",
+	},
+	{
+		.ch_id = 236,
+		.ul_slots = 16,
+		.dl_slots = 32,
+		.buf_size = 4096,
+		.ul_attr_off = 0x0a00,
+		.dl_attr_off = 0x0b20,
+		.ul_buf_off = 0x1440,
+		.dl_buf_off = 0x14c0,
+		.ul_data_off = 0x0a4000,
+		.dl_data_off = 0x0b4000,
+		.dev_name = "umts_ipc1",
+	},
+	{
+		.ch_id = 25,
+		.ul_slots = 16,
+		.dl_slots = 16,
+		.buf_size = 2048,
+		.ul_attr_off = 0x0a20,
+		.dl_attr_off = 0x0b40,
+		.ul_buf_off = 0x15c0,
+		.dl_buf_off = 0x1640,
+		.ul_data_off = 0x0d4000,
+		.dl_data_off = 0x0dc000,
+		.dev_name = "umts_router",
+	},
+	{
+		.ch_id = 28,
+		.ul_slots = 16,
+		.dl_slots = 64,
+		.buf_size = 2048,
+		.ul_attr_off = 0x0a40,
+		.dl_attr_off = 0x0b60,
+		.ul_buf_off = 0x16c0,
+		.dl_buf_off = 0x1740,
+		.ul_data_off = 0x0e4000,
+		.dl_data_off = 0x0ec000,
+		.dev_name = "umts_dm0",
+	},
+	{
+		.ch_id = 1,
+		.ul_slots = 16,
+		.dl_slots = 32,
+		.buf_size = 2048,
+		.ul_attr_off = 0x0a60,
+		.dl_attr_off = 0x0b80,
+		.ul_buf_off = 0x1940,
+		.dl_buf_off = 0x19c0,
+		.ul_data_off = 0x10c000,
+		.dl_data_off = 0x114000,
+		.dev_name = "umts_csd",
 	},
 };
 
@@ -1649,7 +1701,7 @@ static void cpboot_sbd_write_tables(struct cpboot_sbd *sbd)
 {
 	unsigned int i, j;
 
-	cpboot_zero_io(sbd->base, CPBOOT_SBD_HDR_OFF, 0x1000);
+	cpboot_zero_io(sbd->base, CPBOOT_SBD_HDR_OFF, 0x2000);
 	writel(0xaa, sbd->base + 0x0000);
 	writel(1, sbd->base + CPBOOT_SBD_HDR_OFF + 0x00);
 	writel(CPBOOT_SBD_NUM_CH, sbd->base + CPBOOT_SBD_HDR_OFF + 0x04);
@@ -1687,7 +1739,8 @@ static void cpboot_sbd_write_tables(struct cpboot_sbd *sbd)
 			       cfg->dl_slots * 4 + j * 4);
 		}
 
-		cpboot_zero_io(sbd->base, cfg->ul_data_off, 0x2000);
+		cpboot_zero_io(sbd->base, cfg->ul_data_off,
+			       (size_t)cfg->ul_slots * cfg->buf_size);
 		sbd->ch[i].dl_tail_shadow = 0;
 		sbd->ch[i].ul_head_shadow = 0;
 		sbd->ch[i].rx_frames = 0;
