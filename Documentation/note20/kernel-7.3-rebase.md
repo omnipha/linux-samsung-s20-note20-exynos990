@@ -298,6 +298,276 @@ Fresh `git` comparison (`5200f5f493f79f14bbdc349e402a40dfb32f23c8..2c669ff20c235
 | `M` | `include/linux/netfs.h` | shared / subsystem (modified) |
 | `M` | `include/trace/events/netfs.h` | shared / subsystem (modified) |
 
+## Commit classification against v7.3.8 (issue #68)
+
+Verification method (shallow fetches are refused by host policy in this clone, so `git cherry` could not be run against a fetched `v7.3.8` history):
+
+1. **Upstream ancestry via GitHub API:** `gh api repos/torvalds/linux/compare/4bf5d3da79c48e1df4bab82c9680c53adeff7820...v7.3` returned `status: "ahead"`, `behind_by: 0`, `ahead_by: 39883`, `merge_base_commit: "4bf5d3da79c48e1df4bab82c9680c53adeff7820"`. Every commit in `5200f5f493f7..4bf5d3da79c4` (commits 1–35) is an upstream mainline commit already in `v7.3` and `v7.3.8`.
+2. **Tree & API verification against `v7.3.8` (`~/github_repos/.upstream-linux`, `5c9866169944`):**
+   - Confirmed all 32 non-merge upstream commits (`U1`) are present in `v7.3.8`.
+   - Compared all 176 repository-authored files (`4bf5d3da79c4..2c669ff20c23`) against `v7.3.8`: 94 Added (`exynos-acpm-tmu.h` identical upstream; `exynos-acpm-tmu.c` already upstream with `acpm_set_xfer(..., true)`), 28 Modified unchanged upstream, 54 Modified also touched upstream (`18` with line overlaps + `1` `exynos-acpm-tmu.c` + API changes in `exynos-acpm-protocol.h` `acpm_ops` -> `const struct acpm_ops *ops` with `.dvfs`/`.pmic`/`.tmu`, `exynos-mailbox.c` `exynos_mbox_driver_data`, `panfrost_drv.c` `pm_runtime`/shrinker, `panfrost_mmu.c` `panfrost_mmu_enable_interrupts()`, `clk-exynos990.c` `nMUX`/`TMU_SUB_PCLK`).
+   - Verified 21 repository merges (`T10`) have empty `git diff-tree --cc` and 2 revert pairs (`#150`/`#152`, `#187`/`#188`) have empty net diffs.
+
+Summary of the 250 commits:
+- **`drop`: 60** (32 upstream `U1` + 3 upstream merges `U0` + 21 empty repo merges `T10` + 4 zero-net-diff reverted pairs)
+- **`adapt`: 22** (repo commits requiring upstream `v7.3.8` API/file conflict adaptation)
+- **`retain`: 168** (repo commits not present in `v7.3.8`)
+- **Total: 250**
+- **Separate post-`main` WIP:** `d46df9006e52` (`wip/issue-42-multipdp-dt-demux`) -> `adapt` / handle separately after `main` replay.
+
+| # | Commit | Topic | Disposition | Subject | Upstream evidence / rationale |
+|---|---|---|---|---|---|
+| 1 | `646ebdd31058` | `U1` | `drop` | media: rc: ttusbir: fix inverted error logic | Upstream commit `646ebdd31058` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 2 | `a3bf0f28d4ba` | `U1` | `drop` | fs/statmount: fix slab out-of-bounds write in statmount_mnt_idmap | Upstream commit `a3bf0f28d4ba` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 3 | `a7cf1da7ac01` | `U1` | `drop` | fs: Fix return in jfs_mkdir and orangefs_mkdir | Upstream commit `a7cf1da7ac01` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 4 | `c3880a7b10e4` | `U1` | `drop` | fuse: fix writeback array overflow when max_pages is one | Upstream commit `c3880a7b10e4` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 5 | `834e98acb748` | `U1` | `drop` | fs: fix forced iversion increment on lazytime timestamp updates | Upstream commit `834e98acb748` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 6 | `725ecd80688b` | `U1` | `drop` | nsfs: fix wrong error code returned for pidns ioctls | Upstream commit `725ecd80688b` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 7 | `859c199bb3a9` | `U1` | `drop` | fs/select: reject negative timeval components in kern_select() | Upstream commit `859c199bb3a9` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 8 | `6f0f7ac1915a` | `U1` | `drop` | netfs: Fix cancellation of a DIO and single read subrequests | Upstream commit `6f0f7ac1915a` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 9 | `cce18c263e96` | `U1` | `drop` | netfs: Fix missing locking around retry adding new subreqs | Upstream commit `cce18c263e96` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 10 | `b5782e2d462c` | `U1` | `drop` | netfs: Fix missing barriers when accessing stream->subrequests locklessly | Upstream commit `b5782e2d462c` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 11 | `8a8c0cfdf465` | `U1` | `drop` | netfs: Fix netfs_read_to_pagecache() to pause on subreq failure | Upstream commit `8a8c0cfdf465` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 12 | `2c8f4742bb76` | `U1` | `drop` | netfs: Fix potential for tearing in ->remote_i_size and ->zero_point | Upstream commit `2c8f4742bb76` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 13 | `4543a4d73794` | `U1` | `drop` | netfs: Fix zeropoint update where i_size > remote_i_size | Upstream commit `4543a4d73794` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 14 | `dc7832d05deb` | `U1` | `drop` | netfs: fix VM_BUG_ON_FOLIO() issue in netfs_write_begin() call | Upstream commit `dc7832d05deb` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 15 | `7e3d8db899d5` | `U1` | `drop` | netfs: Fix potential uninitialised var in netfs_extract_user_iter() | Upstream commit `7e3d8db899d5` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 16 | `0aad5704c6b4` | `U1` | `drop` | netfs: fix error handling in netfs_extract_user_iter() | Upstream commit `0aad5704c6b4` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 17 | `0ef37eef83fa` | `U1` | `drop` | netfs: Fix overrun check in netfs_extract_user_iter() | Upstream commit `0ef37eef83fa` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 18 | `156ac2ec2ee7` | `U1` | `drop` | netfs: Fix netfs_invalidate_folio() to clear dirty bit if all changes gone | Upstream commit `156ac2ec2ee7` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 19 | `daeb443b9281` | `U1` | `drop` | netfs: Defer the emission of trace_netfs_folio() | Upstream commit `daeb443b9281` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 20 | `7b4dcf1b9455` | `U1` | `drop` | netfs: Fix streaming write being overwritten | Upstream commit `7b4dcf1b9455` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 21 | `b6a4ae1634b3` | `U1` | `drop` | netfs: Fix potential deadlock in write-through mode | Upstream commit `b6a4ae1634b3` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 22 | `a41168aef634` | `U1` | `drop` | netfs: Fix read-gaps to remove netfs_folio from filled folio | Upstream commit `a41168aef634` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 23 | `70a7b9193bbb` | `U1` | `drop` | netfs: Fix write streaming disablement if fd open O_RDWR | Upstream commit `70a7b9193bbb` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 24 | `3e5dd91b87a8` | `U1` | `drop` | netfs: Fix early put of sink folio in netfs_read_gaps() | Upstream commit `3e5dd91b87a8` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 25 | `5046a34f0643` | `U1` | `drop` | netfs: Fix leak of request in netfs_write_begin() error handling | Upstream commit `5046a34f0643` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 26 | `dbe556972100` | `U1` | `drop` | netfs: Fix potential UAF in netfs_unlock_abandoned_read_pages() | Upstream commit `dbe556972100` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 27 | `6d91acc7fb85` | `U1` | `drop` | netfs: Fix partial invalidation of streaming-write folio | Upstream commit `6d91acc7fb85` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 28 | `ccde2ac757c7` | `U1` | `drop` | netfs: Fix folio->private handling in netfs_perform_write() | Upstream commit `ccde2ac757c7` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 29 | `ded0c6f16060` | `U1` | `drop` | netfs: Fix netfs_read_folio() to wait on writeback | Upstream commit `ded0c6f16060` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 30 | `9871938f99cc` | `U1` | `drop` | netfs, afs: Fix write skipping in dir/link writepages | Upstream commit `9871938f99cc` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 31 | `c0410adf3da6` | `U1` | `drop` | afs: Fix the locking used by afs_get_link() | Upstream commit `c0410adf3da6` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 32 | `45205929a3a3` | `U0` | `drop` | Merge patch series "netfs: Miscellaneous fixes" | Upstream commit `45205929a3a3` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 33 | `8a220d1c312c` | `U1` | `drop` | cachefiles: Fix error return when vfs_mkdir() fails | Upstream commit `8a220d1c312c` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 34 | `5dfa01ef37a8` | `U0` | `drop` | Merge tag 'vfs-7.1-rc5.fixes' of git://git.kernel.org/pub/scm/linux/kernel/git/vfs/vfs | Upstream commit `5dfa01ef37a8` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 35 | `4bf5d3da79c4` | `U0` | `drop` | Merge tag 'media/v7.1-3' of git://git.kernel.org/pub/scm/linux/kernel/git/mchehab/linux-media | Upstream commit `4bf5d3da79c4` (ancestor of `v7.3` via `4bf5d3da79c4...v7.3`, verified in `v7.3.8` tree) |
+| 36 | `13e4b531bcc1` | `T1` | `retain` | arm64: dts: exynos: add initial Note20 Ultra c2s | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 37 | `8a7dac6262cc` | `T1` | `retain` | arm64: dts: exynos: c2s rescue kernel, initramfs and build/verify tooling | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 38 | `94aa5ebf555e` | `T1` | `retain` | c2s-rescue: pin release string and build epoch for reproducible artifacts | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 39 | `fe86d422c013` | `T10` | `drop` | Merge pull request #2 from omnipha/feature/issue-1-c2s-minimal-kernel-rescue | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 40 | `5cdeda3df9ad` | `T1` | `retain` | README: drop the trailing blank line at EOF | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 41 | `35145a35178e` | `T10` | `drop` | Merge pull request #3 from omnipha/fix/issue-1-readme-eof-blank | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 42 | `50d913a786a8` | `T1` | `retain` | c2s: diag kernel M1+M2 (idmap FB access after MMU on), rescue menu/verify additions | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 43 | `ae019d96b197` | `T1` | `retain` | c2s: USB-C rescue channel - ACM/ttyGS serial console independent of display and network | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 44 | `2edceddbe123` | `T1` | `retain` | c2s: minimal USB baseline - drop C2S_DIAG, ACM independent of NCM/RNDIS, signed AVB | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 45 | `f732bf00034a` | `T1` | `retain` | c2s: bake the operator SSH key into the packaged image (issue #4 blocker) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 46 | `8b45338c198d` | `T1` | `retain` | c2s: fix USB PHY vbus supplies and DTBO label collision on the live DWC3 | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 47 | `b84633324e93` | `T1` | `retain` | c2s: make the defconfig selectable and the C2S_DIAG gate build-mode aware | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 48 | `6cd1ea16185e` | `T1` | `retain` | c2s: add the DECON command-mode refresh trigger after the M1/M2 paints | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 49 | `04b9bd6f5840` | `T1` | `retain` | c2s: fix the M2 band colour and add the M1b/M3/M4 marker ladder | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 50 | `4d738dd17875` | `T1` | `retain` | c2s: add a band-colour gate that catches striped/faint marker bands | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 51 | `9722d2426e66` | `T1` | `retain` | c2s: record candidate 4 - marker ladder, colour defect, build 5 artifacts | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 52 | `269ccf4b39e9` | `T1` | `retain` | c2s: fix the M1b entry-path control flow and add passwordless sudo (issue #5) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 53 | `3fb7c52b5ba3` | `T1` | `adapt` | c2s: add the C-level milestone ladder for the M2->USB window (issue #5) | init/main.c context shifted by upstream xbc_snprint_cmdline removal in v7.3.8 |
+| 54 | `642658dfce44` | `T1` | `retain` | c2s: reserve fb2, add the scanout discriminator and cap the gadget at HS (issue #5) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 55 | `0c8dd40d3116` | `T1` | `retain` | c2s: repaint fb2 through the linear map and re-lay the milestone ladder (issue #5) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 56 | `58bc8b6b2c00` | `T1` | `retain` | c2s: bisect the C2..C3 window and fix the pre-workqueue kick (issue #5) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 57 | `0a7236ffe5e3` | `T1` | `retain` | c2s: userspace gadget stage bands U1-U5 with failure colors (issue #5, diag11 step 1) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 58 | `75c75158ca7a` | `T1` | `retain` | c2s: kernel-side stage bands K1-K4, fbcon enabled and diag11 gates (issue #5) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 59 | `177593d3fc9e` | `T1` | `retain` | c2s: standalone panel text console (dmesg on panel) and diag12 gates (issue #5) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 60 | `8ed4eff78899` | `T1` | `retain` | c2s: resolve DWC3 gadget UDC registration collision and diag13 gates (issue #5) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 61 | `4d9c6e5b4d23` | `T1` | `retain` | c2s: enable CONFIG_UNIX for passwordless sudo-rs and diag14 gates (issue #5) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 62 | `4e10ac37e8af` | `T2` | `adapt` | c2s: add Exynos 990 UFS PHY driver and host support (issue #5) | ufs-exynos.c context adjacent to exynosautov920 additions in v7.3.8 |
+| 63 | `2a9e8e0c016d` | `T2` | `retain` | c2s: enable UFS nodes, regulators, and kernel configs (issue #5) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 64 | `b3ddc9a6dca0` | `T1` | `retain` | c2s: initramfs partition mapping, safe boot flashing, and verification gates (issue #5) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 65 | `fa841ab6e1bf` | `T1` | `retain` | c2s: record diag15 storage bring-up, artifacts, and reboot-mode findings (issue #5) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 66 | `4a8f1dd18bc8` | `T1` | `retain` | c2s: remove trailing blank line at EOF in c2s-reboot-recovery | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 67 | `1bb303222696` | `T1` | `retain` | c2s: prevent unused clock and power domain disable in cmdline (issue #5) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 68 | `28c0a0a1d5af` | `T3` | `adapt` | c2s: port ACPM mailbox and S2MPS19 PMIC regulator stack (issue #13) | exynos-mailbox.c refactored to exynos_mbox_driver_data in v7.3.8; acpm_ops->pmic API |
+| 69 | `1158b016dc8e` | `T4` | `adapt` | c2s: add S2DOS05 touchscreen regulators and s6sy761 touch support (issue #12) | s2dos05-regulator.c s2dos05_pmic_id updated upstream; adapt touch-only driver |
+| 70 | `d09c0a954ccd` | `T4` | `retain` | c2s: expose DRM/KMS simpledrm display card0 on bootloader framebuffer (issue #9) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 71 | `e48b5201de36` | `T5` | `retain` | c2s: add Panfrost Mali-G77 GPU and G3D power domain support (issue #10) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 72 | `37ae11fc3c34` | `T4` | `retain` | c2s: fix touchscreen axis initialization, pinctrl, and add touch probe (issue #17) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 73 | `bee289de4165` | `T5` | `retain` | c2s: add G3D supply regulator, OPP table, and GPU probe (issue #18) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 74 | `8c2663a1f3a6` | `T3` | `adapt` | c2s: verify and document S2MPS19 PMIC chip-id offset against z3s findings (issue #19) | exynos990-pmic-probe.c uses ops.pmic_ops -> adapt to ops->pmic in v7.3.8 |
+| 75 | `ff052bbfbbee` | `T8` | `retain` | c2s: record diag19 on-device test results for issues #17, #18, #19 | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 76 | `c517837df59f` | `T4` | `retain` | c2s: update touch live capture measurements for diag19 (issue #17) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 77 | `a36cccb49d9a` | `T1` | `retain` | c2s: add Debian rootfs builder, kernel configs, and switch_root initramfs path (issue #8) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 78 | `2ff871879d9a` | `T2` | `retain` | c2s: fix UFS fatal bus error during heavy writes with manual WB flush and req list quirks (issue #20) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 79 | `8b5be1bd8b16` | `T2` | `retain` | c2s: fix UFS OCS=1 and timeouts (issue #20) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 80 | `ef715af6519e` | `T2` | `retain` | c2s: match exynos990 UFS driver 1:1 with z3s reference (diag22a, issue #20) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 81 | `cbf7804331ef` | `T2` | `adapt` | c2s: stock UFS IO coherency and rescue boot menu default (diag22b, issue #20) | ufs-exynos.c UFS_EXYNOS990_SHARABLE adjacent to UFS_EXYNOSAUTOV920_SHARABLE in v7.3.8 |
+| 82 | `5d3dc5a6f93b` | `T2` | `retain` | c2s: cap UFS link negotiation to HS Gear 3 (diag22c, issue #20) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 83 | `cc7b552e54d0` | `T2` | `retain` | c2s: force 32-bit UFS DMA mask with SWIOTLB bounce buffers (diag22d, issue #20) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 84 | `b79f200b6d06` | `T1` | `retain` | c2s: poll init supervision loop every 1s for responsive rootfs trigger | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 85 | `b69f19da56a7` | `T8` | `retain` | c2s: add stock firmware reserved-memory nodes to exynos990-c2s.dts (diag24, issue #21) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 86 | `80df2397384b` | `T8` | `retain` | docs: document diag23 fallback (issue #20) and diag24 candidate (issue #21) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 87 | `f30a2e0bd24b` | `T8` | `retain` | docs: record standing issue-driven agent workflow and measurement guidelines (issue #21) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 88 | `2ba99a612f89` | `T1` | `retain` | c2s: rootfs handoff instrumentation and recovery (diag25, issue #8, issue #21) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 89 | `fa762428b736` | `T1` | `retain` | c2s: rootfs gadget network discovery and auto-sync (diag26, issue #8) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 90 | `672a70360cd1` | `T5` | `retain` | c2s: disable gpu@18500000 to isolate post-switch_root hang (diag27, issue #22) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 91 | `a2ea8824a3cb` | `T5` | `retain` | c2s: re-enable gpu@18500000 and keep pd_g3d always-on (diag28, issue #22) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 92 | `4740baa65c5f` | `T5` | `retain` | c2s: enable CONFIG_PSTORE and ramoops@eb308000 in stock debug_snapshot region (diag28b, issue #23) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 93 | `586ae4f128a6` | `T1` | `retain` | c2s: rootfs carries display trigger, scale 3, unlocked Phosh, touch calibration, power-key ignore, GPU renderer (issues #9, #17, #10) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 94 | `83bc40fbf8b4` | `T10` | `drop` | c2s: hardware-accepted intermediate state (display, touch, GPU, unlocked Phosh, rescue chain) (#24) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 95 | `40c694488685` | `T1` | `retain` | c2s: default to software rendering for the Phosh session (issue #10) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 96 | `5a469345eb68` | `T10` | `drop` | Merge pull request #28 from omnipha/fix/issue-10-pixman-session | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 97 | `dd95e2d4d2fa` | `T6` | `adapt` | c2s: add post-SSH staged Exynos990 PCIe0 bring-up with S1-S8 safeguards (diag29c, stage a3, issue #11) | pci-exynos.c header context shifted (mod_devicetable.h removed in v7.3.8) |
+| 98 | `e114a1af2e8a` | `T6` | `retain` | c2s: mask Root Port ASPM L0s/L1 and split PCIe scan/probe into stages 4-6 (diag29d, stage a4, issue #11) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 99 | `ffa3f8222071` | `T6` | `adapt` | c2s: add built-in brcmfmac, stage 6 endpoint probe gate, and stage 7 trigger (diag29e, stage a5, issue #11) | pcie-designware-host.c dw_pcie_host_init use_imsi_rx moved in v7.3.8 |
+| 100 | `886acf8cb76b` | `T6` | `retain` | c2s: stage stock BCM4375 firmware/NVRAM and rescue iw tool (diag29f, stage a6, issue #11) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 101 | `c0e335eeafc9` | `T6` | `retain` | c2s: update stage-a6 NVRAM docs to Murata 1rh_es43_b1 and verify boot.img ramdisk SHA (diag29f, stage a6, issue #11) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 102 | `a9a28288a4cf` | `T6` | `retain` | c2s: enable built-in CONFIG_PACKET=y for wpa_supplicant PF_PACKET (diag29h, stage a7, issue #11) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 103 | `4e870b483d34` | `T5` | `retain` | drm/panfrost: program GPU_COHERENCY_ENABLE after reset (diag29g, issue #10) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 104 | `68c997c92f0f` | `T8` | `retain` | AGENTS: lift host-only hardware boundary, worker flashes and measures itself (owner override, issue #7) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 105 | `15d4cb4b34db` | `T10` | `drop` | Merge pull request #39 from omnipha/chore/agents-autonomous-hardware | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 106 | `9c94f34ce227` | `T8` | `retain` | AGENTS: drop backup-before-flash and gate ceremony (owner decision, issue #7) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 107 | `b387866cdc13` | `T6` | `retain` | c2s: add bounded idempotent post-USB-SSH PCIe stage 1-7 activation (stage a8, issue #11) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 108 | `252c5e47de77` | `T10` | `drop` | Merge pull request #40 from omnipha/chore/agents-no-backups | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 109 | `f777803c7ef2` | `T6` | `retain` | c2s: provision BCM4375 fw, NM profile, timesyncd in rootfs and log rescue hostkey (issue #11) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 110 | `b4a4ea6d43d4` | `T1` | `retain` | c2s: default boot_menu to rootfs with bounded rescue fallback (issue #7) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 111 | `4eb0e77da9fe` | `T1` | `retain` | c2s: add rescue linger, greetd runtime ordering, and fb0 unblank to rootfs (issue #7) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 112 | `5fa63f54c1ae` | `T5` | `adapt` | drm/panfrost: map BOs cacheable on Exynos 990 and add clean Mesa G77 + Phosh Panfrost fallback (issue #10) | panfrost_drv.c shrinker_lock removed and pm_runtime flow changed in v7.3.8 |
+| 113 | `3fd82e4f2b39` | `T5` | `retain` | c2s: add non-destructive GPU/GLES2 acceptance and failure capture helper (stage b2, issue #10) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 114 | `1690f90d5c86` | `T5` | `retain` | c2s: support c2s-phosh-session fallback and /opt/mesa-g77 in gpu-accept helper (issue #10) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 115 | `915a5545456b` | `T10` | `drop` | Merge verified WiFi, direct Debian/Phosh boot, and Panfrost Mali-G77 support (issues #7, #10, #11) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 116 | `65e60303102a` | `T4` | `retain` | c2s: enable HSI2C7 bus behind USI7 (gpp1-6/7) for MAX77705 (step A, issue #30) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 117 | `416193057d97` | `T4` | `retain` | c2s: enable MAX17050 fuel gauge on HSI2C7 @0x36 with 5 mOhm shunt (step C, issue #30) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 118 | `bf1103bb0520` | `T10` | `drop` | Merge verified HSI2C7 bus and MAX17050 fuel gauge support (issue #30) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 119 | `0446e60d5648` | `T4` | `retain` | power: supply: max77705_charger: support standalone I2C on c2s HSI2C7 @0x69 (issue #14) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 120 | `7642e676c607` | `T10` | `drop` | Merge verified standalone MAX77705 charger support (issue #14) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 121 | `c5b8a214f7b1` | `T3` | `adapt` | c2s: add ACPM CPU DVFS driver and single-slot response polling (issue #14) | exynos990-acpm-cpufreq.c (ops->dvfs) and exynos-acpm.c (acpm_rx_data) in v7.3.8 |
+| 122 | `3c5176f8ddac` | `T3` | `adapt` | firmware: exynos-acpm: serialize single-slot wait under tx_lock (issue #14) | exynos-acpm.c single-slot wait on v7.3.8 acpm_do_xfer |
+| 123 | `633bc77baaf6` | `T10` | `drop` | Merge branch 'feature/issue-14-acpm-cpufreq' (ACPM CPU DVFS, issue #14) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 124 | `1fa288ca804d` | `T3` | `adapt` | c2s: add syscon power-off via PS_HOLD and ACPM WTSR/SMPL prep (issue #14) | exynos-acpm.c poweroff prep on v7.3.8 exynos-acpm.c |
+| 125 | `e40e0641a5f4` | `T3` | `retain` | c2s: silence secondary stock DTBO gpio_keys shadow node (issue #14) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 126 | `5b2f699683a7` | `T3` | `adapt` | firmware: exynos-acpm: clear WTSR/SMPL in SYS_OFF_MODE_POWER_OFF_PREPARE (issue #14) | exynos-acpm.c clear WTSR/SMPL on v7.3.8 exynos-acpm.c |
+| 127 | `85da8e3eeda0` | `T10` | `drop` | Merge branch 'feature/issue-14-poweroff' (power-off & gpio_keys shadow fix, issue #14) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 128 | `1075b4ee1972` | `T3` | `adapt` | c2s: wire real CMU clocks, filter S2MPS19 by DT, retire pd_ignore_unused (issue #13) | clk-exynos990.c MUX->nMUX refactor in v7.3.8; s2mps19 ops->pmic |
+| 129 | `4386f39c05d8` | `T8` | `retain` | chore: revert verify.sh changes and trim AGENTS.md gates per owner steer | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 130 | `ea562c80ad3d` | `T8` | `retain` | chore: withdraw AGENTS.md flash/analysis time-box rule per owner correction | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 131 | `6b828f95933b` | `T5` | `retain` | arm64: dts: exynos990: drop CLK_GOUT_CMU_G3D_SWITCH bus clock on gpu to restore Panfrost (issue #10) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 132 | `c9276fc0e8ce` | `T10` | `drop` | Merge branch 'fix/gpu-panfrost-regression' (restore Panfrost GLES2, issue #10) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 133 | `7eb8711eff0f` | `T1` | `retain` | c2s: add no-userspace ttyGS0 Magic SysRq reboot and panic=10 timeout (issue #22) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 134 | `1fe2e9dbe454` | `T10` | `drop` | Merge branch 'feature/boot-robustness-sysrq-panic' (ttyGS0 SysRq + panic=10) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 135 | `55e15efe7bdc` | `T8` | `retain` | arm64: dts: exynos990-c2s: prune dynamic ION/TWRP nodes from reserved-memory (issue #21) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 136 | `eea053fa7d11` | `T10` | `drop` | Merge branch 'feature/issue-21-reserved-memory-audit' (reserved-memory audit, issue #21) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 137 | `a5151ca4f280` | `T3` | `adapt` | firmware: exynos990-pmic-probe: read CHIPID from S2MPS19_TYPE_COMMON (issue #19) | exynos990-pmic-probe.c ops.pmic_ops -> ops->pmic in v7.3.8 |
+| 138 | `e08951a7cfb5` | `T10` | `drop` | Merge branch 'fix/issue-19-acpm-pmic-chipid' (read PMIC CHIPID 0x55 via TYPE_COMMON, issue #19) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 139 | `0dd4bcbcccff` | `T4` | `retain` | c2s: fix max77705 charger bugs and wire Bluetooth UART1/USI (issue #14, issue #31) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 140 | `e4e16a431f76` | `T10` | `drop` | Merge branch 'feature/issue-14-31-charger-bt' (max77705 charger fixes + BT UART1/USI, issue #14, issue #31) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 141 | `decfb5323d29` | `T4` | `retain` | c2s-rescue: add c2s-charge.service for >500mA max77705 limit (issue #14) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 142 | `10d88d949079` | `T3` | `adapt` | c2s: add CMU_AUD/pd_aud from z3s and retire clk_ignore_unused (issue #13) | clk-exynos990.c & samsung,exynos990.h CLK_GOUT_PERIS_TMU_SUB_PCLK=20 in v7.3.8 |
+| 143 | `c149b588dd74` | `T3` | `adapt` | c2s: add ACPM TMU thermal zones and cpufreq cooling (issue #14) | drop upstream exynos-acpm-tmu.{c,h}/Makefile/tmu_ops in v7.3.8; adapt thermal to ops->tmu |
+| 144 | `e5378afdbe60` | `T4` | `retain` | c2s: wire CS35L41 speaker amps on USI/HSI2C31 (issue #15) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 145 | `b52d20df607b` | `T1` | `retain` | c2s-rescue: add librsvg2-common to rootfs package list for Phosh SVG icons (issue #7) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 146 | `47458e170f7e` | `T4` | `retain` | c2s: add Exynos 990 DSIM0 DCS backlight driver for s6e3hac (issue #43) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 147 | `5b2b0ce0003d` | `T1` | `retain` | c2s-rescue: add wireless-regdb and upstream regdb reload service (issue #7) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 148 | `a96ccf6a81fd` | `T1` | `retain` | c2s: enable CONFIG_USER_NS and CONFIG_IPC_NS for Chromium sandbox (issue #51) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 149 | `3cab93166cea` | `T10` | `drop` | Merge branch 'fix/issue-51-user-ns' (enable USER_NS/IPC_NS for Chromium sandbox, issue #51) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 150 | `9b9772f985b9` | `T1` | `drop` | c2s-rescue: sync mb008 userspace (chromium, node, wlr-randr, git, c2s-touch-rotate) (issue #51) | Reverted pair (`#150` + `#152`, `git diff 3cab93166cea..9a46878634d5` is empty) |
+| 151 | `0e5514ef7c41` | `T10` | `drop` | Merge branch 'chore/rootfs-sync-mb008' (sync mb008 userspace provisioning, issue #51) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 152 | `9a46878634d5` | `T1` | `drop` | Revert rootfs provisioning sync per owner directive (userspace lives on mb008 rootfs, issue #51) | Reverted pair (`#150` + `#152`, `git diff 3cab93166cea..9a46878634d5` is empty) |
+| 153 | `ac9c55358837` | `T5` | `adapt` | drm/panfrost: prevent cold-boot shader/L2 power-off wedge on Exynos 990 (issue #10) | panfrost_drv.c pm_runtime_forbid adapted to v7.3.8 probe pm_runtime flow |
+| 154 | `43ce4ceb3b07` | `T4` | `retain` | WIP issue #48: wire NXP NCI NFC on hsi2c_25 (untested; fingerprint qbt2000 blocked by TEEGRIS) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 155 | `574bab19c3b2` | `T4` | `retain` | c2s: add Hall GPIO switches and enable IIO without sx9360 (issue #44) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 156 | `41c385bae3be` | `T4` | `retain` | WIP issue #49: MAX77705 Type-C role switch, OTG VBUS, usbdrd set_mode, u_ether fix (untested on hardware) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 157 | `1629c69b2a1c` | `T4` | `retain` | c2s: enable CONFIG_USB=y for DWC3 dual-role and xHCI (issue #49) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 158 | `2aed6a872be2` | `T1` | `retain` | c2s-rescue: run offline e2fsck before switch_root and reserve sec_debug_magic (issue #52) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 159 | `4851bf3948d6` | `T4` | `retain` | input: wacom_i2c: add Samsung W90xx EMR protocol and c2s i2c-gpio bus (issue #45) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 160 | `fa00f35bad8a` | `T4` | `retain` | input/leds: wire CS40L25A ROM haptics and S2MPB02 torch LED on c2s (issue #46) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 161 | `b0c46caa3715` | `T5` | `adapt` | drm/panfrost: restore Exynos 990 SYSREG_G3D coherency, pd_g3d TZPC SMC, and MMU IRQ mask (issue #53) | panfrost_mmu.c MMU IRQ enable already in v7.3.8 (panfrost_mmu_enable_interrupts); keep SYSREG_G3D/TZPC |
+| 162 | `27c33a0d04e1` | `T4` | `retain` | usb: typec: max77705_r8s: harden non-PD host role + CTRL1 init and enable USB audio (issue #49) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 163 | `04cfc69f4519` | `T4` | `retain` | iio: proximity: sx9360: wire c2s SAR grip sensor on i2c-gpio and S2MPS19 LDO24M (issue #44) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 164 | `9bf8f22c45c2` | `T5` | `retain` | arm64: dts: exynos990-c2s: add staged thermal trips and GPU devfreq cooling (issue #54) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 165 | `2bc708289e12` | `T4` | `adapt` | nfc: nxp-nci: wire c2s LDO22 power, PMU oscclk_nfc, and coldreset/clk_req (issue #48) | nxp-nci/i2c.c request_threaded_irq irqflags + nxp_nci_remove added in v7.3.8 |
+| 166 | `526aeb8e901e` | `T4` | `retain` | iio: light: add tcs3407 ALS driver and c2s I2C wiring (issue #44) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 167 | `4303f5d6918f` | `T4` | `retain` | nfc: nxp-nci: drain power-on CORE_RESET_NTF before NCI reset (issue #48) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 168 | `58926d7a8e26` | `T7` | `retain` | leds: s2mpb02: register DT regulators child as LDO supplies (issue #41) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 169 | `f2cc3b62550c` | `T7` | `retain` | media/i2c: s5k3m5: allow 26 MHz MCLK and log chip ID at probe (issue #41) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 170 | `bf02ff9bf348` | `T7` | `retain` | arm64: dts: exynos990-c2s: enable camera USI buses, s2mpb02 LDOs, tele cam 2.8V rail (issue #41) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 171 | `0c14b76de5ad` | `T7` | `retain` | arm64: c2s_rescue: enable MEDIA/V4L2, s5k3m5 and ak7375 (issue #41) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 172 | `f9d1c45193d6` | `T7` | `retain` | arm64: dts: exynos990-c2s: add sysreg to usi_cam1 and usi_cam13 (issue #41) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 173 | `68e9b4905b97` | `T7` | `retain` | arm64: dts/driver: enable camera rails and log USI/s5k3m5 state (issue #41) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 174 | `d87bb607a4a2` | `T7` | `retain` | bisect(#41): isolate ac524d099150 hunk 1 - s5k3m5 CLK_DOUT_CMU_CIS_CLK0 (issue #41) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 175 | `5ca10ad449fb` | `T7` | `retain` | bisect(#41): isolate ac524d099150 hunk 2 - s5k3m5 settle/logging (issue #41) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 176 | `d8eb43fe2d9c` | `T7` | `retain` | bisect(#41): isolate ac524d099150 hunk 3 - pinctrl-samsung logging (issue #41) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 177 | `a7fbd3b96de0` | `T7` | `retain` | media/i2c: s5k3m5: log MCLK clock-framework parent chain at power_on (issue #41) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 178 | `b6ffad18028e` | `T7` | `retain` | leds/dts: s2mpb02: wire BUCK2 1.3V supply for 1.05V camera LDOs and log writes (issue #41) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 179 | `c8901de3fea9` | `T7` | `retain` | media/dts: s5k3m5: sequence MCLK pinmux and reset after supplies (issue #41) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 180 | `41a46b5c8c43` | `T7` | `retain` | leds: s2mpb02: wire .supply_name = "vin" on LDO descriptors (issue #41) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 181 | `345922c2f791` | `T3` | `retain` | watchdog/dts: enable Exynos990 s3c2410_wdt with 30s timeout | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 182 | `3dc493217b11` | `T9` | `retain` | arm64: dts: exynos990-c2s: add disabled USI16/cpboot SPI anchor (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 183 | `82bf1ad13ddc` | `T9` | `retain` | arm64: dts/spi: enable usi_cpboot/spi_cpboot (cpboot_spi@0) and probe logging (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 184 | `25856513448b` | `T9` | `retain` | soc: samsung: add boot-inert Shannon 5123 cpboot-ctrl GPIO driver (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 185 | `67b7caac3b14` | `T9` | `retain` | soc: samsung: cpboot-ctrl: rename sysfs power attr to cp_power (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 186 | `d7efe88ad25b` | `T9` | `retain` | pci: exynos: add boot-inert Exynos990 PCIe2 (HSI2) anchor for modem (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 187 | `116ad207df27` | `T9` | `drop` | pci: exynos: treat absent vpcie supply as external power on Exynos990 (issue #42) | Reverted pair (`#187` + `#188`, `git diff d7efe88ad25b..b6e1c09cf9aa` is empty) |
+| 188 | `b6e1c09cf9aa` | `T9` | `drop` | Revert "pci: exynos: treat absent vpcie supply as external power on Exynos990 (issue #42)" | Reverted pair (`#187` + `#188`, `git diff d7efe88ad25b..b6e1c09cf9aa` is empty) |
+| 189 | `b320d727ff4b` | `T10` | `drop` | Merge wip/issue-42-pcie2-probe: PCIe2 anchor d7efe88ad25b + revert 116ad207df27 (issue #42) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 190 | `7f13c4c1160d` | `T9` | `retain` | pci: exynos: defer PCIe2 (HSI2) resources and absent-vpcie handling to stage > 0 (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 191 | `311796c2914a` | `T9` | `retain` | pci: exynos: enable HSI2 clocks before pinctrl/PERST in stage 2 (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 192 | `d089e871f5a3` | `T9` | `retain` | soc: samsung: cpboot-ctrl: wire deferred stock active pinctrl (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 193 | `fdec1f8d65fb` | `T9` | `retain` | pci: exynos: implement PCIe2 (HSI2) stage 3 local CMU, Gen4 PHY, and DBI check (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 194 | `53ece4ae8894` | `T9` | `retain` | pci: exynos: implement PCIe2 (HSI2) stage 4 RC and LTSSM support (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 195 | `2e305e30aaef` | `T9` | `retain` | pci: exynos: enable PCIe2 (HSI2) stages 5-7 bus scan and RC probe (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 196 | `32e839a1c4b5` | `T9` | `retain` | arm64: dts: exynos990: set pcie_modem num-lanes to 2 (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 197 | `ae5562dc155c` | `T9` | `retain` | pci: exynos: add opt-in relink and bus rescan for PCIe2 (HSI2) (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 198 | `1171e374b4aa` | `T9` | `retain` | soc: samsung: add boot-inert cpboot_spi driver for contiguous BOOT load (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 199 | `766fb0d436d3` | `T9` | `retain` | soc: samsung: cpboot-ctrl: add opt-in ap2cp_wake sysfs control (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 200 | `8aead188131c` | `T9` | `retain` | soc: samsung: cpboot-spi: add opt-in clk_2m15 sysfs runtime clock scaling (issue #56) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 201 | `fc7ae45f9997` | `T3` | `adapt` | firmware: exynos990: add boot-inert pmic_dump sysfs attribute (issue #42) | exynos990-pmic-probe.c ops.pmic_ops -> ops->pmic in v7.3.8 |
+| 202 | `c112750a451b` | `T9` | `retain` | soc: samsung: cpboot-spi: add opt-in rx_capture MISO sysfs diagnostics (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 203 | `7fe6b261a5d3` | `T10` | `drop` | Merge wip/issue-42-cpboot-spi-rx into main (issue #42, SPI16 RX MISO opt-in diagnostics) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 204 | `a4a87e100db3` | `T9` | `retain` | soc: samsung: cpboot-spi: add opt-in loopback SPI_LOOP sysfs control (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 205 | `2135aa75aa6b` | `T10` | `drop` | Merge wip/issue-42-cpboot-spi-loopback into main (issue #42, boot-inert SPI_LOOP sysfs) | Empty repo merge commit (`git diff-tree --cc` = 0 files); dropped by `git rebase --onto` |
+| 206 | `acdfbb1a00ef` | `T3` | `adapt` | firmware: exynos990: extend pmic_dump to s2mps19 0x10..0x1f and 0x40..0x45 (issue #42) | exynos990-pmic-probe.c ops.pmic_ops -> ops->pmic in v7.3.8 |
+| 207 | `9ba87a3ad9e8` | `T9` | `retain` | soc: samsung: cpboot-spi: add opt-in miso_pull pinctrl diagnostic (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 208 | `0f0d558eeace` | `T9` | `retain` | soc: samsung: cpboot-spi: add opt-in hw_cs pinctrl diagnostic (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 209 | `e9f3b96da990` | `T9` | `retain` | pci: exynos: override Shannon 5123 BOOT class code for BAR assignment (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 210 | `df984b4706b1` | `T9` | `retain` | soc: samsung: cpboot-ctrl: add opt-in shmem_dump sysfs diagnostic (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 211 | `85c33c3b6986` | `T9` | `retain` | soc: samsung: cpboot: add opt-in Shannon PCI MSI probe (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 212 | `91193c920d27` | `T9` | `retain` | arm64: dts: exynos990-c2s: add cp_rmem inbound dma-ranges on pcie_modem (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 213 | `28f555b6759f` | `T9` | `retain` | soc: samsung: cpboot-ctrl: add opt-in HSI2 S2MPU grant for cp_rmem (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 214 | `e86c0ba01ac6` | `T9` | `retain` | soc: samsung: cpboot: add opt-in BAR0 read and MSI IRQ probe (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 215 | `34c01d427b05` | `T9` | `retain` | pci: exynos: clear HSI2 Root Port DBI2 BAR masks (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 216 | `e901b9f94df1` | `T9` | `retain` | soc: samsung: cpboot-ctrl: add opt-in shmem_boot_prep and ring dump (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 217 | `1599f8c8d92c` | `T9` | `retain` | pci: exynos: add opt-in PCIe2 (HSI2) msi_diag sysfs diagnostic (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 218 | `8195aa978ad2` | `T9` | `retain` | pci: exynos: add opt-in PCIe2 (HSI2) irq2_msi_en MSI dispatch with storm guard (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 219 | `514c9235b8f9` | `T9` | `retain` | soc: samsung: cpboot-ctrl: add opt-in /dev/cpboot_shmem transport (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 220 | `86ab21ad41a6` | `T9` | `retain` | soc: samsung: cpboot: add opt-in bar0_write sysfs control (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 221 | `8357f1155a50` | `T9` | `retain` | arm64: dts: exynos990-c2s: add cp_rmem_2 inbound dma-ranges on pcie_modem (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 222 | `0a299dfbfd9d` | `T9` | `retain` | soc: samsung: cpboot-ctrl: extend opt-in s2mpu_grant to cp_rmem_2 (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 223 | `d7f82d8f7713` | `T9` | `retain` | soc: samsung: cpboot-ctrl: add opt-in /dev/cpboot_pktproc for cp_rmem_2 (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 224 | `6ad7322ad8fe` | `T1` | `retain` | arm64: c2s_rescue_defconfig: enable TASKSTATS, TASK_XACCT and TASK_IO_ACCOUNTING (issue #58) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 225 | `c6d7d6792184` | `T1` | `retain` | arm64: c2s: enable io cgroup, cpuset and high-res timers (issue #59, #60) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 226 | `fcea3d88331c` | `T1` | `retain` | c2s-rescue: add verify.sh gates for CONFIG_HIGH_RES_TIMERS (issue #60) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 227 | `b6daf09d39b3` | `T9` | `retain` | pci: exynos: add opt-in cp_msi_rmem target for PCIe2 (HSI2) (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 228 | `f426db30da88` | `T9` | `retain` | soc: samsung: cpboot: notify msi_count sysfs on Shannon MSI (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 229 | `9a339ade6a71` | `T9` | `retain` | soc: samsung: cpboot: add opt-in CPIF SBD char devices (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 230 | `c67ef1798d22` | `T9` | `retain` | soc: samsung: cpboot: add opt-in rmnet0 netdev on SBD ch=10 (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 231 | `e598fc77c3bb` | `T9` | `retain` | soc: samsung: cpboot: add opt-in PktProc v2 initialization and status (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 232 | `541898e3039d` | `T9` | `retain` | soc: samsung: cpboot: add MSI-driven poll() on cpboot_shmem (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 233 | `f9546ec9cf64` | `T9` | `retain` | pinctrl: samsung: mask and ack wakeup EINTs before attaching handlers (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 234 | `2f339b710aa1` | `T9` | `retain` | arm64: dts: exynos990: add wakeup-interrupt-controller to pinctrl_cmgp (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 235 | `a8f0ab85b98e` | `T9` | `retain` | soc: samsung: cpboot: add opt-in phone-active/cp2ap-wake IRQs and cp_events (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 236 | `85c0e2d83730` | `T9` | `retain` | soc: samsung: exynos-cpboot: add pda_active, cp_mbox, and kerneltime sync (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 237 | `72b56ecbdb5d` | `T9` | `retain` | soc: samsung: cpboot: add ap_status, lcd_status, ap2cp_msg, and cp_mbox notify (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 238 | `c32eb2443437` | `T9` | `retain` | soc: samsung: cpboot: add umts_ipc1, umts_router, umts_dm0, umts_csd SBD channels (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 239 | `5697afad0c2f` | `T9` | `retain` | soc: samsung: cpboot: add opt-in ds_det and cp_mbox ap_ds_det (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 240 | `6fdb62c03fb5` | `T9` | `retain` | soc: samsung: cpboot: add opt-in uart_noti and cp_mbox ap_uart_noti (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 241 | `21a0250967c7` | `T9` | `retain` | soc: samsung: cpboot: enable multi-vector MSI dispatch and per-vector stats (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 242 | `96b833fe641f` | `T9` | `retain` | soc: samsung: cpboot: wire ap2cp_wake BIT(1) doorbell and opt-in pcie_link_ack (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 243 | `7b8fe44581ad` | `T9` | `retain` | soc: samsung: cpboot: add umts_cass and rmnet1..3 SBD channels (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 244 | `30b264e53815` | `T9` | `retain` | soc: samsung: cpboot: add rmnet4..7, smd4, and umts_ciq0 SBD channels (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 245 | `247f76d963f5` | `T9` | `retain` | pci: exynos: reset HSI2 core and re-init RC/RP on PCIe2 relink (issue #42, #55) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 246 | `5e4cc35d302c` | `T9` | `retain` | pci: exynos: preserve irq2_msi_en across PCIe2 relink (issue #42, #55) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 247 | `d69a2fd5052a` | `T9` | `retain` | soc: samsung: cpboot: align SBD ring sizes with DT iodevs (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 248 | `3cabb0c87a9b` | `T9` | `retain` | soc: samsung: cpboot: add opt-in cp_ps_hold EINT IRQ to cp_events (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 249 | `63c9d424120d` | `T9` | `retain` | soc: samsung: cpboot: tear down SBD and PktProc on cp_power off/reset (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+| 250 | `2c669ff20c23` | `T9` | `retain` | soc: samsung: cpboot: align PktProc v2 ring ptrs and SKTBUF pool (issue #42) | Not in `v7.3.8` (`c2s`/Exynos990-specific or unmerged driver/rescue work) |
+
 ## Replay
 
 ```sh
