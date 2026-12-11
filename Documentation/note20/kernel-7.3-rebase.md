@@ -586,6 +586,10 @@ Creating `rebase-7.3.x` from `v7.3.8` (`5c986616994475d0e5f56f22dfddd2fadcd2c07b
 - Unbounded `git fetch --no-tags` of `v7.3.8` from `stable/linux.git` pulls full kernel tag history (>18 minutes, disallowed).
 - Fetching from `file:///home/user/github_repos/.upstream-linux` (depth-1 bare repo) with `--dry-run` triggers a 293 MB `upload-pack --shallow` + promisor `git fetch origin --stdin` and timed out (>15s/20s/30s); a shallow fetch from a grafted repo would also alter `.git/shallow` for linked worktrees.
 
+Pre-replay `v7.3.8` Kconfig symbol check (against `~/github_repos/.upstream-linux` `v7.3.8`):
+
+- `172` unique `CONFIG_*` symbols across `c2s_rescue_defconfig` and `c2s_rescue_diag_defconfig`: `161` upstream symbols are present unchanged in `v7.3.8` Kconfig files; the remaining `11` are repository-added symbols (`ARM_EXYNOS990_ACPM_CPUFREQ`, `BACKLIGHT_EXYNOS990_DSIM`, `C2S_DIAG`, `EXYNOS990_ACPM_THERMAL`, `EXYNOS_CPBOOT_CTRL`, `EXYNOS_CPBOOT_SPI`, `INPUT_CS40L25A`, `LEDS_S2MPB02`, `REGULATOR_S2MPS19_ACPM`, `TCS3407`, `TYPEC_MAX77705_R8S`). Zero upstream Kconfig symbols were removed or renamed.
+
 ## Boot and rollback
 
 The device (`mb008`) has a single boot slot: `/dev/block/by-name/boot` is `/dev/sda13`. There is no A/B slot (`boot_a`/`boot_b` absent in `/dev/block/by-name/`) and `# CONFIG_KEXEC is not set` (`CONFIG_KEXEC_FILE` and `CONFIG_KEXEC_HANDOVER` also unset in `/proc/config.gz`), so there is no one-shot boot path that preserves the known-good default.
@@ -608,26 +612,26 @@ Do NOT flash or reboot to test 7.3 unless an independently verified one-shot tes
 
 Status: **blocked** (no `v7.3.8` rebase branch built in this clone per issue #64, and no verified one-shot boot path on `mb008` that preserves the known-good default per issue #65). Untested is not passed.
 
-| Item | 7.3.8 Status | Notes |
-|---|---|---|
-| Boot | `untested` | Blocked on #64 and #65 |
-| Storage mount | `untested` | Blocked on #64 and #65 |
-| Display | `untested` | Blocked on #64 and #65 |
-| Touch | `untested` | Blocked on #64 and #65 |
-| Rotation | `untested` | Blocked on #64 and #65 |
-| Wi-Fi | `untested` | Blocked on #64 and #65 |
-| Bluetooth | `untested` | Blocked on #64 and #65 |
-| GPU | `untested` | Blocked on #64 and #65 |
-| USB | `untested` | Blocked on #64 and #65 |
-| Camera | `untested` | Blocked on #64 and #65 |
-| Sensors | `untested` | Blocked on #64 and #65 |
-| Kernel errors (`dmesg` Oops/panic/lockup) | `untested` | Blocked on #64 and #65 |
+| Item | 7.1-rc4 Baseline (`mb008`, 2026-12-11) | 7.3.8 Status | Notes |
+|---|---|---|---|
+| Boot | `7.1.0-rc4-c2s-rescue+ #87`, uptime 3h55m | `untested` | Blocked on #64 and #65 |
+| Storage mount | `exynos-ufshc` HS G3 L2 (`DMA mask 32`), `/dev/sda32` (`223G`, 21% used) on `/` | `untested` | Blocked on #64 and #65 |
+| Display | `simpledrm` `card0` (`1440x3088`, 32 bpp), `panel0-backlight` (`314/1023`), Phosh active | `untested` | Blocked on #64 and #65 |
+| Touch | `s6sy761 3-0048` (`input0`, `devid=0x79a1`, `1439x3087`), `wacom_i2c 0-0056` (`input2`, `fw=0x4158`) | `untested` | Blocked on #64 and #65 |
+| Rotation | Software/manual (`wlr-randr`); no accelerometer/IMU (`iio-sensor-proxy` inactive) | `untested` | Blocked on #64 and #65 |
+| Wi-Fi | `brcmfmac 0000:01:00.0` (`BCM4375/5`, `wl0` 18.41.117), `wlp1s0` `UP`, connected | `untested` | Blocked on #64 and #65 |
+| Bluetooth | `hci0` (Broadcom HCI 5.0), `UP RUNNING`, `bluetoothd` active | `untested` | Blocked on #64 and #65 |
+| GPU | `panfrost 18500000.gpu` (`card1`/`renderD128`, Mali-G77 `0x9080`, 800 MHz, cacheable BOs) | `untested` | Blocked on #64 and #65 |
+| USB | `dwc3` gadget (`ttyGS0`, `ncm0`, `rndis0`), `max77705-typec-r8s 4-0066` (`hw 1a fw 61`) | `untested` | Blocked on #64 and #65 |
+| Camera | `s5k3m5 10-002d` `chip_id=0x30d5` (`mclk=26 MHz`); `/sys/class/video4linux/` empty | `untested` | Blocked on #64 and #65 |
+| Sensors | `tcs3407 6-0029` (`iio:device0`), `sx9360` (`iio:device1`), `hall-sensors` (`input4`) | `untested` | Blocked on #64 and #65 |
+| Kernel errors (`dmesg` Oops/panic/lockup) | `0` Oops, panic, soft/hard lockup, or `BUG:` | `untested` | Blocked on #64 and #65 |
 
 ## Other Exynos 990 boards (issue #69)
 
 Checked `c1s`, `r8s`, `x1s`, and `x1slte`:
 
-- **7.3.8 build status:** blocked on #64 (`rebase-7.3.x` not yet created). On the current `7.1-rc4` tree (`c2s_rescue_defconfig`), all five DTBs (`exynos990-c1s.dtb`, `exynos990-c2s.dtb`, `exynos990-r8s.dtb`, `exynos990-x1s.dtb`, `exynos990-x1slte.dtb`) compile with `dtc` exit 0.
+- **7.3.8 build status:** blocked on #64 (`rebase-7.3.x` not yet created). On the current `7.1-rc4` tree, all five DTBs (`exynos990-c1s.dtb`, `exynos990-c2s.dtb`, `exynos990-r8s.dtb`, `exynos990-x1s.dtb`, `exynos990-x1slte.dtb`) compile cleanly with `dtc` exit 0 under both `c2s_rescue_defconfig` (`big-thermal` `63000` mC) and generic `defconfig` (`big-thermal` `62000` mC).
 - **Missing defconfigs:** `arch/arm64/configs/` contains only `c2s_rescue_defconfig`, `c2s_rescue_diag_defconfig`, and generic `defconfig`; no board-specific defconfigs exist for `c1s`, `r8s`, `x1s`, or `x1slte`.
 - **Missing hardware:** no `c1s`, `r8s`, `x1s`, or `x1slte` hardware is available here; `c2s` measurements do not authorize support claims for other boards.
-- **DT isolation differences in `exynos990.dtsi`:** shared `arch/arm64/boot/dts/exynos/exynos990.dtsi` currently carries `c2s`-oriented nodes/properties (`usbdrd_dwc3_live` replacing `usbdrd_dwc3`, `usi_dp`/`s2dos05`/`usi_touch` `1440x3088` `status = "okay"`, `usi_pmic` `status = "okay"`, `gpu` `status = "okay"`, `amp_va`/`amp_vp`, `acpm_pmic_regulators` including `wacom_avdd`, `pcie_modem` `num-lanes = <2>`). Isolate board-specific additions to `arch/arm64/boot/dts/exynos/exynos990-c2s.dts` during the #64 replay.
+- **DT isolation differences in `exynos990.dtsi` and `exynos990-pinctrl.dtsi`:** shared `arch/arm64/boot/dts/exynos/exynos990.dtsi` currently carries `c2s`-oriented nodes/properties (`usbdrd_dwc3_live` replacing `usbdrd_dwc3`, `usi_dp`/`s2dos05`/`usi_touch` `1440x3088` `status = "okay"`, `usi_pmic` `status = "okay"`, `gpu` `status = "okay"`, `amp_va`/`amp_vp`, `acpm_pmic_regulators` including `wacom_avdd`, `pcie_modem` `num-lanes = <2>`), and `exynos990-pinctrl.dtsi` carries `c2s`-tested `uart1_bus_norts`, `cpboot_*`, and `spi16_*` pin groups. Isolate board-specific additions to `arch/arm64/boot/dts/exynos/exynos990-c2s.dts` during the #64 replay.
