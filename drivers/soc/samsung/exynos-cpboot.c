@@ -292,6 +292,9 @@ struct exynos_cpboot_ctrl {
 	struct work_struct mbox_notify_work;
 };
 
+static void cpboot_sbd_disable(struct exynos_cpboot_ctrl *ctrl);
+static void cpboot_pktproc_disable(struct exynos_cpboot_ctrl *ctrl);
+
 static bool cpboot_pci_optin;
 static DEFINE_SPINLOCK(cpboot_sbd_pci_lock);
 static struct exynos_cpboot_ctrl *cpboot_sbd_ctrl;
@@ -585,6 +588,12 @@ static ssize_t cp_power_store(struct device *dev, struct device_attribute *attr,
 	ret = kstrtouint(buf, 10, &cmd);
 	if (ret)
 		return ret;
+
+	/* Tear down SBD/rmnet and PktProc outside ctrl->lock (RTNL/workqueue safety) */
+	if (cmd == 0 || cmd == 2) {
+		cpboot_sbd_disable(ctrl);
+		cpboot_pktproc_disable(ctrl);
+	}
 
 	mutex_lock(&ctrl->lock);
 	switch (cmd) {
