@@ -22,3 +22,7 @@
 - Decide flashes and analysis depth based on engineering evidence; if a hypothesis fails, revert or fix forward based on data.
 - Distinguish static firmware carveouts (`no-map;`, e.g., `s2mpu_table`, `seclog_mem`, `el3mon_reserve`, `el2_code`, `cp_rmem`, `secure_camera`) from dynamic driver/CMA allocations in stock `/proc/iomem`.
 - Merge verified working changes to `main`, update the GitHub issue concisely (what was tried, what is measured, what remains), and keep unverified issues open.
+
+## Kernel base moves
+
+Move the base with `tools/rebase-to.sh <target-tag> <old-base>`, which replays our commits with `git rebase --onto`. Do not copy the source tree. Drop a commit only when upstream already provides the behavior, and cite the upstream commit. Keep board-specific changes in the device tree. The current move is documented in `Documentation/note20/kernel-7.3-rebase.md`. Commit and push before every reboot. The known-good boot image stays the rollback until the new kernel is measured equal or better.
