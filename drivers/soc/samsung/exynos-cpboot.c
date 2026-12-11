@@ -237,6 +237,7 @@ struct cpboot_pktproc {
 	void __iomem *base;
 	resource_size_t size;
 	bool enabled;
+	u32 ap_rear;
 	struct work_struct rx_work;
 	u64 rx_pkts;
 	u64 rx_drops;
@@ -248,9 +249,31 @@ struct cpboot_pktproc {
 #define CPBOOT_PKTPROC_DESC_OFF		0x100U
 #define CPBOOT_PKTPROC_NUM_DESC		4096U
 #define CPBOOT_PKTPROC_DESC_SIZE	16U
+#define CPBOOT_PKTPROC_DATA_OFF		0x100000U
+#define CPBOOT_PKTPROC_SLOT_SIZE	2048U
 #define CPBOOT_PKTPROC_INIT_BYTES	(CPBOOT_PKTPROC_DESC_OFF + \
 					 CPBOOT_PKTPROC_NUM_DESC * \
 					 CPBOOT_PKTPROC_DESC_SIZE)
+#define CPBOOT_PKTPROC_MIN_BYTES	(CPBOOT_PKTPROC_DATA_OFF + \
+					 CPBOOT_PKTPROC_NUM_DESC * \
+					 CPBOOT_PKTPROC_SLOT_SIZE)
+
+static void cpboot_pktproc_fill_sktbuf(void __iomem *base, u32 idx)
+{
+	u32 off = CPBOOT_PKTPROC_DESC_OFF + idx * CPBOOT_PKTPROC_DESC_SIZE;
+	u32 p_data = CPBOOT_PKTPROC_CP_BASE + CPBOOT_PKTPROC_DATA_OFF +
+		     idx * CPBOOT_PKTPROC_SLOT_SIZE;
+
+	/*
+	 * DT sets pktproc_desc_mode=1 (SKTBUF): Shannon MAIN ignores +0x0c and
+	 * relies on each 16-byte descriptor carrying a valid 64-bit CP data
+	 * address inside cp_rmem_2 + data_rgn_offset (0x28100000 + ...).
+	 */
+	writel(p_data, base + off + 0x00);
+	writel(0, base + off + 0x04);
+	writel(0, base + off + 0x08);
+	writel(0, base + off + 0x0c);
+}
 
 #define CPBOOT_EVENT_IRQ_LIMIT		2048U
 
@@ -2289,8 +2312,12 @@ static void cpboot_pktproc_rx_work(struct work_struct *work)
 	}
 
 	rmb();
-	fore = readl(pp->base + 0x10);
-	rear = readl(pp->base + 0x14);
+	/*
+	 * Shannon MAIN DMA maps +0x10 as AP->CP limit (avail = (+0x10 - +0x14)
+	 * mod num_desc) and +0x14 as CP->AP producer head.
+	 */
+	fore = readl(pp->base + 0x14);
+	rear = pp->ap_rear;
 	if (fore >= CPBOOT_PKTPROC_NUM_DESC ||
 	    rear >= CPBOOT_PKTPROC_NUM_DESC) {
 		dev_warn_ratelimited(pp->ctrl->dev,
@@ -2312,13 +2339,16 @@ static void cpboot_pktproc_rx_work(struct work_struct *work)
 				     "PktProc DL desc[%u]: %#010x %#010x %#010x %#010x\n",
 				     rear, w0, w1, w2, w3);
 		pp->rx_drops++;
+		cpboot_pktproc_fill_sktbuf(pp->base, rear);
 		rear = (rear + 1) % CPBOOT_PKTPROC_NUM_DESC;
 		drained++;
 	}
 
 	if (drained) {
+		pp->ap_rear = rear;
 		wmb();
-		writel(rear, pp->base + 0x14);
+		writel((rear + CPBOOT_PKTPROC_NUM_DESC - 1) %
+		       CPBOOT_PKTPROC_NUM_DESC, pp->base + 0x10);
 		wmb();
 	}
 	mutex_unlock(&pp->lock);
@@ -2335,7 +2365,7 @@ static int cpboot_pktproc_enable(struct exynos_cpboot_ctrl *ctrl)
 		ret = -ENODEV;
 		goto out_ctrl;
 	}
-	if (resource_size(&rdev->res) < CPBOOT_PKTPROC_INIT_BYTES) {
+	if (resource_size(&rdev->res) < CPBOOT_PKTPROC_MIN_BYTES) {
 		ret = -EINVAL;
 		goto out_ctrl;
 	}
@@ -2359,13 +2389,17 @@ static int cpboot_pktproc_enable(struct exynos_cpboot_ctrl *ctrl)
 	pp->size = resource_size(&rdev->res);
 
 	cpboot_zero_io(pp->base, 0, CPBOOT_PKTPROC_INIT_BYTES);
+	for (u32 i = 0; i < CPBOOT_PKTPROC_NUM_DESC; i++)
+		cpboot_pktproc_fill_sktbuf(pp->base, i);
 	writel(CPBOOT_PKTPROC_INFO, pp->base + 0x00);
 	writel(CPBOOT_PKTPROC_CP_BASE + CPBOOT_PKTPROC_DESC_OFF,
 	       pp->base + 0x04);
 	writel(CPBOOT_PKTPROC_NUM_DESC, pp->base + 0x08);
-	writel(0, pp->base + 0x0c);
-	writel(0, pp->base + 0x10);
+	writel(CPBOOT_PKTPROC_CP_BASE + CPBOOT_PKTPROC_DATA_OFF,
+	       pp->base + 0x0c);
+	writel(CPBOOT_PKTPROC_NUM_DESC - 1, pp->base + 0x10);
 	writel(0, pp->base + 0x14);
+	pp->ap_rear = 0;
 	wmb();
 
 	pp->rx_pkts = 0;
@@ -2453,7 +2487,8 @@ static ssize_t pktproc_status_show(struct device *dev,
 {
 	struct exynos_cpboot_ctrl *ctrl = dev_get_drvdata(dev);
 	struct cpboot_pktproc *pp = &ctrl->pktproc;
-	u32 info = 0, desc_base = 0, num_desc = 0, fore = 0, rear = 0;
+	u32 info = 0, desc_base = 0, buff_base = 0, num_desc = 0;
+	u32 fore = 0, rear = 0, ap_limit = 0;
 	bool enabled;
 	u64 rx_pkts, rx_drops;
 
@@ -2464,20 +2499,22 @@ static ssize_t pktproc_status_show(struct device *dev,
 	enabled = pp->enabled;
 	rx_pkts = pp->rx_pkts;
 	rx_drops = pp->rx_drops;
+	rear = pp->ap_rear;
 	if (enabled && pp->base) {
 		rmb();
 		info = readl(pp->base + 0x00);
 		desc_base = readl(pp->base + 0x04);
 		num_desc = readl(pp->base + 0x08);
-		fore = readl(pp->base + 0x10);
-		rear = readl(pp->base + 0x14);
+		buff_base = readl(pp->base + 0x0c);
+		ap_limit = readl(pp->base + 0x10);
+		fore = readl(pp->base + 0x14);
 	}
 	mutex_unlock(&pp->lock);
 
 	return sysfs_emit(buf,
-			 "enabled=%u info=%#x desc_base=%#x num_desc=%u fore=%u rear=%u rx_pkts=%llu rx_drops=%llu\n",
-			 enabled ? 1U : 0U, info, desc_base, num_desc,
-			 fore, rear, rx_pkts, rx_drops);
+			 "enabled=%u info=%#x desc_base=%#x buff_base=%#x num_desc=%u fore=%u rear=%u ap_limit=%u rx_pkts=%llu rx_drops=%llu\n",
+			 enabled ? 1U : 0U, info, desc_base, buff_base, num_desc,
+			 fore, rear, ap_limit, rx_pkts, rx_drops);
 }
 
 static ssize_t cp_events_show(struct device *dev,
