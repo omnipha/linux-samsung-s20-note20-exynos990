@@ -571,14 +571,30 @@ Summary of the 250 commits:
 ## Replay
 
 ```sh
-tools/rebase-to.sh v7.3.8 v7.1-rc4
+tools/rebase-to.sh -n v7.3.8 5200f5f493f79f14bbdc349e402a40dfb32f23c8
+tools/rebase-to.sh v7.3.8 5200f5f493f79f14bbdc349e402a40dfb32f23c8
 ```
 
 `tools/rebase-to.sh` prepares the rebase branch (`rebase-7.3.x`), checks the target and old base, prints commit/file counts, and prints the `git rebase --onto` command without running it. Commits stay grouped by topic (`T1`..`T9`). A commit is dropped only when upstream already provides the behavior, and the upstream commit is cited in this document and in the rebase notes. Board-specific changes stay in `arch/arm64/boot/dts/exynos/exynos990-c2s.dts`, not in shared drivers.
 
+### Replay blocker on `mb008` (issue #64)
+
+Creating `rebase-7.3.x` from `v7.3.8` (`5c986616994475d0e5f56f22dfddd2fadcd2c07b`) in this clone is blocked by host Git/fetch constraints:
+
+- `v7.3.8` is not present in this `blob:none` clone.
+- Bounded `--depth=1` fetch is refused by the `OpenClaw` Git wrapper (`shallow-changing fetch/pull would alter history shared by linked worktrees`).
+- Unbounded `git fetch --no-tags` of `v7.3.8` from `stable/linux.git` pulls full kernel tag history (>18 minutes, disallowed).
+- Fetching from `file:///home/user/github_repos/.upstream-linux` (depth-1 bare repo) with `--dry-run` triggers a 293 MB `upload-pack --shallow` + promisor `git fetch origin --stdin` and timed out (>15s/20s/30s); a shallow fetch from a grafted repo would also alter `.git/shallow` for linked worktrees.
+
 ## Boot and rollback
 
-The device has a single boot slot: `/dev/block/by-name/boot` is `/dev/sda13`. There is no A/B slot and `CONFIG_KEXEC` is not set, so there is no second kernel entry beside the running kernel. Flashing replaces the running kernel.
+The device (`mb008`) has a single boot slot: `/dev/block/by-name/boot` is `/dev/sda13`. There is no A/B slot (`boot_a`/`boot_b` absent in `/dev/block/by-name/`) and `# CONFIG_KEXEC is not set` (`CONFIG_KEXEC_FILE` and `CONFIG_KEXEC_HANDOVER` also unset in `/proc/config.gz`), so there is no one-shot boot path that preserves the known-good default.
+
+Measured 2026-12-11 on `mb008` (`Linux c2s 7.1.0-rc4-c2s-rescue+ #87 SMP PREEMPT Fri Dec 11 11:19:33 UTC 2026`):
+
+- `~/fallback/boot-13c6bcc4.img` sha256: `13c6bcc498d1012681d546919aa8be068c20b545895e5064fc2a436245156058`
+- `/dev/sda13` (`boot`) sha256: `13c6bcc498d1012681d546919aa8be068c20b545895e5064fc2a436245156058`
+- `/dev/sda14` (`recovery`) sha256: `4d5f4b584a30a490a4235ad5d19fb8a4f4662193db88b10c6efce66c49d34982`
 
 Rollback is the known-good image written back to the same partition:
 
@@ -586,8 +602,32 @@ Rollback is the known-good image written back to the same partition:
 - after every flash, verify the full readback hash of `/dev/sda13`
 - `/dev/sda14` (recovery) must stay `4d5f4b584a30a490a4235ad5d19fb8a4f4662193db88b10c6efce66c49d34982`
 
-Do NOT flash or reboot to test 7.3 unless an independently verified one-shot test path is established that preserves the known-good default. `main` moves to the 7.3 base only after parity measurements pass. Until then the old base stays reachable as `rollback/7.1-rc4`.
+Do NOT flash or reboot to test 7.3 unless an independently verified one-shot test path is established that preserves the known-good default. `main` stays on `7.1-rc4` (`2c669ff20c23`, preserved as `rollback/7.1-rc4`) until parity measurements pass.
 
-## Parity
+## Parity (7.3.8 vs 7.1-rc4, issue #66)
 
-Measured on the device, each marked tested or `untested` with numbers: boot, storage mount, display, touch, rotation, Wi-Fi, Bluetooth, GPU, USB, camera, sensors, and kernel errors (`dmesg` Oops/panic/lockup). Untested is not passed.
+Status: **blocked** (no `v7.3.8` rebase branch built in this clone per issue #64, and no verified one-shot boot path on `mb008` that preserves the known-good default per issue #65). Untested is not passed.
+
+| Item | 7.3.8 Status | Notes |
+|---|---|---|
+| Boot | `untested` | Blocked on #64 and #65 |
+| Storage mount | `untested` | Blocked on #64 and #65 |
+| Display | `untested` | Blocked on #64 and #65 |
+| Touch | `untested` | Blocked on #64 and #65 |
+| Rotation | `untested` | Blocked on #64 and #65 |
+| Wi-Fi | `untested` | Blocked on #64 and #65 |
+| Bluetooth | `untested` | Blocked on #64 and #65 |
+| GPU | `untested` | Blocked on #64 and #65 |
+| USB | `untested` | Blocked on #64 and #65 |
+| Camera | `untested` | Blocked on #64 and #65 |
+| Sensors | `untested` | Blocked on #64 and #65 |
+| Kernel errors (`dmesg` Oops/panic/lockup) | `untested` | Blocked on #64 and #65 |
+
+## Other Exynos 990 boards (issue #69)
+
+Checked `c1s`, `r8s`, `x1s`, and `x1slte`:
+
+- **7.3.8 build status:** blocked on #64 (`rebase-7.3.x` not yet created). On the current `7.1-rc4` tree (`c2s_rescue_defconfig`), all five DTBs (`exynos990-c1s.dtb`, `exynos990-c2s.dtb`, `exynos990-r8s.dtb`, `exynos990-x1s.dtb`, `exynos990-x1slte.dtb`) compile with `dtc` exit 0.
+- **Missing defconfigs:** `arch/arm64/configs/` contains only `c2s_rescue_defconfig`, `c2s_rescue_diag_defconfig`, and generic `defconfig`; no board-specific defconfigs exist for `c1s`, `r8s`, `x1s`, or `x1slte`.
+- **Missing hardware:** no `c1s`, `r8s`, `x1s`, or `x1slte` hardware is available here; `c2s` measurements do not authorize support claims for other boards.
+- **DT isolation differences in `exynos990.dtsi`:** shared `arch/arm64/boot/dts/exynos/exynos990.dtsi` currently carries `c2s`-oriented nodes/properties (`usbdrd_dwc3_live` replacing `usbdrd_dwc3`, `usi_dp`/`s2dos05`/`usi_touch` `1440x3088` `status = "okay"`, `usi_pmic` `status = "okay"`, `gpu` `status = "okay"`, `amp_va`/`amp_vp`, `acpm_pmic_regulators` including `wacom_avdd`, `pcie_modem` `num-lanes = <2>`). Isolate board-specific additions to `arch/arm64/boot/dts/exynos/exynos990-c2s.dts` during the #64 replay.
