@@ -147,7 +147,7 @@ struct cpboot_rmem_dev {
 #define CPBOOT_SBD_HDR_END		CPBOOT_SBD_DATA_OFF
 #define CPBOOT_SBD_DATA_OFF		0x008000
 #define CPBOOT_SBD_RX_QUEUE_MAX		1024
-#define CPBOOT_SBD_MIN_SHMEM_SIZE	0x400000
+#define CPBOOT_SBD_MIN_SHMEM_SIZE	0x700000
 
 struct cpboot_sbd_ch_cfg {
 	u16 ch_id;
@@ -162,7 +162,7 @@ static const struct cpboot_sbd_ch_cfg cpboot_sbd_cfgs[CPBOOT_SBD_NUM_CH] = {
 	{ .ch_id = 235, .ul_slots = 16, .dl_slots = 32,  .buf_size = 4096, .dev_name = "umts_ipc0" },
 	{ .ch_id = 245, .ul_slots = 16, .dl_slots = 512, .buf_size = 2048, .dev_name = "umts_rfs0" },
 	{ .ch_id = 244, .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .dev_name = "ipc_loopback0" },
-	{ .ch_id = 0,   .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .dev_name = "umts_multipdp" },
+	{ .ch_id = 0,   .ul_slots = 512, .dl_slots = 1024, .buf_size = 2048, .dev_name = "umts_multipdp" },
 	{ .ch_id = 10,  .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet0" },
 	{ .ch_id = 236, .ul_slots = 16, .dl_slots = 32,  .buf_size = 4096, .dev_name = "umts_ipc1" },
 	{ .ch_id = 25,  .ul_slots = 16, .dl_slots = 16,  .buf_size = 2048, .dev_name = "umts_router" },
@@ -627,6 +627,10 @@ static ssize_t cp_power_store(struct device *dev, struct device_attribute *attr,
 		ret = cpboot_power_on(ctrl);
 		break;
 	case 2:
+		if (!ctrl->power_state) {
+			ret = -EBUSY;
+			break;
+		}
 		ret = cpboot_reset_pulse(ctrl);
 		break;
 	default:
@@ -1757,10 +1761,23 @@ static void cpboot_sbd_write_tables(struct cpboot_sbd *sbd)
 	wmb();
 }
 
-static void cpboot_sbd_rx_netdev(struct cpboot_sbd_ch *ch, u16 cur, u16 pkt_len)
+static struct cpboot_sbd_ch *cpboot_sbd_find_netdev_ch(struct cpboot_sbd *sbd,
+						       u16 ch_id)
 {
-	struct cpboot_sbd *sbd = ch->sbd;
-	const struct cpboot_sbd_ch_cfg *cfg = ch->cfg;
+	unsigned int i;
+
+	for (i = 0; i < CPBOOT_SBD_NUM_CH; i++) {
+		struct cpboot_sbd_ch *ch = &sbd->ch[i];
+
+		if (ch->cfg->is_netdev && ch->cfg->ch_id == ch_id)
+			return ch;
+	}
+	return NULL;
+}
+
+static void cpboot_sbd_rx_netdev_buf(struct cpboot_sbd_ch *ch,
+				     void __iomem *buf, u16 pkt_len)
+{
 	struct net_device *netdev = READ_ONCE(ch->netdev);
 	struct sk_buff *skb;
 	__be16 proto;
@@ -1780,9 +1797,7 @@ static void cpboot_sbd_rx_netdev(struct cpboot_sbd_ch *ch, u16 cur, u16 pkt_len)
 	}
 
 	rmb();
-	memcpy_fromio(skb_put(skb, pkt_len),
-		      sbd->base + ch->dl_data_off + cur * cfg->buf_size,
-		      pkt_len);
+	memcpy_fromio(skb_put(skb, pkt_len), buf, pkt_len);
 
 	ver = skb->data[0] >> 4;
 	if (ver == 4) {
@@ -1846,8 +1861,23 @@ static void cpboot_sbd_rx_work(struct work_struct *work)
 			u16 pkt_len = raw_len & 0xffff;
 
 			if (pkt_len > 0 && pkt_len <= cfg->buf_size) {
+				struct cpboot_sbd_ch *net_ch = NULL;
+				void __iomem *slot_buf = sbd->base +
+					ch->dl_data_off + cur * cfg->buf_size;
+
 				if (cfg->is_netdev) {
-					cpboot_sbd_rx_netdev(ch, cur, pkt_len);
+					net_ch = ch;
+				} else if (cfg->ch_id == 0) {
+					u16 sub_ch = (raw_len >> 16) & 0xffff;
+
+					net_ch = cpboot_sbd_find_netdev_ch(sbd,
+									   sub_ch);
+				}
+
+				if (net_ch) {
+					cpboot_sbd_rx_netdev_buf(net_ch,
+								 slot_buf,
+								 pkt_len);
 				} else {
 					struct cpboot_sbd_pkt *pkt;
 					unsigned long flags;
@@ -1861,8 +1891,7 @@ static void cpboot_sbd_rx_work(struct work_struct *work)
 						pkt->len = pkt_len;
 						rmb();
 						memcpy_fromio(pkt->data,
-							      sbd->base + ch->dl_data_off +
-							      cur * cfg->buf_size,
+							      slot_buf,
 							      pkt_len);
 
 						spin_lock_irqsave(&ch->q_lock, flags);
