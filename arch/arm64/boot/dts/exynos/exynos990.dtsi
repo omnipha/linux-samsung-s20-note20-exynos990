@@ -218,22 +218,6 @@
 		clock-output-names = "gpu_clk";
 	};
 
-	amp_va: regulator-amp-va {
-		compatible = "regulator-fixed";
-		regulator-name = "cs35l41-va";
-		regulator-min-microvolt = <1800000>;
-		regulator-max-microvolt = <1800000>;
-		regulator-always-on;
-	};
-
-	amp_vp: regulator-amp-vp {
-		compatible = "regulator-fixed";
-		regulator-name = "cs35l41-vp";
-		regulator-min-microvolt = <3800000>;
-		regulator-max-microvolt = <3800000>;
-		regulator-always-on;
-	};
-
 	firmware {
 		acpm_ipc: power-management {
 			compatible = "samsung,exynos990-acpm-ipc";
@@ -260,29 +244,6 @@
 				acpm-ipc-channel = <2>;
 
 				regulators {
-					buck4m: buck4m {
-						regulator-name = "VDD_WIFI_0P95";
-						regulator-min-microvolt = <950000>;
-						regulator-max-microvolt = <950000>;
-					};
-
-					ldo2: ldo2 {
-						regulator-name = "vqmmc";
-						regulator-min-microvolt = <1800000>;
-						regulator-max-microvolt = <1800000>;
-					};
-
-					ldo15: ldo15 {
-						regulator-name = "vmmc";
-						regulator-min-microvolt = <2950000>;
-						regulator-max-microvolt = <2950000>;
-					};
-
-					ldo27: ldo27 {
-						regulator-name = "wacom_avdd";
-						regulator-min-microvolt = <3200000>;
-						regulator-max-microvolt = <3200000>;
-					};
 				};
 			};
 		};
@@ -618,7 +579,6 @@
 			ranges = <0x82000000 0x0 0x14d00000
 				  0x14000000
 				  0x0 0x00ff0000>;
-			num-lanes = <2>;
 			clocks = <&cmu_top CLK_GOUT_CMU_HSI2_BUS>,
 				 <&cmu_top CLK_GOUT_CMU_HSI2_PCIE>;
 			clock-names = "bus", "pcie";
@@ -716,7 +676,7 @@
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric0 0x1014>;
 			samsung,mode = <3>; /* USI_V2_I2C */
-			status = "okay";
+			status = "disabled";
 
 			hsi2c_dp: i2c@10590000 {
 				compatible = "samsung,exynosautov9-hsi2c";
@@ -729,28 +689,7 @@
 				clock-names = "hsi2c", "hsi2c_pclk";
 				pinctrl-names = "default";
 				pinctrl-0 = <&hsi2c4_bus>;
-				status = "okay";
-
-				s2dos05: pmic@60 {
-					compatible = "samsung,s2dos05";
-					reg = <0x60>;
-
-					regulators {
-						s2dos05_ldo2: ldo2 {
-							regulator-name = "tsp_io";
-							regulator-min-microvolt = <1800000>;
-							regulator-max-microvolt = <1800000>;
-							regulator-boot-on;
-						};
-
-						s2dos05_ldo3: ldo3 {
-							regulator-name = "tsp_avdd";
-							regulator-min-microvolt = <3000000>;
-							regulator-max-microvolt = <3000000>;
-							regulator-boot-on;
-						};
-					};
-				};
+				status = "disabled";
 			};
 		};
 
@@ -765,7 +704,7 @@
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric1 0x1024>;
 			samsung,mode = <3>; /* USI_V2_I2C */
-			status = "okay";
+			status = "disabled";
 
 			hsi2c_touch: i2c@108d0000 {
 				compatible = "samsung,exynosautov9-hsi2c";
@@ -778,18 +717,7 @@
 				clock-names = "hsi2c", "hsi2c_pclk";
 				pinctrl-names = "default";
 				pinctrl-0 = <&hsi2c15_bus>;
-				status = "okay";
-
-				touchscreen: touchscreen@48 {
-					compatible = "samsung,s6sy761";
-					reg = <0x48>;
-					interrupt-parent = <&gpa1>;
-					interrupts = <0 IRQ_TYPE_LEVEL_LOW>;
-					vdd-supply = <&s2dos05_ldo2>;
-					avdd-supply = <&s2dos05_ldo3>;
-					touchscreen-size-x = <1440>;
-					touchscreen-size-y = <3088>;
-				};
+				status = "disabled";
 			};
 		};
 
@@ -808,7 +736,7 @@
 			clock-names = "pclk", "ipclk";
 			samsung,sysreg = <&sysreg_peric0 0x1020>;
 			samsung,mode = <3>; /* USI_V2_I2C */
-			status = "okay";
+			status = "disabled";
 
 			hsi2c_pmic: i2c@105c0000 {
 				compatible = "samsung,exynosautov9-hsi2c";
@@ -821,7 +749,7 @@
 				clock-names = "hsi2c", "hsi2c_pclk";
 				pinctrl-names = "default";
 				pinctrl-0 = <&hsi2c7_bus>;
-				status = "okay";
+				status = "disabled";
 			};
 		};
 
@@ -959,7 +887,7 @@
 			clock-names = "core";
 			power-domains = <&pd_g3d>;
 			#cooling-cells = <2>;
-			status = "okay";
+			status = "disabled";
 		};
 
 		cmu_aud: clock-controller@18c00000 {
