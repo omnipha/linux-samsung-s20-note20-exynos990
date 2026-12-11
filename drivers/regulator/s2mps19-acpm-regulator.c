@@ -44,15 +44,15 @@ static int s2mps19_acpm_enable(struct regulator_dev *rdev)
 	int ret;
 	u8 val = 0;
 
-	ret = pmic->acpm->ops.pmic_ops.update_reg(pmic->acpm, pmic->chan_id,
-						  S2MPS19_TYPE_PMIC,
-						  rdev->desc->enable_reg,
-						  S2MPS19_SPEEDY_CHAN,
-						  S2MPS19_ENABLE_ON,
-						  S2MPS19_ENABLE_MASK);
-	pmic->acpm->ops.pmic_ops.read_reg(pmic->acpm, pmic->chan_id,
-					  S2MPS19_TYPE_PMIC, rdev->desc->enable_reg,
-					  S2MPS19_SPEEDY_CHAN, &val);
+	ret = pmic->acpm->ops->pmic.update_reg(pmic->acpm, pmic->chan_id,
+					       S2MPS19_TYPE_PMIC,
+					       rdev->desc->enable_reg,
+					       S2MPS19_SPEEDY_CHAN,
+					       S2MPS19_ENABLE_ON,
+					       S2MPS19_ENABLE_MASK);
+	pmic->acpm->ops->pmic.read_reg(pmic->acpm, pmic->chan_id,
+				       S2MPS19_TYPE_PMIC, rdev->desc->enable_reg,
+				       S2MPS19_SPEEDY_CHAN, &val);
 	dev_info(pmic->dev, "enable %s: reg 0x%02x update ret=%d readback=0x%02x\n",
 		 rdev->desc->name, rdev->desc->enable_reg, ret, val);
 	return ret;
@@ -62,11 +62,11 @@ static int s2mps19_acpm_disable(struct regulator_dev *rdev)
 {
 	struct s2mps19_acpm *pmic = rdev_get_drvdata(rdev);
 
-	return pmic->acpm->ops.pmic_ops.update_reg(pmic->acpm, pmic->chan_id,
-						   S2MPS19_TYPE_PMIC,
-						   rdev->desc->enable_reg,
-						   S2MPS19_SPEEDY_CHAN,
-						   0, S2MPS19_ENABLE_MASK);
+	return pmic->acpm->ops->pmic.update_reg(pmic->acpm, pmic->chan_id,
+						S2MPS19_TYPE_PMIC,
+						rdev->desc->enable_reg,
+						S2MPS19_SPEEDY_CHAN,
+						0, S2MPS19_ENABLE_MASK);
 }
 
 static int s2mps19_acpm_is_enabled(struct regulator_dev *rdev)
@@ -75,10 +75,10 @@ static int s2mps19_acpm_is_enabled(struct regulator_dev *rdev)
 	u8 val = 0;
 	int ret;
 
-	ret = pmic->acpm->ops.pmic_ops.read_reg(pmic->acpm, pmic->chan_id,
-					        S2MPS19_TYPE_PMIC,
-					        rdev->desc->enable_reg,
-					        S2MPS19_SPEEDY_CHAN, &val);
+	ret = pmic->acpm->ops->pmic.read_reg(pmic->acpm, pmic->chan_id,
+					     S2MPS19_TYPE_PMIC,
+					     rdev->desc->enable_reg,
+					     S2MPS19_SPEEDY_CHAN, &val);
 	if (ret) {
 		dev_warn_ratelimited(pmic->dev, "is_enabled read failed: %d\n", ret);
 		return ret;

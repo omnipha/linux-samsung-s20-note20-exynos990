@@ -122,7 +122,7 @@ static int exynos990_tmu_probe(struct platform_device *pdev)
 					     "failed to register sensor %d\n", i);
 		}
 
-		tmu->acpm->ops.tmu_ops.tz_control(tmu->acpm, tmu->chan_id, i, true);
+		tmu->acpm->ops->tmu.tz_control(tmu->acpm, tmu->chan_id, i, true);
 		thermal_zone_device_enable(tzd);
 		registered++;
 	}
