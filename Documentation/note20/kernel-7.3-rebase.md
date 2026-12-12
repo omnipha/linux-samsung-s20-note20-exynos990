@@ -599,11 +599,20 @@ tools/rebase-to.sh v7.3.8 5200f5f493f79f14bbdc349e402a40dfb32f23c8
 
 The device (`mb008`) has a single boot slot: `/dev/block/by-name/boot` is `/dev/sda13`. There is no A/B slot (`boot_a`/`boot_b` absent in `/dev/block/by-name/`) and `# CONFIG_KEXEC is not set` (`CONFIG_KEXEC_FILE`, `CONFIG_KEXEC_HANDOVER`, and `CONFIG_HIBERNATION` also unset in `/proc/config.gz`), so there is no one-shot boot path that preserves the known-good default.
 
-Measured 2026-12-11 on `mb008` (`Linux c2s 7.1.0-rc4-c2s-rescue+ #87 SMP PREEMPT Fri Dec 11 11:19:33 UTC 2026`):
+Pre-flash known-good state (measured 2026-12-11 on `mb008`, `Linux c2s 7.1.0-rc4-c2s-rescue+ #87 SMP PREEMPT Fri Dec 11 11:19:33 UTC 2026`):
 
 - `~/fallback/boot-13c6bcc4.img` sha256: `13c6bcc498d1012681d546919aa8be068c20b545895e5064fc2a436245156058`
-- `/dev/sda13` (`boot`) sha256: `13c6bcc498d1012681d546919aa8be068c20b545895e5064fc2a436245156058`
+- `/dev/sda13` (`boot`) pre-flash sha256: `13c6bcc498d1012681d546919aa8be068c20b545895e5064fc2a436245156058`
 - `/dev/sda14` (`recovery`) sha256: `4d5f4b584a30a490a4235ad5d19fb8a4f4662193db88b10c6efce66c49d34982`
+
+Authorized single-flash `7.3.8` boot attempt (Gregor authorized replacing `/dev/sda13` once on 2026-12-11 21:57 UTC):
+
+- Flashed `/home/user/c2s-build-7.3/boot.img` (`7.3.8-c2s-rescue+`, built from `rebase-7.3.x` `2887d6a04e03`, sha256 `b03313ca9709986df13013d9fd79b674b78e4b06a1b3c93289737c436a1eae62`) to `/dev/sda13` at 2026-12-11 ~22:33 UTC and rebooted once at 2026-12-11 22:48:54 UTC (`boot_id=b9d1eecaedcc445db099bc445c927d0a`).
+- Observed outcome (2026-12-12 ~09:46 UTC): `7.3.8-c2s-rescue+` did **not** complete a boot to `systemd-journald` or USB SSH (`sudo -n journalctl --list-boots` shows no boot entry between `-1` `b9d1eeca` ending 2026-12-11 22:48:54 UTC and `0` `c013134e`; `/sys/fs/pstore/` is empty).
+- Post-recovery state observed on `mb008` (`Linux c2s 7.1.0-rc4-c2s-rescue #1 SMP PREEMPT 1794605179 aarch64`, booted ~2026-12-12 09:41 UTC):
+  - `/dev/sda13` (`boot`) sha256: `58235eee26fa6641d880574942bdbafe2f33b6b2a579cbfae61c873eca61bbee` (matches `~/fallback/boot-58235eee.img`)
+  - `/dev/sda14` (`recovery`) sha256: `4d5f4b584a30a490a4235ad5d19fb8a4f4662193db88b10c6efce66c49d34982` (unchanged)
+  - `~/fallback/boot-13c6bcc4.img` (`13c6bcc498d1012681d546919aa8be068c20b545895e5064fc2a436245156058`) preserved.
 
 Rollback is the known-good image written back to the same partition:
 
@@ -611,15 +620,15 @@ Rollback is the known-good image written back to the same partition:
 - after every flash, verify the full readback hash of `/dev/sda13`
 - `/dev/sda14` (recovery) must stay `4d5f4b584a30a490a4235ad5d19fb8a4f4662193db88b10c6efce66c49d34982`
 
-Do NOT flash or reboot to test 7.3 unless an independently verified one-shot test path is established that preserves the known-good default. `main` stays on `7.1-rc4` (`2c669ff20c23`, preserved as `rollback/7.1-rc4`) until parity measurements pass.
+Do NOT attempt a second flash after the failed `7.3.8` boot without explicit new owner authorization and a diagnostic plan (e.g., `c2s_rescue_diag_defconfig` framebuffer milestone bands to locate where `7.3.8` stalled before `systemd-journald`/USB SSH). `main` stays on `7.1-rc4` (`2c669ff20c23`, preserved as `rollback/7.1-rc4`) until parity measurements pass.
 
 ## Parity (7.3.8 vs 7.1-rc4, issue #66)
 
-Status: **blocked** (`rebase-7.3.x` builds `7.3.8-c2s-rescue+` cleanly per #64, but no verified one-shot boot path exists on `mb008` that preserves the known-good default on `/dev/sda13` per issue #65). Untested is not passed.
+Status: **blocked** (`rebase-7.3.x` builds `7.3.8-c2s-rescue+` cleanly per #64, but the authorized single-slot boot of `b03313ca` did not reach `systemd-journald`/SSH and was manually recovered to `58235eee` `7.1.0-rc4-c2s-rescue #1` per issue #65). Untested is not passed.
 
 | Item | 7.1-rc4 Baseline (`mb008`, 2026-12-11) | 7.3.8 Status | Notes |
 |---|---|---|---|
-| Boot | `7.1.0-rc4-c2s-rescue+ #87`, uptime 3h55m | `untested` | Blocked on #65 (one-shot boot gate) |
+| Boot | `7.1.0-rc4-c2s-rescue+ #87`, uptime 3h55m | **failed** (`untested` parity) | `b03313ca` did not reach `journald`/SSH after 22:48:54 UTC reboot; recovered to `58235eee` |
 | Storage mount | `exynos-ufshc` HS G3 L2 (`DMA mask 32`), `/dev/sda32` (`223G`, 21% used) on `/` | `untested` | Blocked on #65 |
 | Display | `simpledrm` `card0` (`1440x3088`, 32 bpp), `panel0-backlight` (`314/1023`), Phosh active | `untested` | Blocked on #65 |
 | Touch | `s6sy761 3-0048` (`input0`, `devid=0x79a1`, `1439x3087`), `wacom_i2c 0-0056` (`input2`, `fw=0x4158`) | `untested` | Blocked on #65 |
