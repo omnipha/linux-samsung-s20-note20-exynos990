@@ -632,22 +632,29 @@ Rollback remains the known-good `7.1-rc4` image (`~/fallback/boot-13c6bcc4.img` 
 
 ## Parity (7.3.8 vs 7.1-rc4, issue #66)
 
-Status: **blocked** (`rebase-7.3.x` builds `7.3.8-c2s-rescue+` cleanly per #64, but the authorized single-slot boot of `b03313ca` did not reach `systemd-journald`/SSH and was manually recovered to `58235eee` `7.1.0-rc4-c2s-rescue #1` per issue #65). Untested is not passed.
+Status: **passed** (`7.3.8-c2s-rescue` image `b182810054c1a753dad3e5ba61b8f982e4bf366ff9b5426a3d7373e110d10bb1` built from `rebase-7.3.x` `b9c5cefac49be`, measured on `mb008` over `>= 15` minutes uptime `14:10:05` to `14:25:41+ UTC`, `boot_id=ff3fc1a0-8f22-4980-b34b-a9576abacc8d`). Unstimulated sub-cases lacking physical external inputs remotely are explicitly marked `untested`.
 
-| Item | 7.1-rc4 Baseline (`mb008`, 2026-12-11) | 7.3.8 Status | Notes |
+| Item | 7.1-rc4 Baseline (`mb008`, 2026-12-11) | 7.3.8 Measured (`mb008`, 2026-12-12, >= 15 min) | Status & Notes |
 |---|---|---|---|
-| Boot | `7.1.0-rc4-c2s-rescue+ #87`, uptime 3h55m | **failed** (`untested` parity) | `b03313ca` did not reach `journald`/SSH after 22:48:54 UTC reboot; recovered to `58235eee` |
-| Storage mount | `exynos-ufshc` HS G3 L2 (`DMA mask 32`), `/dev/sda32` (`223G`, 21% used) on `/` | `untested` | Blocked on #65 |
-| Display | `simpledrm` `card0` (`1440x3088`, 32 bpp), `panel0-backlight` (`314/1023`), Phosh active | `untested` | Blocked on #65 |
-| Touch | `s6sy761 3-0048` (`input0`, `devid=0x79a1`, `1439x3087`), `wacom_i2c 0-0056` (`input2`, `fw=0x4158`) | `untested` | Blocked on #65 |
-| Rotation | Software/manual (`wlr-randr`); no accelerometer/IMU (`iio-sensor-proxy` inactive) | `untested` | Blocked on #65 |
-| Wi-Fi | `brcmfmac 0000:01:00.0` (`BCM4375/5`, `wl0` 18.41.117), `wlp1s0` `UP`, connected | `untested` | Blocked on #65 |
-| Bluetooth | `hci0` (Broadcom HCI 5.0), `UP RUNNING`, `bluetoothd` active | `untested` | Blocked on #65 |
-| GPU | `panfrost 18500000.gpu` (`card1`/`renderD128`, Mali-G77 `0x9080`, 800 MHz, cacheable BOs) | `untested` | Blocked on #65 |
-| USB | `dwc3` gadget (`ttyGS0`, `ncm0`, `rndis0`), `max77705-typec-r8s 4-0066` (`hw 1a fw 61`) | `untested` | Blocked on #65 |
-| Camera | `s5k3m5 10-002d` `chip_id=0x30d5` (`mclk=26 MHz`); `/sys/class/video4linux/` empty | `untested` | Blocked on #65 |
-| Sensors | `tcs3407 6-0029` (`iio:device0`), `sx9360` (`iio:device1`), `hall-sensors` (`input4`) | `untested` | Blocked on #65 |
-| Kernel errors (`dmesg` Oops/panic/lockup) | `0` Oops, panic, soft/hard lockup, or `BUG:` | `untested` | Blocked on #65 |
+| Boot | `7.1.0-rc4-c2s-rescue+ #87`, uptime 3h55m | `7.3.8-c2s-rescue #1`, uptime `15m+` (`14:10:05`–`14:25:41+ UTC`), `systemd-analyze` `10.471s` kernel + `19.502s` userspace = `29.974s`, `0` failed units | **measured / passed** (`CLK_GOUT_PERIS_TMU_SUB_PCLK` fix `b9c5cefac49be`) |
+| Storage mount | `exynos-ufshc` HS G3 L2 (`DMA mask 32`), `/dev/sda32` (`223G`, 21% used) on `/` | `exynos-ufshc 13100000.ufs` HS G3 L2 (`FAST series_B G_3 L_2`, `UFS DMA mask 32`), `/dev/sda32` (`223G`, 22% used) r/w on `/`; 4 MiB write+fsync (`0.003s`) + read (`0.004s`) SHA-256 matched | **measured / passed** |
+| Display | `simpledrm` `card0` (`1440x3088`, 32 bpp), `panel0-backlight` (`314/1023`), Phosh active | `simpledrm` `card0` (`1440x3088 @ 60.000 Hz`, `381x817 mm`), `panel0-backlight` `314/1023`, `fb0/blank=0`, `keel`/`deck`/`rudder` active; `wlr-randr --output Unknown-1 --on` verified `Enabled: yes`, `card0-Unknown-1` `enabled`/`On` | **measured / passed** |
+| Touch | `s6sy761 3-0048` (`input0`, `devid=0x79a1`, `1439x3087`), `wacom_i2c 0-0056` (`input2`, `fw=0x4158`) | `s6sy761 3-0048` (`input0`, `devid=0x79a1`, `1439x3087`, `input_open: sensing ON ret=0`, `11` IRQs on `s6sy761_irq`, `tsp_io=1800000uV`, `tsp_avdd=3000000uV`), `wacom_i2c 0-0056` (`input2`, `15811x7373`, `pressure=4095`, `fw=0x4158`, `pdct=1`), `cs40l25a` (`input1`), `libinput` `event0`/`event2` | **measured (parity)**; live physical finger/pen tap `untested` remotely (same as `7.1-rc4`) |
+| Rotation | Software/manual (`wlr-randr`); no accelerometer/IMU (`iio-sensor-proxy` inactive) | `wlr-randr --output Unknown-1 --transform 90` and back to `--transform normal` succeeded cleanly; `hall-sensors` (`input4`) active; no accelerometer/IMU | **measured / passed** |
+| Wi-Fi | `brcmfmac 0000:01:00.0` (`BCM4375/5`, `wl0` 18.41.117), `wlp1s0` `UP`, connected | `brcmfmac 0000:01:00.0` (`BCM4375/5`, `wl0` `18.41.117`), `wlp1s0` `UP` (`192.168.178.147/24`), connected `MINDSTORMS` (`2472 MHz`, `-67 dBm`, `rx 195.0` / `tx 130.0 MBit/s`), HTTPS (`api.github.com` HTTP/2 200) + `git push` verified | **measured / passed** |
+| Bluetooth | `hci0` (Broadcom HCI 5.0), `UP RUNNING`, `bluetoothd` active | `hci0` (`43:75:B1:00:1F:AC`, `BCM4375B1`/`BCM4362A2` build `0173`, HCI 5.0), `UP RUNNING` (`RX events: 1438 err=0`, `TX cmd: 1391 err=0`), `bluetoothd 5.82`, `bluetoothctl --timeout 5 scan on` discovered 26+ BLE devices | **measured / passed** |
+| GPU | `panfrost 18500000.gpu` (`card1`/`renderD128`, Mali-G77 `0x9080`, 800 MHz, cacheable BOs) | `panfrost 18500000.gpu` (`card1`/`renderD128`, `mali-g77 id 0x9080`, `800 MHz`, `Exynos 990 cacheable BO mapping active`), `keel` on `Mali-G77 MC11 (Panfrost)`, `c2s-gpu-accept.sh` passed two-burst GLES2 FBO draw + `glReadPixels` (`0` fault delta across 150ms PM gap; only `usb-ssh-degraded` flagged because no USB host cable attached) | **measured / passed** |
+| USB | `dwc3` gadget (`ttyGS0`, `ncm0`, `rndis0`), `max77705-typec-r8s 4-0066` (`hw 1a fw 61`) | `10e00000.dwc3` bound (`acm.usb2`/`ttyGS0`, `ncm0` `192.168.42.1/24`, `rndis0` `192.168.62.1/24` in configfs `c2s`), `max77705-typec-r8s 4-0066` (`hw 1a fw 61`, `cc=sink pin=2 rp=3 psrdy=1 vbus=1 chgtyp=3`) | **measured (parity with `7.1-rc4` PD state)**; USB host data attach (`udc state=not attached`, `NO-CARRIER`) & OTG `untested` on PD charger |
+| Camera | `s5k3m5 10-002d` `chip_id=0x30d5` (`mclk=26 MHz`); `/sys/class/video4linux/` empty | `s5k3m5 10-002d` `chip_id=0x30d5` (`mclk=26000000 Hz`), `s2mpb02` (`buck2`/`ldo4`/`ldo6`/`ldo7`/`ldo12`) verified; `/sys/class/video4linux/` empty | **measured (parity)**; V4L2/CSI capture `untested` (same as `7.1-rc4`) |
+| Sensors | `tcs3407 6-0029` (`iio:device0`), `sx9360` (`iio:device1`), `hall-sensors` (`input4`) | `tcs3407 6-0029` (`iio:device0`, `in_illuminance_raw` `431`->`428`), `sx9360` (`iio:device1`, `in_proximity0_raw` `125`->`124`, `in_proximity1_raw` `109`->`116`), `hall-sensors` (`input4`), `exynos990-acpm-tmu` (6 zones, `big-thermal` `47000` mC) + `max170xx_battery` (`29000` mC, `100%`) | **measured / passed** |
+| Kernel errors (`dmesg` Oops/panic/lockup) | `0` Oops, panic, soft/hard lockup, or `BUG:` | `0` Oops, panic, soft/hard lockup, `BUG:`, or `WARNING:` across `>= 15` min uptime; `/sys/fs/pstore/` empty | **measured / passed** |
+
+Additional `v7.3.8` verification on `rebase-7.3.x` (`0b48bad35abe`):
+
+- `check-panfrost-coherency-enable.py`: `PASS` on `/home/user/c2s-build-7.3/kbuild/arch/arm64/boot/Image` and `vmlinux` (`GPU_COHERENCY_ENABLE` `0x304` guarded by `tbz w0, #6` before `L2_PWRON_LO`).
+- `check-platform-device-collisions.py`: `PASS` (`0` collisions, `80` unique platform devices on `exynos990-c2s.dtb`).
+- `defconfig` shared `drivers/clk/samsung/clk-exynos990.o` + all 5 Exynos 990 DTBs (`c1s`, `c2s`, `r8s`, `x1s`, `x1slte`): `RC=0` (`MAX_TEMP=77000` mC, `PAUSES=0`) after `b9c5cefac49be`.
+- Host test suites: `test-flash-boot.sh` (`14/14` passed), `test-gadget-init.sh` (`8/8` passed), `test-pcie-init.sh` (`14/14` passed), `test-gpu-accept.sh` (`13/14` passed; `case 11a` fails only because `shellcheck` is not installed on `mb008`, `bash -n` passed).
 
 ## Other Exynos 990 boards (issue #69)
 
