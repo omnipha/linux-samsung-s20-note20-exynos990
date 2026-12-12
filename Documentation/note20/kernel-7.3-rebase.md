@@ -628,7 +628,7 @@ Rollback remains the known-good `7.1-rc4` image (`~/fallback/boot-13c6bcc4.img` 
 - after every flash, verify the full readback hash of `/dev/sda13`
 - `/dev/sda14` (recovery) must stay `4d5f4b584a30a490a4235ad5d19fb8a4f4662193db88b10c6efce66c49d34982`
 
-`main` stays on `7.1-rc4` (`2c669ff20c23`, preserved as `rollback/7.1-rc4`) until parity measurements (#66) pass.
+`main` is promoted from `7.1-rc4` to `v7.3.8` (`rebase-7.3.x`) via pull request after `#66` parity measurements passed; `rollback/7.1-rc4` remains preserved at `2c669ff20c23` alongside `~/fallback/boot-13c6bcc4.img` and `~/fallback/boot-58235eee.img` (issue `#67`).
 
 ## Parity (7.3.8 vs 7.1-rc4, issue #66)
 

@@ -6,16 +6,16 @@ Mainline-based Linux kernel for Exynos 990 Samsung phones. **Experimental.**
 
 | Device | Codename | Status |
 |---|---|---|
-| Galaxy Note20 Ultra 5G | `c2s` | DTS draft builds; not booted |
-| Galaxy Note20 5G | `c1s` | upstream DTS; not tested by Omnipha |
-| Galaxy S20 5G | `x1s` | upstream DTS; not tested by Omnipha |
-| Galaxy S20 FE | `r8s` | upstream DTS; not tested by Omnipha |
+| Galaxy Note20 Ultra 5G | `c2s` | Linux `7.3.8-c2s-rescue` booted and measured on `mb008` (issues #65, #66) |
+| Galaxy Note20 5G | `c1s` | upstream DTS; not tested by Omnipha (issue #69) |
+| Galaxy S20 5G | `x1s` | upstream DTS; not tested by Omnipha (issue #69) |
+| Galaxy S20 FE | `r8s` | upstream DTS; not tested by Omnipha (issue #69) |
 
 Exynos variants only. Snapdragon variants are not covered.
 
 ## Base
 
-`main`: Linux 7.1-rc4, started at `4bf5d3da79c4` from [exynos990-mainline/linux](https://github.com/exynos990-mainline/linux) (`master`). The parent is retained for attribution and selective patch review. Other parent branches remain available there, not in this repository.
+`main`: Linux 7.3.8 (`v7.3.8`, `5c986616994475d0e5f56f22dfddd2fadcd2c07b`), rebased from Linux 7.1-rc4 (`5200f5f493f79f14bbdc349e402a40dfb32f23c8`, preserved on `rollback/7.1-rc4` at `2c669ff20c235773563d1c7d25c6150b6bcc535c`; initially started at `4bf5d3da79c4` from [exynos990-mainline/linux](https://github.com/exynos990-mainline/linux) `master`). See [Documentation/note20/kernel-7.3-rebase.md](Documentation/note20/kernel-7.3-rebase.md) for the rebase inventory, parity measurements, and known-good `7.1-rc4` rollback images (`~/fallback/boot-13c6bcc4.img` and `~/fallback/boot-58235eee.img`). The parent is retained for attribution and selective patch review. Other parent branches remain available there, not in this repository.
 
 ## First goal
 
