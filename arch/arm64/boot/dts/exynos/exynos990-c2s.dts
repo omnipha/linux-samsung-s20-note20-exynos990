@@ -740,6 +740,7 @@
 	reset-gpios = <&gpf3 1 GPIO_ACTIVE_LOW>;
 	pinctrl-names = "active";
 	pinctrl-0 = <&pcie2_clkreq &pcie2_perst>;
+	num-lanes = <2>;
 	dma-ranges = <0x02000000 0x0 0xd0000000
 		      0xd0000000
 		      0x0 0x04000000>,
@@ -750,9 +751,54 @@
 	status = "okay";
 };
 
-&touchscreen {
-	pinctrl-names = "default";
-	pinctrl-0 = <&attn_irq>;
+&usi_dp {
+	status = "okay";
+};
+
+&hsi2c_dp {
+	status = "okay";
+
+	s2dos05: pmic@60 {
+		compatible = "samsung,s2dos05";
+		reg = <0x60>;
+
+		regulators {
+			s2dos05_ldo2: ldo2 {
+				regulator-name = "tsp_io";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <1800000>;
+				regulator-boot-on;
+			};
+
+			s2dos05_ldo3: ldo3 {
+				regulator-name = "tsp_avdd";
+				regulator-min-microvolt = <3000000>;
+				regulator-max-microvolt = <3000000>;
+				regulator-boot-on;
+			};
+		};
+	};
+};
+
+&usi_touch {
+	status = "okay";
+};
+
+&hsi2c_touch {
+	status = "okay";
+
+	touchscreen: touchscreen@48 {
+		compatible = "samsung,s6sy761";
+		reg = <0x48>;
+		interrupt-parent = <&gpa1>;
+		interrupts = <0 IRQ_TYPE_LEVEL_LOW>;
+		vdd-supply = <&s2dos05_ldo2>;
+		avdd-supply = <&s2dos05_ldo3>;
+		touchscreen-size-x = <1440>;
+		touchscreen-size-y = <3088>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&attn_irq>;
+	};
 };
 
 /*
@@ -760,6 +806,22 @@
  * chg_float_voltage = 0x1144 (4420 mV), battery_full_capacity = 0x1194 (4500 mAh).
  */
 / {
+	amp_va: regulator-amp-va {
+		compatible = "regulator-fixed";
+		regulator-name = "cs35l41-va";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+	};
+
+	amp_vp: regulator-amp-vp {
+		compatible = "regulator-fixed";
+		regulator-name = "cs35l41-vp";
+		regulator-min-microvolt = <3800000>;
+		regulator-max-microvolt = <3800000>;
+		regulator-always-on;
+	};
+
 	c2s_battery: battery-cell {
 		compatible = "simple-battery";
 		voltage-max-design-microvolt = <4420000>;
@@ -774,7 +836,13 @@
  * idle/load Current delta matching VCell droop). Setting rsns enables current
  * sense and skips CGAIN/MiscCFG/LearnCFG writes in max17042_battery.c.
  */
+&usi_pmic {
+	status = "okay";
+};
+
 &hsi2c_pmic {
+	status = "okay";
+
 	fuelgauge: fuelgauge@36 {
 		compatible = "maxim,max17050";
 		reg = <0x36>;
@@ -805,8 +873,17 @@
 
 &acpm_pmic_regulators {
 	regulators {
-		/* BUCK4M is QCA6390 WiFi on S20; c2s uses BCM4375 + wlan_power GPIO. */
-		/delete-node/ buck4m;
+		ldo2: ldo2 {
+			regulator-name = "vqmmc";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+		};
+
+		ldo15: ldo15 {
+			regulator-name = "vmmc";
+			regulator-min-microvolt = <2950000>;
+			regulator-max-microvolt = <2950000>;
+		};
 
 		ldo20: ldo20 {
 			regulator-name = "VDD_AF_OIS_VM_2P8_SUB";
@@ -839,6 +916,12 @@
 			regulator-name = "VDD_FLICKER_1P8";
 			regulator-min-microvolt = <1800000>;
 			regulator-max-microvolt = <1800000>;
+		};
+
+		ldo27: ldo27 {
+			regulator-name = "wacom_avdd";
+			regulator-min-microvolt = <3200000>;
+			regulator-max-microvolt = <3200000>;
 		};
 	};
 };

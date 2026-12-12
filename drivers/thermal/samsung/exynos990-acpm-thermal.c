@@ -44,7 +44,7 @@ static int exynos990_tmu_get_temp(struct thermal_zone_device *tz, int *temp)
 	struct exynos990_tmu *tmu = zone->tmu;
 	int ret, t = 0;
 
-	ret = tmu->acpm->ops.tmu_ops.read_temp(tmu->acpm, tmu->chan_id, zone->id, &t);
+	ret = tmu->acpm->ops->tmu.read_temp(tmu->acpm, tmu->chan_id, zone->id, &t);
 	if (ret)
 		return ret;
 
@@ -98,7 +98,7 @@ static int exynos990_tmu_probe(struct platform_device *pdev)
 	tmu->chan_id = chan_id;
 	tmu->dev = dev;
 
-	ret = tmu->acpm->ops.tmu_ops.init(tmu->acpm, tmu->chan_id);
+	ret = tmu->acpm->ops->tmu.init(tmu->acpm, tmu->chan_id);
 	if (ret)
 		return dev_err_probe(dev, ret, "ACPM TMU init failed\n");
 
@@ -122,7 +122,7 @@ static int exynos990_tmu_probe(struct platform_device *pdev)
 					     "failed to register sensor %d\n", i);
 		}
 
-		tmu->acpm->ops.tmu_ops.tz_control(tmu->acpm, tmu->chan_id, i, true);
+		tmu->acpm->ops->tmu.tz_control(tmu->acpm, tmu->chan_id, i, true);
 		thermal_zone_device_enable(tzd);
 		registered++;
 	}

@@ -65,10 +65,10 @@ static int exynos990_target_index(struct cpufreq_policy *policy,
 	unsigned int khz = policy->freq_table[index].frequency;
 	int ret;
 
-	ret = exynos990_acpm->ops.dvfs_ops.set_rate(exynos990_acpm,
-						    exynos990_dvfs_chan,
-						    cl->acpm_id,
-						    (unsigned long)khz * HZ_PER_KHZ);
+	ret = exynos990_acpm->ops->dvfs.set_rate(exynos990_acpm,
+						 exynos990_dvfs_chan,
+						 cl->acpm_id,
+						 (unsigned long)khz * HZ_PER_KHZ);
 	if (!ret)
 		cl->cur_khz = khz;
 

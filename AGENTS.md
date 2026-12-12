@@ -22,3 +22,7 @@
 - Decide flashes and analysis depth based on engineering evidence; if a hypothesis fails, revert or fix forward based on data.
 - Distinguish static firmware carveouts (`no-map;`, e.g., `s2mpu_table`, `seclog_mem`, `el3mon_reserve`, `el2_code`, `cp_rmem`, `secure_camera`) from dynamic driver/CMA allocations in stock `/proc/iomem`.
 - Merge verified working changes to `main`, update the GitHub issue concisely (what was tried, what is measured, what remains), and keep unverified issues open.
+
+## Kernel base moves
+
+Document the current kernel base version in `README.md` (update it only after the new kernel is measured and promoted). Track each step in its own GitHub issue, and write all repository docs, commit messages, and issue comments in English. Move the base with `tools/rebase-to.sh <target-tag> <old-base>`, which prepares the rebase branch and prints the `git rebase --onto` command without running it. Do not copy a source tree over a new base. Drop a commit only when upstream already provides the behavior, and cite the upstream commit. Keep board-specific changes in `arch/arm64/boot/dts/exynos/exynos990-c2s.dts`. Commit and push before every reboot. The known-good boot image stays the rollback until the new kernel is measured equal or better.

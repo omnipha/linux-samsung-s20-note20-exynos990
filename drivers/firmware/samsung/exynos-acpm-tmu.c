@@ -6,10 +6,13 @@
  */
 
 #include <linux/array_size.h>
-#include <linux/errno.h>
+#include <linux/bitfield.h>
+#include <linux/bits.h>
 #include <linux/firmware/samsung/exynos-acpm-protocol.h>
+#include <linux/ktime.h>
 #include <linux/string.h>
 #include <linux/types.h>
+#include <linux/units.h>
 
 #include "exynos-acpm.h"
 #include "exynos-acpm-tmu.h"
@@ -54,16 +57,6 @@ union acpm_tmu_msg {
 	struct acpm_tmu_rx rx;
 };
 
-static void acpm_tmu_set_xfer(struct acpm_xfer *xfer, u32 *cmd, size_t cmdlen,
-			      unsigned int acpm_chan_id)
-{
-	xfer->txd = cmd;
-	xfer->rxd = cmd;
-	xfer->txcnt = cmdlen;
-	xfer->rxcnt = cmdlen;
-	xfer->acpm_chan_id = acpm_chan_id;
-}
-
 static int acpm_tmu_to_linux_err(s8 fw_err)
 {
 	/*
@@ -86,7 +79,8 @@ int acpm_tmu_init(struct acpm_handle *handle, unsigned int acpm_chan_id)
 	int ret;
 
 	msg.tx.type = ACPM_TMU_INIT;
-	acpm_tmu_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id);
+	acpm_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id,
+		      true);
 
 	ret = acpm_do_xfer(handle, &xfer);
 	if (ret)
@@ -105,7 +99,8 @@ int acpm_tmu_read_temp(struct acpm_handle *handle, unsigned int acpm_chan_id,
 	msg.tx.type = ACPM_TMU_READ_TEMP;
 	msg.tx.tzid = tz;
 
-	acpm_tmu_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id);
+	acpm_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id,
+		      true);
 
 	ret = acpm_do_xfer(handle, &xfer);
 	if (ret)
@@ -135,7 +130,8 @@ int acpm_tmu_set_threshold(struct acpm_handle *handle,
 	msg.tx.tzid = tz;
 	memcpy(msg.tx.data, temperature, tlen);
 
-	acpm_tmu_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id);
+	acpm_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id,
+		      true);
 
 	ret = acpm_do_xfer(handle, &xfer);
 	if (ret)
@@ -155,7 +151,8 @@ int acpm_tmu_set_interrupt_enable(struct acpm_handle *handle,
 	msg.tx.tzid = tz;
 	msg.tx.data[0] = inten;
 
-	acpm_tmu_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id);
+	acpm_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id,
+		      true);
 
 	ret = acpm_do_xfer(handle, &xfer);
 	if (ret)
@@ -175,7 +172,8 @@ int acpm_tmu_tz_control(struct acpm_handle *handle, unsigned int acpm_chan_id,
 	msg.tx.tzid = tz;
 	msg.tx.data[0] = enable ? 1 : 0;
 
-	acpm_tmu_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id);
+	acpm_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id,
+		      true);
 
 	ret = acpm_do_xfer(handle, &xfer);
 	if (ret)
@@ -194,7 +192,8 @@ int acpm_tmu_clear_tz_irq(struct acpm_handle *handle, unsigned int acpm_chan_id,
 	msg.tx.type = ACPM_TMU_IRQ_CLEAR;
 	msg.tx.tzid = tz;
 
-	acpm_tmu_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id);
+	acpm_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id,
+		      true);
 
 	ret = acpm_do_xfer(handle, &xfer);
 	if (ret)
@@ -211,7 +210,8 @@ int acpm_tmu_suspend(struct acpm_handle *handle, unsigned int acpm_chan_id)
 
 	msg.tx.type = ACPM_TMU_SUSPEND;
 
-	acpm_tmu_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id);
+	acpm_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id,
+		      true);
 
 	ret = acpm_do_xfer(handle, &xfer);
 	if (ret)
@@ -228,7 +228,8 @@ int acpm_tmu_resume(struct acpm_handle *handle, unsigned int acpm_chan_id)
 
 	msg.tx.type = ACPM_TMU_RESUME;
 
-	acpm_tmu_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id);
+	acpm_set_xfer(&xfer, msg.data, ARRAY_SIZE(msg.data), acpm_chan_id,
+		      true);
 
 	ret = acpm_do_xfer(handle, &xfer);
 	if (ret)

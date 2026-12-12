@@ -77,11 +77,11 @@ static ssize_t pmic_dump_show(struct device *dev, struct device_attribute *attr,
 				len += sysfs_emit_at(buf, len, "%s[%02x]:",
 						     r->label, r->start + reg);
 
-			ret = acpm->ops.pmic_ops.read_reg(acpm,
-							  S2MPS19_ACPM_CHAN,
-							  r->type,
-							  r->start + reg,
-							  r->speedy, &val);
+			ret = acpm->ops->pmic.read_reg(acpm,
+						       S2MPS19_ACPM_CHAN,
+						       r->type,
+						       r->start + reg,
+						       r->speedy, &val);
 			if (ret)
 				len += sysfs_emit_at(buf, len, " e%d", ret);
 			else
@@ -115,36 +115,36 @@ static int exynos990_pmic_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(acpm), "ACPMTEST: no acpm handle\n");
 	platform_set_drvdata(pdev, acpm);
 
-	ret = acpm->ops.pmic_ops.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_COMMON,
-					  S2MPS19_REG_PMICID, S2MPS19_SPEEDY_CHAN, &id);
+	ret = acpm->ops->pmic.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_COMMON,
+				       S2MPS19_REG_PMICID, S2MPS19_SPEEDY_CHAN, &id);
 	if (ret) {
 		dev_err(dev, "ACPMTEST: FAIL chipid read ret=%d\n", ret);
 		return 0;	/* don't fail probe; non-fatal diagnostic */
 	}
 
-	ret = acpm->ops.pmic_ops.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_PMIC,
-					  S2MPS19_REG_PMIC_INT1, S2MPS19_SPEEDY_CHAN, &int1);
+	ret = acpm->ops->pmic.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_PMIC,
+				       S2MPS19_REG_PMIC_INT1, S2MPS19_SPEEDY_CHAN, &int1);
 	if (ret)
 		dev_err(dev, "ACPMTEST: FAIL int1 read ret=%d\n", ret);
 
 	dev_info(dev, "ACPMTEST: OK chipid=0x%02x pmic_int1=0x%02x\n", id, int1);
 
-	ret = acpm->ops.pmic_ops.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_PMIC,
-					  S2MPS19_REG_LDO2CTRL, S2MPS19_SPEEDY_CHAN, &ldo2);
+	ret = acpm->ops->pmic.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_PMIC,
+				       S2MPS19_REG_LDO2CTRL, S2MPS19_SPEEDY_CHAN, &ldo2);
 	if (ret)
 		dev_err(dev, "ACPMTEST: FAIL ldo2 read ret=%d\n", ret);
 
-	ret = acpm->ops.pmic_ops.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_PMIC,
-					  S2MPS19_REG_LDO15CTRL, S2MPS19_SPEEDY_CHAN, &ldo15);
+	ret = acpm->ops->pmic.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_PMIC,
+				       S2MPS19_REG_LDO15CTRL, S2MPS19_SPEEDY_CHAN, &ldo15);
 	if (ret)
 		dev_err(dev, "ACPMTEST: FAIL ldo15 read ret=%d\n", ret);
 
 	dev_info(dev, "ACPMTEST: LDO2(vqmmc)=0x%02x LDO15(vmmc)=0x%02x (en=bits7:6, 0xC0=on)\n",
 		 ldo2, ldo15);
 
-	ret = acpm->ops.pmic_ops.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_RTC,
-					  S2MPS19_REG_RTC_WTSR_SMPL,
-					  S2MPS19_SPEEDY_CHAN, &wtsr_smpl);
+	ret = acpm->ops->pmic.read_reg(acpm, S2MPS19_ACPM_CHAN, S2MPS19_TYPE_RTC,
+				       S2MPS19_REG_RTC_WTSR_SMPL,
+				       S2MPS19_SPEEDY_CHAN, &wtsr_smpl);
 	if (ret)
 		dev_err(dev, "ACPMTEST: FAIL RTC WTSR_SMPL read ret=%d\n", ret);
 	else
