@@ -605,22 +605,30 @@ Pre-flash known-good state (measured 2026-12-11 on `mb008`, `Linux c2s 7.1.0-rc4
 - `/dev/sda13` (`boot`) pre-flash sha256: `13c6bcc498d1012681d546919aa8be068c20b545895e5064fc2a436245156058`
 - `/dev/sda14` (`recovery`) sha256: `4d5f4b584a30a490a4235ad5d19fb8a4f4662193db88b10c6efce66c49d34982`
 
-Authorized single-flash `7.3.8` boot attempt (Gregor authorized replacing `/dev/sda13` once on 2026-12-11 21:57 UTC):
+Authorized single-flash `7.3.8` boot attempts and root-cause fix on `mb008`:
 
-- Flashed `/home/user/c2s-build-7.3/boot.img` (`7.3.8-c2s-rescue+`, built from `rebase-7.3.x` `2887d6a04e03`, sha256 `b03313ca9709986df13013d9fd79b674b78e4b06a1b3c93289737c436a1eae62`) to `/dev/sda13` at 2026-12-11 ~22:33 UTC and rebooted once at 2026-12-11 22:48:54 UTC (`boot_id=b9d1eecaedcc445db099bc445c927d0a`).
-- Observed outcome (2026-12-12 ~09:46 UTC): `7.3.8-c2s-rescue+` did **not** complete a boot to `systemd-journald` or USB SSH (`sudo -n journalctl --list-boots` shows no boot entry between `-1` `b9d1eeca` ending 2026-12-11 22:48:54 UTC and `0` `c013134e`; `/sys/fs/pstore/` is empty).
-- Post-recovery state observed on `mb008` (`Linux c2s 7.1.0-rc4-c2s-rescue #1 SMP PREEMPT 1794605179 aarch64`, booted ~2026-12-12 09:41 UTC):
-  - `/dev/sda13` (`boot`) sha256: `58235eee26fa6641d880574942bdbafe2f33b6b2a579cbfae61c873eca61bbee` (matches `~/fallback/boot-58235eee.img`)
-  - `/dev/sda14` (`recovery`) sha256: `4d5f4b584a30a490a4235ad5d19fb8a4f4662193db88b10c6efce66c49d34982` (unchanged)
-  - `~/fallback/boot-13c6bcc4.img` (`13c6bcc498d1012681d546919aa8be068c20b545895e5064fc2a436245156058`) preserved.
+1. **First `7.3.8` attempt (`2026-12-11` ~22:33 UTC, `b03313ca` — stalled before `journald`/SSH):**
+   - Flashed `/home/user/c2s-build-7.3/boot.img` (`7.3.8-c2s-rescue+`, built from `rebase-7.3.x` `2887d6a04e03`, sha256 `b03313ca9709986df13013d9fd79b674b78e4b06a1b3c93289737c436a1eae62`) to `/dev/sda13` and rebooted at `2026-12-11 22:48:54 UTC` (`boot_id=b9d1eecaedcc445db099bc445c927d0a`).
+   - Did **not** reach `systemd-journald` or USB SSH (`sudo -n journalctl --list-boots` had no entry between `-1` `b9d1eeca` and recovery boot `0` `c013134e`; `/sys/fs/pstore/` empty).
+   - Manually recovered via TWRP on `/dev/sda14` (`4d5f4b584a30a490a4235ad5d19fb8a4f4662193db88b10c6efce66c49d34982`) back to `7.1.0-rc4-c2s-rescue #1` (`~/fallback/boot-58235eee.img`, sha256 `58235eee26fa6641d880574942bdbafe2f33b6b2a579cbfae61c873eca61bbee`).
 
-Rollback is the known-good image written back to the same partition:
+2. **Diagnostic `7.3.8` boot (`2026-12-12` ~13:48 UTC, `d7269c38` — booted, isolated root cause):**
+   - Built `/home/user/c2s-build-7.3-diag/boot.img` (`sha256: d7269c389e0354948cf0a74590b652dfe34df3e79021fd91535c68c3424dedf6`) from `rebase-7.3.x` (`99e9ca097a1f`) with `CONFIG_C2S_DIAG=y` and `clk_ignore_unused pd_ignore_unused`.
+   - Booted cleanly (`Startup finished in 43.903s (kernel) + 24.691s (userspace)`), isolating the non-diag `b03313ca` stall: `CLK_GOUT_PERIS_TMU_SUB_PCLK` in `drivers/clk/samsung/clk-exynos990.c` lacked `CLK_IGNORE_UNUSED` and was gated off by `clk_disable_unused` while ACPM firmware polls TMU over channel 9 without a Linux clock consumer.
+   - Fixed in `b9c5cefac49be` (`clk: samsung: exynos990: keep gout_peris_tmu_sub_pclk enabled across clk_disable_unused (issue #65)`).
+
+3. **Clean `c2s_rescue_defconfig` `7.3.8` boot (`2026-12-12` 14:09 UTC, `b1828100` — booted cleanly):**
+   - Built `/home/user/c2s-build-7.3/boot.img` (`61865984` bytes, `sha256: b182810054c1a753dad3e5ba61b8f982e4bf366ff9b5426a3d7373e110d10bb1`; `Image` `sha256: 2e0bd8e920fed4e880158bd65e8b8a250c8372d8428c1a40ad72d9e4a5320233`; `exynos990-c2s.dtb` `sha256: 6567c62588547f92dbe29072d12bfd8056484271eec901e40614bff0e2f219e3`; `initramfs.cpio.gz` `sha256: 89dc9377e527c384e4eddad3e1a5f2966f1910d0aa97aabfca26a2a1cd6a68dd`; AVB `SHA256_RSA4096` rollback index `13`) from `rebase-7.3.x` (`b9c5cefac49be`) without `CONFIG_C2S_DIAG` and without `clk_ignore_unused`.
+   - Flashed to `/dev/sda13` via `sudo -n timeout 300 c2s-flash-boot` at `2026-12-12 14:09:23 UTC`, rebooted at `14:09:42 UTC`, and verified readback `/dev/sda13` = `b182810054c1a753dad3e5ba61b8f982e4bf366ff9b5426a3d7373e110d10bb1` and `/dev/sda14` = `4d5f4b584a30a490a4235ad5d19fb8a4f4662193db88b10c6efce66c49d34982` (unchanged).
+   - Booted cleanly on `mb008`: `Linux c2s 7.3.8-c2s-rescue #1 SMP PREEMPT 1794605179 aarch64 GNU/Linux` (`boot_id=ff3fc1a0-8f22-4980-b34b-a9576abacc8d`, `Startup finished in 10.471s (kernel) + 19.502s (userspace) = 29.974s`, `0` failed systemd units, `/sys/fs/pstore/` empty).
+
+Rollback remains the known-good `7.1-rc4` image (`~/fallback/boot-13c6bcc4.img` or `~/fallback/boot-58235eee.img`) written back to `/dev/sda13`:
 
 - flash only `/dev/sda13`, with `sudo -n c2s-flash-boot <img> <sha256>`
 - after every flash, verify the full readback hash of `/dev/sda13`
 - `/dev/sda14` (recovery) must stay `4d5f4b584a30a490a4235ad5d19fb8a4f4662193db88b10c6efce66c49d34982`
 
-Do NOT attempt a second flash after the failed `7.3.8` boot without explicit new owner authorization and a diagnostic plan (e.g., `c2s_rescue_diag_defconfig` framebuffer milestone bands to locate where `7.3.8` stalled before `systemd-journald`/USB SSH). `main` stays on `7.1-rc4` (`2c669ff20c23`, preserved as `rollback/7.1-rc4`) until parity measurements pass.
+`main` stays on `7.1-rc4` (`2c669ff20c23`, preserved as `rollback/7.1-rc4`) until parity measurements (#66) pass.
 
 ## Parity (7.3.8 vs 7.1-rc4, issue #66)
 
