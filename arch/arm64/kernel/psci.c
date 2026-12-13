@@ -46,14 +46,22 @@ static int cpu_psci_cpu_boot(unsigned int cpu)
 		aff_pre = psci_ops.affinity_info(cpu_logical_map(cpu), 0);
 
 	err = psci_ops.cpu_on(cpu_logical_map(cpu), pa_secondary_entry);
-	if (err && err != -EPERM)
+	if (err && err != -EPERM) {
 		pr_err("failed to boot CPU%d (%d)\n", cpu, err);
-	else if (system_state == SYSTEM_RUNNING)
-		pr_info("cpu_on(cpu=%u, cpuid=0x%llx, entry=%pa) -> %d (aff_pre=%d, aff_post=%d)\n",
+	} else if (system_state == SYSTEM_RUNNING) {
+		int aff0 = -1, aff10 = -1, aff100 = -1;
+
+		if (psci_ops.affinity_info) {
+			aff0 = psci_ops.affinity_info(cpu_logical_map(cpu), 0);
+			msleep(10);
+			aff10 = psci_ops.affinity_info(cpu_logical_map(cpu), 0);
+			msleep(90);
+			aff100 = psci_ops.affinity_info(cpu_logical_map(cpu), 0);
+		}
+		pr_info("cpu_on(cpu=%u, cpuid=0x%llx, entry=%pa) -> %d (aff_pre=%d, aff0=%d, aff10=%d, aff100=%d)\n",
 			cpu, cpu_logical_map(cpu), &pa_secondary_entry, err,
-			aff_pre,
-			psci_ops.affinity_info ?
-				psci_ops.affinity_info(cpu_logical_map(cpu), 0) : -1);
+			aff_pre, aff0, aff10, aff100);
+	}
 
 	return err;
 }
