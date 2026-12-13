@@ -196,10 +196,16 @@ static void init_gic_priority_masking(void)
  */
 asmlinkage notrace void secondary_start_kernel(void)
 {
-	u64 mpidr = read_cpuid_mpidr() & MPIDR_HWID_BITMASK;
+	u64 mpidr;
 	struct mm_struct *mm = &init_mm;
 	const struct cpu_operations *ops;
-	unsigned int cpu = smp_processor_id();
+	unsigned int cpu;
+
+	WRITE_ONCE(__early_cpu_boot_status, 0x45);
+	dsb(ishst);
+
+	mpidr = read_cpuid_mpidr() & MPIDR_HWID_BITMASK;
+	cpu = smp_processor_id();
 
 	/*
 	 * All kernel threads share the same mm context; grab a

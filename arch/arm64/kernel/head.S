@@ -812,21 +812,35 @@ SYM_FUNC_START_LOCAL(__secondary_switched)
 	msr	vbar_el1, x5
 	isb
 
+	mov	x4, #0x41
+	str_l	x4, __early_cpu_boot_status, x3
+
 	adr_l	x0, secondary_data
 	ldr	x2, [x0, #CPU_BOOT_TASK]
 	cbz	x2, __secondary_too_slow
 
+	mov	x4, #0x42
+	str_l	x4, __early_cpu_boot_status, x3
+
 	init_cpu_task x2, x1, x3
+
+	mov	x4, #0x43
+	str_l	x4, __early_cpu_boot_status, x3
 
 #ifdef CONFIG_ARM64_PTR_AUTH
 	ptrauth_keys_init_cpu x2, x3, x4, x5
 #endif
+
+	mov	x4, #0x44
+	str_l	x4, __early_cpu_boot_status, x3
 
 	bl	secondary_start_kernel
 	ASM_BUG()
 SYM_FUNC_END(__secondary_switched)
 
 SYM_FUNC_START_LOCAL(__secondary_too_slow)
+	mov	x4, #0x4e
+	str_l	x4, __early_cpu_boot_status, x3
 	wfe
 	wfi
 	b	__secondary_too_slow
