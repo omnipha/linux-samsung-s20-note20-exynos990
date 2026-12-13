@@ -142,6 +142,8 @@ int __cpu_up(unsigned int cpu, struct task_struct *idle)
 	pr_crit("CPU%u: failed to come online\n", cpu);
 	secondary_data.task = NULL;
 	status = READ_ONCE(secondary_data.status);
+	pr_err("CPU%u: sec_status=0x%lx early_status=0x%lx\n",
+	       cpu, status, READ_ONCE(__early_cpu_boot_status));
 	if (status == CPU_MMU_OFF)
 		status = READ_ONCE(__early_cpu_boot_status);
 
@@ -206,14 +208,20 @@ asmlinkage notrace void secondary_start_kernel(void)
 
 	mpidr = read_cpuid_mpidr() & MPIDR_HWID_BITMASK;
 	cpu = smp_processor_id();
+	WRITE_ONCE(__early_cpu_boot_status, 0x46);
+	dsb(ishst);
 
 	/*
 	 * All kernel threads share the same mm context; grab a
 	 * reference and switch to it.
 	 */
 	update_cpu_boot_status(0x50);
+	WRITE_ONCE(__early_cpu_boot_status, 0x47);
+	dsb(ishst);
 	mmgrab(mm);
 	current->active_mm = mm;
+	WRITE_ONCE(__early_cpu_boot_status, 0x48);
+	dsb(ishst);
 
 	/*
 	 * TTBR0 is only used for the identity mapping at this stage. Make it
@@ -221,6 +229,8 @@ asmlinkage notrace void secondary_start_kernel(void)
 	 */
 	cpu_uninstall_idmap();
 	update_cpu_boot_status(0x60);
+	WRITE_ONCE(__early_cpu_boot_status, 0x49);
+	dsb(ishst);
 
 	if (system_uses_irq_prio_masking())
 		init_gic_priority_masking();
@@ -228,6 +238,8 @@ asmlinkage notrace void secondary_start_kernel(void)
 	rcutree_report_cpu_starting(cpu);
 	trace_hardirqs_off();
 	update_cpu_boot_status(0x70);
+	WRITE_ONCE(__early_cpu_boot_status, 0x4a);
+	dsb(ishst);
 
 	/*
 	 * If the system has established the capabilities, make sure
@@ -236,6 +248,8 @@ asmlinkage notrace void secondary_start_kernel(void)
 	 */
 	check_local_cpu_capabilities();
 	update_cpu_boot_status(0x80);
+	WRITE_ONCE(__early_cpu_boot_status, 0x4b);
+	dsb(ishst);
 
 	ops = get_cpu_ops(cpu);
 	if (ops->cpu_postboot)
@@ -247,12 +261,16 @@ asmlinkage notrace void secondary_start_kernel(void)
 	cpuinfo_store_cpu();
 	store_cpu_topology(cpu);
 	update_cpu_boot_status(0x90);
+	WRITE_ONCE(__early_cpu_boot_status, 0x4c);
+	dsb(ishst);
 
 	/*
 	 * Enable GIC and timers.
 	 */
 	notify_cpu_starting(cpu);
 	update_cpu_boot_status(0xa0);
+	WRITE_ONCE(__early_cpu_boot_status, 0x4d);
+	dsb(ishst);
 
 	ipi_setup(cpu);
 
