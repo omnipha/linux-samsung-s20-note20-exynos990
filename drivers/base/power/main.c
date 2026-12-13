@@ -547,13 +547,82 @@ MODULE_PARM_DESC(dpm_dry_run, "Log sync suspend callbacks without invoking them"
 
 static unsigned int dpm_stop_after;
 module_param(dpm_stop_after, uint, 0644);
-MODULE_PARM_DESC(dpm_stop_after, "Cancel sync dpm_suspend before the Nth device callback");
+MODULE_PARM_DESC(dpm_stop_after, "Cancel sync suspend before the Nth device callback");
+
+static unsigned int dpm_stop_phase;
+module_param(dpm_stop_phase, uint, 0644);
+MODULE_PARM_DESC(dpm_stop_phase, "Target phase for dpm_stop_after (0=suspend, 1=late, 2=noirq)");
 
 static char *dpm_skip_dev = "";
 module_param(dpm_skip_dev, charp, 0644);
-MODULE_PARM_DESC(dpm_skip_dev, "Comma-separated device names to skip in dpm_suspend");
+MODULE_PARM_DESC(dpm_skip_dev, "Comma-separated device names to skip in PM callbacks");
 
 static unsigned int dpm_suspend_step;
+
+enum {
+	DPM_DBG_PHASE_SUSPEND = 0,
+	DPM_DBG_PHASE_SUSPEND_LATE = 1,
+	DPM_DBG_PHASE_SUSPEND_NOIRQ = 2,
+};
+
+static bool dpm_debug_intercept(struct device *dev, pm_callback_t callback,
+				const char *info, bool async,
+				unsigned int phase, bool is_resume,
+				int *error)
+{
+	const char *name;
+
+	if (!callback)
+		return false;
+
+	name = dev_name(dev);
+	if (dpm_skip_dev && dpm_skip_dev[0] && name && name[0] &&
+	    strstr(dpm_skip_dev, name)) {
+		dev_info(dev, "PM: skipping %s callback (dpm_skip_dev) [%s]\n",
+			 is_resume ? "resume" : "suspend", info);
+		*error = 0;
+		return true;
+	}
+
+	if (dpm_dry_run) {
+		if (!is_resume && !async) {
+			dpm_suspend_step++;
+			dev_info(dev, "PM: phase %u dry_run step %u: (%s) [%s]\n",
+				 phase, dpm_suspend_step,
+				 dev_driver_string(dev), info);
+		}
+		*error = 0;
+		return true;
+	}
+
+	if (!is_resume && !async && dpm_stop_after && dpm_stop_phase == phase) {
+		dpm_suspend_step++;
+		if (dpm_suspend_step >= dpm_stop_after) {
+			dev_info(dev, "PM: phase %u dpm_stop_after=%u stopping before step %u (%s) [%s]\n",
+				 phase, dpm_stop_after, dpm_suspend_step,
+				 dev_driver_string(dev), info);
+			*error = -ECANCELED;
+			return true;
+		}
+	}
+
+	return false;
+}
+#else
+enum {
+	DPM_DBG_PHASE_SUSPEND = 0,
+	DPM_DBG_PHASE_SUSPEND_LATE = 1,
+	DPM_DBG_PHASE_SUSPEND_NOIRQ = 2,
+};
+
+static inline bool dpm_debug_intercept(struct device *dev,
+				       pm_callback_t callback,
+				       const char *info, bool async,
+				       unsigned int phase, bool is_resume,
+				       int *error)
+{
+	return false;
+}
 #endif
 
 static unsigned int __read_mostly dpm_watchdog_timeout = CONFIG_DPM_WATCHDOG_TIMEOUT;
@@ -823,6 +892,7 @@ static void device_resume_noirq(struct device *dev, pm_message_t state, bool asy
 	const char *info = NULL;
 	bool skip_resume;
 	int error = 0;
+	DECLARE_DPM_WATCHDOG_ON_STACK(wd);
 
 	TRACE_DEVICE(dev);
 	TRACE_RESUME(0);
@@ -889,7 +959,13 @@ static void device_resume_noirq(struct device *dev, pm_message_t state, bool asy
 	}
 
 Run:
+	if (dpm_debug_intercept(dev, callback, info, async,
+				DPM_DBG_PHASE_SUSPEND_NOIRQ, true, &error))
+		goto Skip;
+
+	dpm_watchdog_set(&wd, dev);
 	error = dpm_run_callback(callback, dev, state, info);
+	dpm_watchdog_clear(&wd);
 
 Skip:
 	dev->power.is_noirq_suspended = false;
@@ -992,6 +1068,7 @@ static void device_resume_early(struct device *dev, pm_message_t state, bool asy
 	pm_callback_t callback = NULL;
 	const char *info = NULL;
 	int error = 0;
+	DECLARE_DPM_WATCHDOG_ON_STACK(wd);
 
 	TRACE_DEVICE(dev);
 	TRACE_RESUME(0);
@@ -1033,7 +1110,13 @@ static void device_resume_early(struct device *dev, pm_message_t state, bool asy
 	}
 
 Run:
+	if (dpm_debug_intercept(dev, callback, info, async,
+				DPM_DBG_PHASE_SUSPEND_LATE, true, &error))
+		goto Skip;
+
+	dpm_watchdog_set(&wd, dev);
 	error = dpm_run_callback(callback, dev, state, info);
+	dpm_watchdog_clear(&wd);
 
 Skip:
 	dev->power.is_late_suspended = false;
@@ -1210,7 +1293,9 @@ static void device_resume(struct device *dev, pm_message_t state, bool async)
 	}
 
  End:
-	error = dpm_run_callback(callback, dev, state, info);
+	if (!dpm_debug_intercept(dev, callback, info, async,
+				 DPM_DBG_PHASE_SUSPEND, true, &error))
+		error = dpm_run_callback(callback, dev, state, info);
 
 	device_unlock(dev);
 	dpm_watchdog_clear(&wd);
@@ -1532,6 +1617,7 @@ static void device_suspend_noirq(struct device *dev, pm_message_t state, bool as
 	pm_callback_t callback = NULL;
 	const char *info = NULL;
 	int error = 0;
+	DECLARE_DPM_WATCHDOG_ON_STACK(wd);
 
 	TRACE_DEVICE(dev);
 	TRACE_SUSPEND(0);
@@ -1569,7 +1655,21 @@ static void device_suspend_noirq(struct device *dev, pm_message_t state, bool as
 	}
 
 Run:
+	if (dpm_debug_intercept(dev, callback, info, async,
+				DPM_DBG_PHASE_SUSPEND_NOIRQ, false, &error)) {
+		if (error) {
+			WRITE_ONCE(async_error, error);
+			dpm_save_failed_dev(dev_name(dev));
+			pm_dev_err(dev, state, async ? " async noirq" : " noirq",
+				   error);
+			goto Complete;
+		}
+		goto Skip;
+	}
+
+	dpm_watchdog_set(&wd, dev);
 	error = dpm_run_callback(callback, dev, state, info);
+	dpm_watchdog_clear(&wd);
 	if (error) {
 		WRITE_ONCE(async_error, error);
 		dpm_save_failed_dev(dev_name(dev));
@@ -1730,6 +1830,7 @@ static void device_suspend_late(struct device *dev, pm_message_t state, bool asy
 	pm_callback_t callback = NULL;
 	const char *info = NULL;
 	int error = 0;
+	DECLARE_DPM_WATCHDOG_ON_STACK(wd);
 
 	TRACE_DEVICE(dev);
 	TRACE_SUSPEND(0);
@@ -1782,7 +1883,22 @@ static void device_suspend_late(struct device *dev, pm_message_t state, bool asy
 	}
 
 Run:
+	if (dpm_debug_intercept(dev, callback, info, async,
+				DPM_DBG_PHASE_SUSPEND_LATE, false, &error)) {
+		if (error) {
+			WRITE_ONCE(async_error, error);
+			dpm_save_failed_dev(dev_name(dev));
+			pm_dev_err(dev, state, async ? " async late" : " late",
+				   error);
+			pm_runtime_enable(dev);
+			goto Complete;
+		}
+		goto Skip;
+	}
+
+	dpm_watchdog_set(&wd, dev);
 	error = dpm_run_callback(callback, dev, state, info);
+	dpm_watchdog_clear(&wd);
 	if (error) {
 		WRITE_ONCE(async_error, error);
 		dpm_save_failed_dev(dev_name(dev));
@@ -2066,39 +2182,12 @@ static void device_suspend(struct device *dev, pm_message_t state, bool async)
 		callback = pm_op(dev->driver->pm, state);
 	}
 
-#ifdef CONFIG_PM_SLEEP_DEBUG
-	if (callback) {
-		const char *name = dev_name(dev);
-
-		if (dpm_skip_dev && dpm_skip_dev[0] && name && name[0] &&
-		    strstr(dpm_skip_dev, name)) {
-			dev_info(dev, "PM: skipping suspend callback (dpm_skip_dev)\n");
-			device_unlock(dev);
-			dpm_watchdog_clear(&wd);
-			goto Complete;
-		}
-		if (!async && (dpm_dry_run || dpm_stop_after)) {
-			dpm_suspend_step++;
-			if (dpm_dry_run) {
-				dev_info(dev, "PM: dry_run step %u: (%s) [%s]\n",
-					 dpm_suspend_step, dev_driver_string(dev),
-					 info);
-				device_unlock(dev);
-				dpm_watchdog_clear(&wd);
-				goto Complete;
-			}
-			if (dpm_suspend_step >= dpm_stop_after) {
-				dev_info(dev, "PM: dpm_stop_after=%u stopping before step %u (%s) [%s]\n",
-					 dpm_stop_after, dpm_suspend_step,
-					 dev_driver_string(dev), info);
-				error = -ECANCELED;
-				device_unlock(dev);
-				dpm_watchdog_clear(&wd);
-				goto Complete;
-			}
-		}
+	if (dpm_debug_intercept(dev, callback, info, async,
+				DPM_DBG_PHASE_SUSPEND, false, &error)) {
+		device_unlock(dev);
+		dpm_watchdog_clear(&wd);
+		goto Complete;
 	}
-#endif
 
 	error = dpm_run_callback(callback, dev, state, info);
 
