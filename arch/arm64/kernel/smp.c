@@ -205,6 +205,7 @@ asmlinkage notrace void secondary_start_kernel(void)
 	 * All kernel threads share the same mm context; grab a
 	 * reference and switch to it.
 	 */
+	update_cpu_boot_status(0x50);
 	mmgrab(mm);
 	current->active_mm = mm;
 
@@ -213,12 +214,14 @@ asmlinkage notrace void secondary_start_kernel(void)
 	 * point to zero page to avoid speculatively fetching new entries.
 	 */
 	cpu_uninstall_idmap();
+	update_cpu_boot_status(0x60);
 
 	if (system_uses_irq_prio_masking())
 		init_gic_priority_masking();
 
 	rcutree_report_cpu_starting(cpu);
 	trace_hardirqs_off();
+	update_cpu_boot_status(0x70);
 
 	/*
 	 * If the system has established the capabilities, make sure
@@ -226,6 +229,7 @@ asmlinkage notrace void secondary_start_kernel(void)
 	 * fail to come online.
 	 */
 	check_local_cpu_capabilities();
+	update_cpu_boot_status(0x80);
 
 	ops = get_cpu_ops(cpu);
 	if (ops->cpu_postboot)
@@ -236,11 +240,13 @@ asmlinkage notrace void secondary_start_kernel(void)
 	 */
 	cpuinfo_store_cpu();
 	store_cpu_topology(cpu);
+	update_cpu_boot_status(0x90);
 
 	/*
 	 * Enable GIC and timers.
 	 */
 	notify_cpu_starting(cpu);
+	update_cpu_boot_status(0xa0);
 
 	ipi_setup(cpu);
 

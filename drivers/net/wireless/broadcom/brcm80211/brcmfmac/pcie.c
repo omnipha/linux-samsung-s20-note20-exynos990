@@ -350,6 +350,7 @@ struct brcmf_pciedev_info {
 	bool mbdata_completed;
 	bool irq_allocated;
 	bool wowl_enabled;
+	bool d3_timeout;
 	u8 dma_idx_sz;
 	void *idxbuf;
 	u32 idxbuf_sz;
@@ -2671,6 +2672,7 @@ static int brcmf_pcie_pm_enter_D3(struct device *dev)
 	brcmf_pcie_fwcon_timer(devinfo, false);
 	brcmf_bus_change_state(bus, BRCMF_BUS_DOWN);
 
+	devinfo->d3_timeout = false;
 	devinfo->mbdata_completed = false;
 	brcmf_pcie_send_mb_data(devinfo, BRCMF_H2D_HOST_D3_INFORM);
 
@@ -2693,11 +2695,28 @@ static int brcmf_pcie_pm_enter_D3(struct device *dev)
 			brcmf_bus_change_state(bus, BRCMF_BUS_UP);
 			return -EIO;
 		}
+		devinfo->d3_timeout = true;
 		brcmf_pcie_intr_disable(devinfo);
 		synchronize_irq(devinfo->pdev->irq);
 	}
 
 	devinfo->state = BRCMFMAC_PCIE_STATE_DOWN;
+
+	return 0;
+}
+
+
+static int brcmf_pcie_pm_suspend_noirq(struct device *dev)
+{
+	struct brcmf_bus *bus = dev_get_drvdata(dev);
+	struct brcmf_pciedev_info *devinfo = bus->bus_priv.pcie->devinfo;
+	struct pci_dev *pdev = to_pci_dev(dev);
+
+	if (devinfo->d3_timeout) {
+		pci_save_state(pdev);
+		pdev->skip_bus_pm = true;
+		brcmf_info("d3_timeout: saved PCI state and kept D0 in suspend_noirq\n");
+	}
 
 	return 0;
 }
@@ -2747,6 +2766,7 @@ cleanup:
 
 static const struct dev_pm_ops brcmf_pciedrvr_pm = {
 	.suspend = brcmf_pcie_pm_enter_D3,
+	.suspend_noirq = brcmf_pcie_pm_suspend_noirq,
 	.resume = brcmf_pcie_pm_leave_D3,
 	.freeze = brcmf_pcie_pm_enter_D3,
 	.restore = brcmf_pcie_pm_leave_D3,

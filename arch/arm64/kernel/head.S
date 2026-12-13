@@ -747,13 +747,33 @@ pen:	ldr	x4, [x3]
 	b	pen
 SYM_FUNC_END(secondary_holding_pen)
 
+/*
+ * The booting CPU updates the failed status @__early_cpu_boot_status,
+ * with MMU turned off.
+ *
+ * update_early_cpu_boot_status tmp, status
+ *  - Corrupts tmp1, tmp2
+ *  - Writes 'status' to __early_cpu_boot_status and makes sure
+ *    it is committed to memory.
+ */
+
+	.macro	update_early_cpu_boot_status status, tmp1, tmp2
+	mov	\tmp2, #\status
+	adr_l	\tmp1, __early_cpu_boot_status
+	str	\tmp2, [\tmp1]
+	dmb	sy
+	dc	ivac, \tmp1			// Invalidate potentially stale cache line
+	.endm
+
 	/*
 	 * Secondary entry point that jumps straight into the kernel. Only to
 	 * be used where CPUs are brought online dynamically by the kernel.
 	 */
 SYM_FUNC_START(secondary_entry)
+	update_early_cpu_boot_status 0x10, x1, x2
 	mov	x0, xzr
 	bl	init_kernel_el			// w0=cpu_boot_mode
+	update_early_cpu_boot_status 0x20, x1, x2
 	b	secondary_startup
 SYM_FUNC_END(secondary_entry)
 
@@ -770,6 +790,7 @@ alternative_else_nop_endif
 #endif
 
 	bl	__cpu_setup			// initialise processor
+	update_early_cpu_boot_status 0x30, x1, x2
 	adrp	x1, swapper_pg_dir
 	adrp	x2, idmap_pg_dir
 	bl	__enable_mmu
@@ -785,7 +806,8 @@ SYM_FUNC_START_LOCAL(__secondary_switched)
 	mov	x0, x20
 	bl	finalise_el2
 
-	str_l	xzr, __early_cpu_boot_status, x3
+	mov	x4, #0x40
+	str_l	x4, __early_cpu_boot_status, x3
 	adr_l	x5, vectors
 	msr	vbar_el1, x5
 	isb
@@ -822,24 +844,6 @@ SYM_FUNC_START_LOCAL(set_cpu_boot_mode_flag)
 1:	str	w0, [x1]			// Save CPU boot mode
 	ret
 SYM_FUNC_END(set_cpu_boot_mode_flag)
-
-/*
- * The booting CPU updates the failed status @__early_cpu_boot_status,
- * with MMU turned off.
- *
- * update_early_cpu_boot_status tmp, status
- *  - Corrupts tmp1, tmp2
- *  - Writes 'status' to __early_cpu_boot_status and makes sure
- *    it is committed to memory.
- */
-
-	.macro	update_early_cpu_boot_status status, tmp1, tmp2
-	mov	\tmp2, #\status
-	adr_l	\tmp1, __early_cpu_boot_status
-	str	\tmp2, [\tmp1]
-	dmb	sy
-	dc	ivac, \tmp1			// Invalidate potentially stale cache line
-	.endm
 
 /*
  * Enable the MMU.

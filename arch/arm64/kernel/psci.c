@@ -39,9 +39,21 @@ static int __init cpu_psci_cpu_prepare(unsigned int cpu)
 static int cpu_psci_cpu_boot(unsigned int cpu)
 {
 	phys_addr_t pa_secondary_entry = __pa_symbol(secondary_entry);
-	int err = psci_ops.cpu_on(cpu_logical_map(cpu), pa_secondary_entry);
+	int aff_pre = -1;
+	int err;
+
+	if (system_state == SYSTEM_RUNNING && psci_ops.affinity_info)
+		aff_pre = psci_ops.affinity_info(cpu_logical_map(cpu), 0);
+
+	err = psci_ops.cpu_on(cpu_logical_map(cpu), pa_secondary_entry);
 	if (err && err != -EPERM)
 		pr_err("failed to boot CPU%d (%d)\n", cpu, err);
+	else if (system_state == SYSTEM_RUNNING)
+		pr_info("cpu_on(cpu=%u, cpuid=0x%llx, entry=%pa) -> %d (aff_pre=%d, aff_post=%d)\n",
+			cpu, cpu_logical_map(cpu), &pa_secondary_entry, err,
+			aff_pre,
+			psci_ops.affinity_info ?
+				psci_ops.affinity_info(cpu_logical_map(cpu), 0) : -1);
 
 	return err;
 }
