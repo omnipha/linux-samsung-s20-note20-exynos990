@@ -5,9 +5,9 @@
 ![State](https://img.shields.io/badge/state-measured--7.3.8-brightgreen)
 ![Units](https://img.shields.io/badge/units-1-lightgrey)
 
-Galaxy Note20 Ultra 5G, `c2s`, measured on one unit (`mb008`). Evidence: [kernel-7.3-rebase.md](kernel-7.3-rebase.md).
+Galaxy Note20 Ultra 5G, `c2s`, measured on one unit (`mb008`) on 2026-12-12 with `7.3.8-c2s-rescue #1`. Evidence: [kernel-7.3-rebase.md](kernel-7.3-rebase.md).
 
-- ✅ measured and working on this unit
+- ✅ measured on this unit within the scope stated
 - 🟡 partially measured, or not fully tested
 - ⚪ not working yet, or not measured
 
@@ -25,12 +25,12 @@ Galaxy Note20 Ultra 5G, `c2s`, measured on one unit (`mb008`). Evidence: [kernel
 
 | Component | Status | Notes | Evidence |
 |---|---|---|---|
-| Display | ✅ | Phosh with deck, keel and rudder | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
-| Touch | ✅ | `s6sy761` plus Wacom | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
-| Rotation | ✅ | Output transform works | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
+| Display | ✅ | Phosh on 7.1; deck, keel and rudder on 7.3.8 | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
+| Touch | ✅ | `s6sy761` and Wacom detected; physical taps untested | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
+| Rotation | ✅ | Manual output transform; no IMU | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
 | Wi-Fi | ✅ | BCM4375 associated | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
 | Bluetooth | ✅ | `hci0` up | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
-| USB | ✅ | Gadget networking and serial | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
+| USB | ✅ | Gadget bound; host data attach and OTG untested | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
 | Modem | ⚪ | Shannon CPIF open | [issue #42](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/42) |
 
 ## Media

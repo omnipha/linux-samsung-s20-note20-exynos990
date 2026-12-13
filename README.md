@@ -60,7 +60,7 @@ cd linux-samsung-s20-note20-exynos990
 ./c2s-rescue/scripts/verify.sh /tmp/c2s-out
 ```
 
-The build script makes a minimal rescue kernel from `c2s_rescue_defconfig`, a device tree, and an initramfs with USB gadget networking and key-only SSH. The build host needs `aarch64-linux-gnu-gcc`, GNU make, gzip, cpio and dtc. Dropbear and the arm64 busybox package stay outside the repository and are checked by hash. The external inputs default to local paths, so point `C2S_DROPBEAR_TARBALL`, `C2S_BUSYBOX_DEB` and the `C2S_*_APK` variables at your own copies.
+The build script makes a minimal rescue kernel from `c2s_rescue_defconfig`, a device tree, and an initramfs with USB gadget networking and key-only SSH. Supply `C2S_AUTHORIZED_KEYS` with your public key; without it, Dropbear does not start. The build host needs `aarch64-linux-gnu-gcc`, GNU make, gzip, cpio and dtc. Dropbear and the arm64 busybox package stay outside the repository and are checked by hash. The external inputs default to local paths, so point `C2S_DROPBEAR_TARBALL`, `C2S_BUSYBOX_DEB` and the `C2S_*_APK` variables at your own copies.
 
 > ⚠️ **Not an installer.** Flashing boot partitions can brick the phone or erase data. Unlock the bootloader only if you accept that, make sure the recovery partition is intact and keep a known-good boot image for rollback.
 
