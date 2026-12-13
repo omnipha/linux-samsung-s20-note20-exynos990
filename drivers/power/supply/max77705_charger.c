@@ -782,6 +782,33 @@ static int max77705_charger_probe(struct i2c_client *i2c)
 	return devm_add_action_or_reset(dev, max77705_charger_disable, chg);
 }
 
+static int max77705_charger_suspend(struct device *dev)
+{
+	struct i2c_client *i2c = to_i2c_client(dev);
+	struct max77705_charger_data *chg = i2c_get_clientdata(i2c);
+
+	if (i2c->irq <= 0)
+		cancel_delayed_work_sync(&chg->poll_work);
+
+	return 0;
+}
+
+static int max77705_charger_resume(struct device *dev)
+{
+	struct i2c_client *i2c = to_i2c_client(dev);
+	struct max77705_charger_data *chg = i2c_get_clientdata(i2c);
+
+	if (i2c->irq <= 0)
+		schedule_delayed_work(&chg->poll_work,
+				      msecs_to_jiffies(MAX77705_POLL_INTERVAL_MS));
+
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(max77705_charger_pm_ops,
+				  max77705_charger_suspend,
+				  max77705_charger_resume);
+
 static const struct of_device_id max77705_charger_of_match[] = {
 	{ .compatible = "maxim,max77705-charger" },
 	{ }
@@ -792,6 +819,7 @@ static struct i2c_driver max77705_charger_driver = {
 	.driver = {
 		.name = "max77705-charger",
 		.of_match_table = max77705_charger_of_match,
+		.pm = pm_sleep_ptr(&max77705_charger_pm_ops),
 	},
 	.probe = max77705_charger_probe,
 };
