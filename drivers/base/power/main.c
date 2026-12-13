@@ -540,6 +540,22 @@ static bool __read_mostly dpm_watchdog_enabled =
 module_param(dpm_watchdog_enabled, bool, 0644);
 MODULE_PARM_DESC(dpm_watchdog_enabled, "Enable DPM watchdog");
 
+#ifdef CONFIG_PM_SLEEP_DEBUG
+static bool dpm_dry_run;
+module_param(dpm_dry_run, bool, 0644);
+MODULE_PARM_DESC(dpm_dry_run, "Log sync suspend callbacks without invoking them");
+
+static unsigned int dpm_stop_after;
+module_param(dpm_stop_after, uint, 0644);
+MODULE_PARM_DESC(dpm_stop_after, "Cancel sync dpm_suspend before the Nth device callback");
+
+static char *dpm_skip_dev = "";
+module_param(dpm_skip_dev, charp, 0644);
+MODULE_PARM_DESC(dpm_skip_dev, "Comma-separated device names to skip in dpm_suspend");
+
+static unsigned int dpm_suspend_step;
+#endif
+
 static unsigned int __read_mostly dpm_watchdog_timeout = CONFIG_DPM_WATCHDOG_TIMEOUT;
 static unsigned int __read_mostly dpm_watchdog_warning_timeout =
 						CONFIG_DPM_WATCHDOG_WARNING_TIMEOUT;
@@ -1237,6 +1253,9 @@ void dpm_resume(pm_message_t state)
 
 	pm_transition = state;
 	async_error = 0;
+#ifdef CONFIG_PM_SLEEP_DEBUG
+	dpm_suspend_step = 0;
+#endif
 
 	mutex_lock(&dpm_list_mtx);
 
@@ -1602,6 +1621,9 @@ static int dpm_noirq_suspend_devices(pm_message_t state)
 
 	pm_transition = state;
 	async_error = 0;
+#ifdef CONFIG_PM_SLEEP_DEBUG
+	dpm_suspend_step = 0;
+#endif
 
 	mutex_lock(&dpm_list_mtx);
 
@@ -1805,6 +1827,9 @@ int dpm_suspend_late(pm_message_t state)
 
 	pm_transition = state;
 	async_error = 0;
+#ifdef CONFIG_PM_SLEEP_DEBUG
+	dpm_suspend_step = 0;
+#endif
 
 	wake_up_all_idle_cpus();
 
@@ -2041,6 +2066,40 @@ static void device_suspend(struct device *dev, pm_message_t state, bool async)
 		callback = pm_op(dev->driver->pm, state);
 	}
 
+#ifdef CONFIG_PM_SLEEP_DEBUG
+	if (callback) {
+		const char *name = dev_name(dev);
+
+		if (dpm_skip_dev && dpm_skip_dev[0] && name && name[0] &&
+		    strstr(dpm_skip_dev, name)) {
+			dev_info(dev, "PM: skipping suspend callback (dpm_skip_dev)\n");
+			device_unlock(dev);
+			dpm_watchdog_clear(&wd);
+			goto Complete;
+		}
+		if (!async && (dpm_dry_run || dpm_stop_after)) {
+			dpm_suspend_step++;
+			if (dpm_dry_run) {
+				dev_info(dev, "PM: dry_run step %u: (%s) [%s]\n",
+					 dpm_suspend_step, dev_driver_string(dev),
+					 info);
+				device_unlock(dev);
+				dpm_watchdog_clear(&wd);
+				goto Complete;
+			}
+			if (dpm_suspend_step >= dpm_stop_after) {
+				dev_info(dev, "PM: dpm_stop_after=%u stopping before step %u (%s) [%s]\n",
+					 dpm_stop_after, dpm_suspend_step,
+					 dev_driver_string(dev), info);
+				error = -ECANCELED;
+				device_unlock(dev);
+				dpm_watchdog_clear(&wd);
+				goto Complete;
+			}
+		}
+	}
+#endif
+
 	error = dpm_run_callback(callback, dev, state, info);
 
  End:
@@ -2098,6 +2157,9 @@ int dpm_suspend(pm_message_t state)
 
 	pm_transition = state;
 	async_error = 0;
+#ifdef CONFIG_PM_SLEEP_DEBUG
+	dpm_suspend_step = 0;
+#endif
 
 	mutex_lock(&dpm_list_mtx);
 

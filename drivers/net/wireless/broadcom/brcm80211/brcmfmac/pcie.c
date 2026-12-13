@@ -2677,7 +2677,16 @@ static int brcmf_pcie_pm_enter_D3(struct device *dev)
 	wait_event_timeout(devinfo->mbdata_resp_wait, devinfo->mbdata_completed,
 			   BRCMF_PCIE_MBDATA_TIMEOUT);
 	if (!devinfo->mbdata_completed) {
-		brcmf_err(bus, "Timeout on response for entering D3 substate\n");
+		struct brcmf_core *core = brcmf_chip_get_core(devinfo->ci,
+							      BCMA_CORE_PCIE2);
+
+		brcmf_err(bus, "Timeout on response for entering D3 substate (state=%d int=%#x mask=%#x htod=%#x dtoh=%#x core_rev=%u)\n",
+			  devinfo->state,
+			  brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->mailboxint),
+			  brcmf_pcie_read_reg32(devinfo, devinfo->reginfo->mailboxmask),
+			  brcmf_pcie_read_tcm32(devinfo, devinfo->shared.htod_mb_data_addr),
+			  brcmf_pcie_read_tcm32(devinfo, devinfo->shared.dtoh_mb_data_addr),
+			  core ? core->rev : 0);
 		brcmf_bus_change_state(bus, BRCMF_BUS_UP);
 		return -EIO;
 	}
