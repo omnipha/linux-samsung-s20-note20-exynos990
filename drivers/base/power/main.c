@@ -634,6 +634,7 @@ static void dpm_watchdog_handler(struct timer_list *t)
 static void dpm_watchdog_set(struct dpm_watchdog *wd, struct device *dev)
 {
 	struct timer_list *timer = &wd->timer;
+	unsigned int cpu;
 
 	if (!dpm_watchdog_enabled)
 		return;
@@ -645,7 +646,11 @@ static void dpm_watchdog_set(struct dpm_watchdog *wd, struct device *dev)
 	timer_setup_on_stack(timer, dpm_watchdog_handler, 0);
 	/* use same timeout value for both suspend and resume */
 	timer->expires = jiffies + HZ * dpm_watchdog_warning_timeout;
-	add_timer(timer);
+	cpu = cpumask_any_but(cpu_online_mask, smp_processor_id());
+	if (cpu < nr_cpu_ids)
+		add_timer_on(timer, cpu);
+	else
+		add_timer(timer);
 }
 
 /**
