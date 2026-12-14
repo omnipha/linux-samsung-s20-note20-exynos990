@@ -42,7 +42,7 @@ A row changes only when a new measurement on `mb008` supports it. Name the kerne
 | USB host | 🟡 | Role switch `device -> host -> device` measured on 7.1, `xhci` comes up; no physical device (stick, mouse) tested | [issue #94](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/94) |
 | Modem | ⚪ | Shannon CPIF open | [issue #42](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/42) |
 | GPS | ⚪ | No GNSS device; sits behind BCM4773 | [issue #96](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/96) |
-| NFC | 🟡 | `nxp-nci` device up, init and poll measured on 7.1 (`4303f5d6918f`); tag read unmeasured, not remeasured on 7.3.8 | [issue #98](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/98) |
+| NFC | 🟡 | `nxp-nci` device up, `NCI_CORE_INIT` and poll measured (`7.3.8-c2s-rescue+ #26`); tag read blocked on hardware | [issue #98](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/98#issuecomment-7702439674) |
 
 ## Sensors
 
