@@ -679,6 +679,10 @@
 	/delete-property/ compatible;
 };
 
+&spi_1 {
+	/delete-property/ compatible;
+};
+
 &spi_14 {
 	/delete-property/ compatible;
 };
@@ -1458,6 +1462,14 @@
 						regulator-max-microvolt = <1300000>;
 					};
 
+					s2mpb02_bb: s2mpb02-bb {
+						regulator-name = "S2MPB02_BB";
+						regulator-min-microvolt = <2600000>;
+						regulator-max-microvolt = <4000000>;
+						regulator-boot-on;
+						regulator-always-on;
+					};
+
 					s2mpb02_ldo1: s2mpb02-ldo1 {
 						regulator-name = "VDDPHY_1.05V_CAM";
 						regulator-min-microvolt = <1050000>;
@@ -1495,6 +1507,12 @@
 						regulator-always-on;
 					};
 
+					s2mpb02_ldo9: s2mpb02-ldo9 {
+						regulator-name = "VDD_LAF_IO_1P8";
+						regulator-min-microvolt = <1800000>;
+						regulator-max-microvolt = <1800000>;
+					};
+
 					s2mpb02_ldo10: s2mpb02-ldo10 {
 						regulator-name = "VDD_AF_OIS_IO_1P8_SUB";
 						regulator-min-microvolt = <1800000>;
@@ -1523,6 +1541,12 @@
 						regulator-name = "VDDAF_2.8V_VT";
 						regulator-min-microvolt = <2800000>;
 						regulator-max-microvolt = <2800000>;
+					};
+
+					s2mpb02_ldo17: s2mpb02-ldo17 {
+						regulator-name = "VDD_LAF_A3P3";
+						regulator-min-microvolt = <3300000>;
+						regulator-max-microvolt = <3300000>;
 					};
 
 					s2mpb02_ldo18: s2mpb02-ldo18 {
@@ -1761,6 +1785,56 @@
 				reg = <0x0c>;
 				vdd-supply = <&s2mpb02_ldo16>;
 				vio-supply = <&s2mpb02_ldo6>;
+			};
+		};
+	};
+
+	/*
+	 * Issue #41: VL53L5 Time-of-Flight laser AF sensor (spi_1 @0x10570000,
+	 * gpp0-4..7) behind USI01_SPI (usi@105700c0, sysreg_peric0 0x100c,
+	 * PERIC0 TOP0 7).
+	 */
+	usi_laf: usi@105700c0 {
+		compatible = "samsung,exynos850-usi";
+		reg = <0x105700c0 0x20>;
+		ranges;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_7>,
+			 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_7>;
+		clock-names = "pclk", "ipclk";
+		samsung,sysreg = <&sysreg_peric0 0x100c>;
+		samsung,mode = <2>; /* USI_V2_SPI */
+		samsung,clkreq-on;
+		status = "okay";
+
+		spi_laf: spi@10570000 {
+			compatible = "samsung,exynos850-spi";
+			reg = <0x10570000 0xc0>;
+			interrupts = <GIC_SPI 401 IRQ_TYPE_LEVEL_HIGH>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			clocks = <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_PCLK_7>,
+				 <&cmu_peric0 CLK_GOUT_PERIC0_TOP0_IPCLK_7>;
+			clock-names = "spi", "spi_busclk0";
+			samsung,spi-src-clk = <0>;
+			num-cs = <1>;
+			cs-gpios = <&gpp0 7 GPIO_ACTIVE_LOW>;
+			fifo-depth = <64>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&spi1_bus &spi1_cs>;
+			status = "okay";
+
+			vl53l5@0 {
+				compatible = "st,vl53l5";
+				reg = <0>;
+				spi-max-frequency = <5000000>;
+				spi-cpol;
+				spi-cpha;
+				vdd-supply = <&s2mpb02_ldo17>;
+				vio-supply = <&s2mpb02_ldo9>;
+				interrupt-parent = <&gpg0>;
+				interrupts = <0 IRQ_TYPE_EDGE_FALLING>;
 			};
 		};
 	};
