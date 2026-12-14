@@ -147,7 +147,7 @@ struct cpboot_rmem_dev {
 #define CPBOOT_SBD_HDR_END		CPBOOT_SBD_DATA_OFF
 #define CPBOOT_SBD_DATA_OFF		0x008000
 #define CPBOOT_SBD_RX_QUEUE_MAX		1024
-#define CPBOOT_SBD_MIN_SHMEM_SIZE	0x400000
+#define CPBOOT_SBD_MIN_SHMEM_SIZE	0x700000
 
 struct cpboot_sbd_ch_cfg {
 	u16 ch_id;
@@ -162,7 +162,7 @@ static const struct cpboot_sbd_ch_cfg cpboot_sbd_cfgs[CPBOOT_SBD_NUM_CH] = {
 	{ .ch_id = 235, .ul_slots = 16, .dl_slots = 32,  .buf_size = 4096, .dev_name = "umts_ipc0" },
 	{ .ch_id = 245, .ul_slots = 16, .dl_slots = 512, .buf_size = 2048, .dev_name = "umts_rfs0" },
 	{ .ch_id = 244, .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .dev_name = "ipc_loopback0" },
-	{ .ch_id = 0,   .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .dev_name = "umts_multipdp" },
+	{ .ch_id = 0,   .ul_slots = 512, .dl_slots = 1024, .buf_size = 2048, .dev_name = "umts_multipdp" },
 	{ .ch_id = 10,  .ul_slots = 16, .dl_slots = 32,  .buf_size = 2048, .is_netdev = true, .dev_name = "rmnet0" },
 	{ .ch_id = 236, .ul_slots = 16, .dl_slots = 32,  .buf_size = 4096, .dev_name = "umts_ipc1" },
 	{ .ch_id = 25,  .ul_slots = 16, .dl_slots = 16,  .buf_size = 2048, .dev_name = "umts_router" },
