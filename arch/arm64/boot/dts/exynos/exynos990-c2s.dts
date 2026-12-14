@@ -1639,7 +1639,7 @@
 				compatible = "asahi-kasei,ak7375";
 				reg = <0x0c>;
 				vdd-supply = <&s2mpb02_ldo14>;
-				vio-supply = <&s2mpb02_ldo7>;
+				vio-supply = <&s2mpb02_ldo10>;
 			};
 		};
 	};
