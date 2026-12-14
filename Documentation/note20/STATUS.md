@@ -39,7 +39,7 @@ A row changes only when a new measurement on `mb008` supports it. Name the kerne
 | Wi-Fi | ✅ | BCM4375 associated, `195/130` MBit/s link, HTTPS and `git push` over >=15 min (`7.3.8-c2s-rescue #1`) | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
 | Bluetooth | 🟡 | `hci0` up and BLE scan measured (`7.3.8-c2s-rescue #1`); pairing and audio transfer unmeasured | [issue #99](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/99) |
 | USB gadget | ✅ | NCM, RNDIS and ACM bound (`7.3.8-c2s-rescue #1`); USB SSH data path verified on 7.1 | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
-| USB host | 🟡 | Role switch `device -> host -> device` measured on 7.1, `xhci` comes up; no physical device (stick, mouse) tested | [issue #94](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/94) |
+| USB host | 🟡 | Role switch `device -> host -> device` and `xhci` `usb1`/`usb2` measured (`7.3.8-c2s-rescue+ #26`); physical device attach blocked on hardware | [issue #94](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/94#issuecomment-7702480029) |
 | Modem | ⚪ | Shannon CPIF open | [issue #42](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/42) |
 | GPS | ⚪ | No GNSS device; sits behind BCM4773 | [issue #96](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/96) |
 | NFC | 🟡 | `nxp-nci` device up, `NCI_CORE_INIT` and poll measured (`7.3.8-c2s-rescue+ #26`); tag read blocked on hardware | [issue #98](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/98#issuecomment-7702439674) |
