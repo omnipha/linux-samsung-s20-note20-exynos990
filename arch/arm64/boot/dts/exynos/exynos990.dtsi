@@ -615,6 +615,8 @@
 			compatible = "samsung,exynos990-pmu",
 				     "samsung,exynos7-pmu", "syscon";
 			reg = <0x15860000 0x10000>;
+			samsung,pmu-intr-gen-syscon = <&pmu_intr_gen>;
+			samsung,cpucl2-sysreg = <&sysreg_cpucl2>;
 			#clock-cells = <1>;
 			clocks = <&oscclk>;
 			clock-names = "clkout0";
@@ -634,6 +636,16 @@
 				mask = <0x2>; /* SWRESET_TRIGGER */
 				value = <0x2>;
 			};
+		};
+
+		pmu_intr_gen: syscon@15870000 {
+			compatible = "samsung,exynos990-pmu-intr-gen", "syscon";
+			reg = <0x15870000 0x210>;
+		};
+
+		sysreg_cpucl2: syscon@1d100000 {
+			compatible = "samsung,exynos990-cpucl2-sysreg", "syscon";
+			reg = <0x1d100000 0x1000>;
 		};
 
 		pinctrl_cmgp: pinctrl@15c30000 {
