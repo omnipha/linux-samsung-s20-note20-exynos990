@@ -246,6 +246,12 @@
 				regulators {
 				};
 			};
+
+			acpm_rtc: rtc {
+				compatible = "samsung,s2mps19-acpm-rtc";
+				acpm-ipc-channel = <2>;
+				status = "disabled";
+			};
 		};
 	};
 
