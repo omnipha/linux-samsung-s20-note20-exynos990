@@ -28,6 +28,7 @@
 #include <linux/regmap.h>
 #include <linux/delay.h>
 #include <linux/math64.h>
+#include <linux/suspend.h>
 
 #define S3C2410_WTCON		0x00
 #define S3C2410_WTDAT		0x04
@@ -147,11 +148,13 @@ static bool nowayout	= WATCHDOG_NOWAYOUT;
 static int tmr_margin;
 static int tmr_atboot	= S3C2410_WATCHDOG_ATBOOT;
 static int soft_noboot;
+static bool keep_in_suspend;
 
 module_param(tmr_margin,  int, 0);
 module_param(tmr_atboot,  int, 0);
 module_param(nowayout,   bool, 0);
 module_param(soft_noboot, int, 0);
+module_param(keep_in_suspend, bool, 0644);
 
 MODULE_PARM_DESC(tmr_margin, "Watchdog tmr_margin in seconds. (default="
 		__MODULE_STRING(S3C2410_WATCHDOG_DEFAULT_TIME) ")");
@@ -161,6 +164,7 @@ MODULE_PARM_DESC(tmr_atboot,
 MODULE_PARM_DESC(nowayout, "Watchdog cannot be stopped once started (default="
 			__MODULE_STRING(WATCHDOG_NOWAYOUT) ")");
 MODULE_PARM_DESC(soft_noboot, "Watchdog action, set to 1 to ignore reboots, 0 to reboot (default 0)");
+MODULE_PARM_DESC(keep_in_suspend, "Keep active watchdog running across system suspend for pm_test debugging (default 0)");
 
 /**
  * struct s3c2410_wdt_variant - Per-variant config data
@@ -206,6 +210,12 @@ struct s3c2410_wdt {
 	const struct s3c2410_wdt_variant *drv_data;
 	struct regmap *pmureg;
 	u32 max_cnt;
+	int irq;
+	unsigned int wake_in_suspend_sec;
+	unsigned int timeout_save;
+	bool kept_in_suspend;
+	bool waking_in_suspend;
+	bool wakeup_armed;
 };
 
 static const struct s3c2410_wdt_variant drv_data_s3c6410 = {
@@ -663,6 +673,19 @@ static irqreturn_t s3c2410wdt_irq(int irqno, void *param)
 {
 	struct s3c2410_wdt *wdt = platform_get_drvdata(param);
 
+	if (wdt->waking_in_suspend) {
+		unsigned long flags;
+
+		dev_info(wdt->dev, "suspend wakeup timer expired (irq)\n");
+		spin_lock_irqsave(&wdt->lock, flags);
+		__s3c2410wdt_stop(wdt);
+		if (wdt->drv_data->quirks & QUIRK_HAS_WTCLRINT_REG)
+			writel(0x1, wdt->reg_base + S3C2410_WTCLRINT);
+		spin_unlock_irqrestore(&wdt->lock, flags);
+		pm_system_wakeup();
+		return IRQ_HANDLED;
+	}
+
 	dev_info(wdt->dev, "watchdog timer expired (irq)\n");
 
 	s3c2410wdt_keepalive(&wdt->wdt_device);
@@ -672,6 +695,48 @@ static irqreturn_t s3c2410wdt_irq(int irqno, void *param)
 
 	return IRQ_HANDLED;
 }
+
+static ssize_t wake_in_suspend_sec_show(struct device *dev,
+					struct device_attribute *attr,
+					char *buf)
+{
+	struct s3c2410_wdt *wdt = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%u\n", wdt->wake_in_suspend_sec);
+}
+
+static ssize_t wake_in_suspend_sec_store(struct device *dev,
+					 struct device_attribute *attr,
+					 const char *buf, size_t count)
+{
+	struct s3c2410_wdt *wdt = dev_get_drvdata(dev);
+	unsigned int sec;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	ret = kstrtouint(buf, 0, &sec);
+	if (ret)
+		return ret;
+
+	if (sec > 0 && watchdog_active(&wdt->wdt_device))
+		return -EBUSY;
+
+	if (sec > wdt->wdt_device.max_timeout)
+		return -EINVAL;
+
+	wdt->wake_in_suspend_sec = sec;
+	return count;
+}
+
+static DEVICE_ATTR_RW(wake_in_suspend_sec);
+
+static struct attribute *s3c2410wdt_attrs[] = {
+	&dev_attr_wake_in_suspend_sec.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(s3c2410wdt);
 
 static inline unsigned int s3c2410wdt_get_bootstatus(struct s3c2410_wdt *wdt)
 {
@@ -823,6 +888,7 @@ static int s3c2410wdt_probe(struct platform_device *pdev)
 			return dev_err_probe(dev, ret, "failed to use default timeout\n");
 	}
 
+	wdt->irq = wdt_irq;
 	ret = devm_request_irq(dev, wdt_irq, s3c2410wdt_irq, 0,
 			       pdev->name, pdev);
 	if (ret != 0)
@@ -890,6 +956,69 @@ static int s3c2410wdt_suspend(struct device *dev)
 	int ret;
 	struct s3c2410_wdt *wdt = dev_get_drvdata(dev);
 
+	if (keep_in_suspend && watchdog_active(&wdt->wdt_device)) {
+		s3c2410wdt_keepalive(&wdt->wdt_device);
+		wdt->kept_in_suspend = true;
+		dev_info(dev, "keeping active watchdog armed during suspend\n");
+		return 0;
+	}
+	wdt->kept_in_suspend = false;
+
+	if (wdt->wake_in_suspend_sec > 0 && !watchdog_active(&wdt->wdt_device) &&
+	    wdt->irq > 0) {
+		unsigned long wtcon;
+
+		wdt->wtcon_save = readl(wdt->reg_base + S3C2410_WTCON);
+		wdt->wtdat_save = readl(wdt->reg_base + S3C2410_WTDAT);
+		wdt->timeout_save = wdt->wdt_device.timeout;
+
+		if (wdt->drv_data->quirks & QUIRK_HAS_PMU_MASK_RESET) {
+			ret = s3c2410wdt_mask_wdt_reset(wdt, true);
+			if (ret < 0)
+				return ret;
+		}
+		if (wdt->drv_data->quirks & QUIRK_HAS_PMU_CNT_EN) {
+			ret = s3c2410wdt_enable_counter(wdt, true);
+			if (ret < 0)
+				return ret;
+		}
+
+		ret = s3c2410wdt_set_heartbeat(&wdt->wdt_device,
+					      wdt->wake_in_suspend_sec);
+		if (ret) {
+			s3c2410wdt_enable(wdt, true);
+			return ret;
+		}
+
+		if (wdt->drv_data->quirks & QUIRK_HAS_WTCLRINT_REG)
+			writel(0x1, wdt->reg_base + S3C2410_WTCLRINT);
+
+		wtcon = readl(wdt->reg_base + S3C2410_WTCON);
+		wtcon &= ~S3C2410_WTCON_RSTEN;
+		wtcon |= S3C2410_WTCON_ENABLE | S3C2410_WTCON_DIV128 |
+			 S3C2410_WTCON_INTEN;
+
+		writel(wdt->count, wdt->reg_base + S3C2410_WTDAT);
+		writel(wdt->count, wdt->reg_base + S3C2410_WTCNT);
+		writel(wtcon, wdt->reg_base + S3C2410_WTCON);
+
+		ret = enable_irq_wake(wdt->irq);
+		if (ret) {
+			dev_err(dev, "failed to enable irq wake (%d)\n", ret);
+			__s3c2410wdt_stop(wdt);
+			s3c2410wdt_set_heartbeat(&wdt->wdt_device,
+						 wdt->timeout_save);
+			s3c2410wdt_enable(wdt, true);
+			return ret;
+		}
+
+		wdt->waking_in_suspend = true;
+		wdt->wakeup_armed = true;
+		dev_info(dev, "armed interrupt-only wakeup timer for %u s (wtcon=0x%08lx, count=0x%x)\n",
+			 wdt->wake_in_suspend_sec, wtcon, wdt->count);
+		return 0;
+	}
+
 	/* Save watchdog state, and turn it off. */
 	wdt->wtcon_save = readl(wdt->reg_base + S3C2410_WTCON);
 	wdt->wtdat_save = readl(wdt->reg_base + S3C2410_WTDAT);
@@ -908,6 +1037,34 @@ static int s3c2410wdt_resume(struct device *dev)
 {
 	int ret;
 	struct s3c2410_wdt *wdt = dev_get_drvdata(dev);
+
+	if (wdt->kept_in_suspend) {
+		wdt->kept_in_suspend = false;
+		if (watchdog_active(&wdt->wdt_device))
+			s3c2410wdt_keepalive(&wdt->wdt_device);
+		return 0;
+	}
+
+	if (wdt->waking_in_suspend) {
+		if (wdt->wakeup_armed) {
+			disable_irq_wake(wdt->irq);
+			wdt->wakeup_armed = false;
+		}
+		__s3c2410wdt_stop(wdt);
+		if (wdt->drv_data->quirks & QUIRK_HAS_WTCLRINT_REG)
+			writel(0x1, wdt->reg_base + S3C2410_WTCLRINT);
+		writel(wdt->wtdat_save, wdt->reg_base + S3C2410_WTDAT);
+		writel(wdt->wtdat_save, wdt->reg_base + S3C2410_WTCNT);
+		writel(wdt->wtcon_save, wdt->reg_base + S3C2410_WTCON);
+		s3c2410wdt_set_heartbeat(&wdt->wdt_device, wdt->timeout_save);
+		wdt->waking_in_suspend = false;
+		wdt->wake_in_suspend_sec = 0;
+		ret = s3c2410wdt_enable(wdt, true);
+		if (ret < 0)
+			return ret;
+		dev_info(dev, "disarmed suspend wakeup timer\n");
+		return 0;
+	}
 
 	/* Restore watchdog state. */
 	writel(wdt->wtdat_save, wdt->reg_base + S3C2410_WTDAT);
@@ -934,6 +1091,7 @@ static struct platform_driver s3c2410wdt_driver = {
 		.name	= "s3c2410-wdt",
 		.pm	= pm_sleep_ptr(&s3c2410wdt_pm_ops),
 		.of_match_table	= s3c2410_wdt_match,
+		.dev_groups	= s3c2410wdt_groups,
 	},
 };
 

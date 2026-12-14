@@ -350,6 +350,8 @@
 			compatible = "samsung,exynos990-pinctrl";
 			reg = <0x10430000 0x1000>;
 			interrupts = <GIC_SPI 392 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu_top CLK_GOUT_CMU_PERIC0_BUS>;
+			clock-names = "pclk";
 		};
 
 		cmu_peric1: clock-controller@10700000 {
@@ -373,6 +375,8 @@
 			compatible = "samsung,exynos990-pinctrl";
 			reg = <0x10730000 0x1000>;
 			interrupts = <GIC_SPI 417 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu_top CLK_GOUT_CMU_PERIC1_BUS>;
+			clock-names = "pclk";
 		};
 
 		cmu_hsi0: clock-controller@10a00000 {
@@ -473,6 +477,8 @@
 			compatible = "samsung,exynos990-pinctrl";
 			reg = <0x13040000 0x1000>;
 			interrupts = <GIC_SPI 312 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu_top CLK_GOUT_CMU_HSI1_BUS>;
+			clock-names = "pclk";
 		};
 
 		ufs_0: ufs@13100000 {
@@ -554,6 +560,8 @@
 			compatible = "samsung,exynos990-pinctrl";
 			reg = <0x13c30000 0x1000>;
 			interrupts = <GIC_SPI 322 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&cmu_top CLK_GOUT_CMU_HSI2_BUS>;
+			clock-names = "pclk";
 		};
 
 		pcie_modem: pcie@13d20000 {

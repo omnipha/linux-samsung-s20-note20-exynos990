@@ -5,7 +5,7 @@
 ![State](https://img.shields.io/badge/state-measured--7.3.8-brightgreen)
 ![Units](https://img.shields.io/badge/units-1-lightgrey)
 
-Galaxy Note20 Ultra 5G, `c2s`, measured on one unit (`mb008`). Parity rows measured on 2026-12-12 with `7.3.8-c2s-rescue #1` (`main` `35e1ff23adf9`), suspend on 2026-12-13 with `7.3.8-c2s-rescue+ #7` (`a620dd84c610`), cameras and ToF on 2026-12-14 with `7.3.8-c2s-rescue+ #22` to `#26` (issue #41). Rows citing `7.1` carry the build from their linked issue and were not remeasured on 7.3.8.
+Galaxy Note20 Ultra 5G, `c2s`, measured on one unit (`mb008`). Parity rows measured on 2026-12-12 with `7.3.8-c2s-rescue #1` (`main` `35e1ff23adf9`), suspend on 2026-12-14 with `7.3.8-c2s-rescue+ #14` (`fa1ef388a2eb8`), cameras and ToF on 2026-12-14 with `7.3.8-c2s-rescue+ #22` to `#26` (issue #41). Rows citing `7.1` carry the build from their linked issue and were not remeasured on 7.3.8.
 
 - ✅ measured on this unit within the scope stated
 - 🟡 partially measured, or not fully tested
@@ -17,9 +17,9 @@ A row changes only when a new measurement on `mb008` supports it. Name the kerne
 
 | Component | Status | Notes | Evidence |
 |---|---|---|---|
-| Boot | ✅ | Linux `7.3.8-c2s-rescue` (`#1`, `+ #7`) boots on `mb008` | [Boot](kernel-7.3-rebase.md#boot-and-rollback) |
+| Boot | ✅ | Linux `7.3.8-c2s-rescue` (`#1`, `+ #14`) boots on `mb008` | [Boot](kernel-7.3-rebase.md#boot-and-rollback) |
 | Storage | ✅ | UFS mounts and reads/writes (`7.3.8-c2s-rescue #1`) | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
-| Suspend | 🟡 | `pm_test=devices` passed (`7.3.8-c2s-rescue+ #7`, `a620dd84c610`); full suspend and volume keys open | [issue #50](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/50) |
+| Suspend | 🟡 | `s2idle` (`freeze`) passed (`7.3.8-c2s-rescue+ #14`, `fa1ef388a2eb8`; UFS/WLAN/USB/GPU resumed); `deep`, unplugged drain, and physical keys open | [issue #50](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/50#issuecomment-7683644538) |
 
 ## Display and input
 
