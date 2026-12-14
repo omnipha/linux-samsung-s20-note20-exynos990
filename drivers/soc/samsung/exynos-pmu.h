@@ -51,6 +51,8 @@ struct exynos_pmu_data {
 	bool pmu_secure;
 	bool pmu_cpuhp;
 
+	int (*cpuhp_init)(struct device *dev);
+	void (*cpuhp_exit)(void);
 	void (*pmu_init)(void);
 	void (*powerdown_conf)(enum sys_powerdown);
 	void (*powerdown_conf_extra)(enum sys_powerdown);

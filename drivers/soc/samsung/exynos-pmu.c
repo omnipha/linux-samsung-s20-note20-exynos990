@@ -29,6 +29,8 @@ struct exynos_pmu_context {
 	const struct exynos_pmu_data *pmu_data;
 	struct regmap *pmureg;
 	struct regmap *pmuintrgen;
+	void __iomem *pmuintrgen_base;
+	void __iomem *cpucl2_sysreg_base;
 	/*
 	 * Serialization lock for CPU hot plug and cpuidle ACPM hint
 	 * programming. Also protects in_cpuhp, sys_insuspend & sys_inreboot
@@ -40,6 +42,8 @@ struct exynos_pmu_context {
 	bool sys_inreboot;
 	int cpuhp_prepare_state;
 	int cpuhp_online_state;
+	int cpuhp_dying_state;
+	int cpuhp_starting_state;
 };
 
 void __iomem *pmu_base_addr;
@@ -118,6 +122,224 @@ static const struct regmap_config regmap_pmu_intr = {
 	.use_raw_spinlock = true,
 };
 
+static const u32 exynos990_cpu_int_en[] = {
+	EXYNOS990_CLUSTER0_OFFSET + 0 * 0x80 + EXYNOS990_CPU_INT_EN_OFFSET,
+	EXYNOS990_CLUSTER0_OFFSET + 1 * 0x80 + EXYNOS990_CPU_INT_EN_OFFSET,
+	EXYNOS990_CLUSTER0_OFFSET + 2 * 0x80 + EXYNOS990_CPU_INT_EN_OFFSET,
+	EXYNOS990_CLUSTER0_OFFSET + 3 * 0x80 + EXYNOS990_CPU_INT_EN_OFFSET,
+	EXYNOS990_CLUSTER1_OFFSET + 0 * 0x80 + EXYNOS990_CPU_INT_EN_OFFSET,
+	EXYNOS990_CLUSTER1_OFFSET + 1 * 0x80 + EXYNOS990_CPU_INT_EN_OFFSET,
+	EXYNOS990_CLUSTER2_OFFSET + 0 * 0x80 + EXYNOS990_CPU_INT_EN_OFFSET,
+	EXYNOS990_CLUSTER2_OFFSET + 1 * 0x80 + EXYNOS990_CPU_INT_EN_OFFSET,
+};
+
+static bool exynos990_cluster_others_online(unsigned int cpu)
+{
+	unsigned long mask = cpu < 4 ? 0x0f : cpu < 6 ? 0x30 : 0xc0;
+
+	return !!(cpumask_bits(cpu_online_mask)[0] & mask & ~BIT(cpu));
+}
+
+static void exynos990_clear_pending(void __iomem *base, unsigned int upend,
+				    unsigned int clear, u32 bit)
+{
+	if (readl(base + upend) & bit)
+		writel(bit, base + clear);
+}
+
+static int exynos990_cpuhp_gate(unsigned int cpu)
+{
+	unsigned long flags;
+
+	if (cpu == 0)
+		return -EPERM;
+	if (cpu >= ARRAY_SIZE(exynos990_cpu_int_en))
+		return -EINVAL;
+
+	raw_spin_lock_irqsave(&pmu_context->cpupm_lock, flags);
+	set_bit(cpu, pmu_context->in_cpuhp);
+	raw_spin_unlock_irqrestore(&pmu_context->cpupm_lock, flags);
+
+	return 0;
+}
+
+static int exynos990_cpuhp_gate_undo(unsigned int cpu)
+{
+	unsigned long flags;
+
+	if (cpu < ARRAY_SIZE(exynos990_cpu_int_en)) {
+		raw_spin_lock_irqsave(&pmu_context->cpupm_lock, flags);
+		clear_bit(cpu, pmu_context->in_cpuhp);
+		raw_spin_unlock_irqrestore(&pmu_context->cpupm_lock, flags);
+	}
+
+	return 0;
+}
+
+/*
+ * Runs in take_cpu_down() with IRQs off right before cpu_die() -> PSCI CPU_OFF,
+ * matching the vendor exynos-cpupm sequence (coreXY_off + CPU_INFORM hint).
+ */
+static int exynos990_cpuhp_dying(unsigned int cpu)
+{
+	void __iomem *igen = pmu_context->pmuintrgen_base;
+	u32 bit, hint, val;
+
+	if (cpu >= ARRAY_SIZE(exynos990_cpu_int_en) ||
+	    !test_bit(cpu, pmu_context->in_cpuhp))
+		return 0;
+
+	bit = BIT(cpu);
+	raw_spin_lock(&pmu_context->cpupm_lock);
+
+	hint = exynos990_cluster_others_online(cpu) ?
+	       EXYNOS990_CPU_INFORM_C2 : EXYNOS990_CPU_INFORM_CPD;
+	writel(hint, pmu_base_addr + EXYNOS990_CPU_INFORM(cpu));
+
+	val = readl(igen + GS101_GRP2_INTR_BID_ENABLE);
+	writel(val | bit, igen + GS101_GRP2_INTR_BID_ENABLE);
+
+	exynos990_clear_pending(igen, GS101_GRP1_INTR_BID_UPEND,
+				GS101_GRP1_INTR_BID_CLEAR, bit);
+	exynos990_clear_pending(igen, GS101_GRP1_INTR_BID_UPEND,
+				GS101_GRP1_INTR_BID_CLEAR, BIT(cpu + 8));
+
+	val = readl(pmu_base_addr + exynos990_cpu_int_en[cpu]);
+	writel(val | EXYNOS990_CPU_INT_EN_WFE_WFI,
+	       pmu_base_addr + exynos990_cpu_int_en[cpu]);
+
+	raw_spin_unlock(&pmu_context->cpupm_lock);
+	return 0;
+}
+
+/*
+ * Runs in notify_cpu_starting() with IRQs off on the waking core before it is
+ * marked online, matching the vendor exynos-cpupm sequence (cluster2_on +
+ * coreXY_on + CPU_INFORM clear).
+ */
+static int exynos990_cpuhp_starting(unsigned int cpu)
+{
+	void __iomem *igen = pmu_context->pmuintrgen_base;
+	u32 bit, val;
+	bool first;
+
+	if (cpu >= ARRAY_SIZE(exynos990_cpu_int_en) ||
+	    !test_and_clear_bit(cpu, pmu_context->in_cpuhp))
+		return 0;
+
+	first = !exynos990_cluster_others_online(cpu);
+	if (first && cpu >= 6 && pmu_context->cpucl2_sysreg_base)
+		writel(0xffffffff,
+		       pmu_context->cpucl2_sysreg_base +
+		       EXYNOS990_CPUCL2_BUS_COMPONENT_DRCG_EN);
+
+	bit = BIT(cpu);
+	raw_spin_lock(&pmu_context->cpupm_lock);
+
+	val = readl(igen + GS101_GRP2_INTR_BID_ENABLE);
+	writel(val & ~bit, igen + GS101_GRP2_INTR_BID_ENABLE);
+
+	exynos990_clear_pending(igen, GS101_GRP2_INTR_BID_UPEND,
+				GS101_GRP2_INTR_BID_CLEAR, bit);
+
+	val = readl(pmu_base_addr + exynos990_cpu_int_en[cpu]);
+	writel(val & ~EXYNOS990_CPU_INT_EN_WFE_WFI,
+	       pmu_base_addr + exynos990_cpu_int_en[cpu]);
+
+	writel(EXYNOS990_CPU_INFORM_CLEAR,
+	       pmu_base_addr + EXYNOS990_CPU_INFORM(cpu));
+
+	raw_spin_unlock(&pmu_context->cpupm_lock);
+	return 0;
+}
+
+static void exynos990_destroy_cpuhp(void)
+{
+	if (pmu_context->cpuhp_online_state != CPUHP_INVALID) {
+		cpuhp_remove_state_nocalls(pmu_context->cpuhp_online_state);
+		pmu_context->cpuhp_online_state = CPUHP_INVALID;
+	}
+	if (pmu_context->cpuhp_starting_state != CPUHP_INVALID) {
+		cpuhp_remove_state_nocalls(pmu_context->cpuhp_starting_state);
+		pmu_context->cpuhp_starting_state = CPUHP_INVALID;
+	}
+	if (pmu_context->cpuhp_dying_state != CPUHP_INVALID) {
+		cpuhp_remove_state_nocalls(pmu_context->cpuhp_dying_state);
+		pmu_context->cpuhp_dying_state = CPUHP_INVALID;
+	}
+}
+
+static int exynos990_setup_cpuhp(struct device *dev)
+{
+	struct device_node *intr_gen_node __free(device_node) =
+		of_parse_phandle(dev->of_node, "samsung,pmu-intr-gen-syscon", 0);
+	struct device_node *cl2_node __free(device_node) =
+		of_parse_phandle(dev->of_node, "samsung,cpucl2-sysreg", 0);
+	struct resource res;
+	int ret;
+
+	if (!intr_gen_node) {
+		dev_warn(dev, "pmu-intr-gen syscon unavailable; CPU hotplug disabled\n");
+		return 0;
+	}
+
+	ret = of_address_to_resource(intr_gen_node, 0, &res);
+	if (ret)
+		return ret;
+
+	pmu_context->pmuintrgen_base = devm_ioremap(dev, res.start,
+						    resource_size(&res));
+	if (!pmu_context->pmuintrgen_base)
+		return -ENOMEM;
+
+	if (cl2_node && !of_address_to_resource(cl2_node, 0, &res))
+		pmu_context->cpucl2_sysreg_base = devm_ioremap(dev, res.start,
+							       resource_size(&res));
+
+	pmu_context->in_cpuhp = devm_bitmap_zalloc(dev, num_possible_cpus(),
+						   GFP_KERNEL);
+	if (!pmu_context->in_cpuhp)
+		return -ENOMEM;
+
+	pmu_context->cpuhp_dying_state = CPUHP_INVALID;
+	pmu_context->cpuhp_starting_state = CPUHP_INVALID;
+	pmu_context->cpuhp_online_state = CPUHP_INVALID;
+
+	ret = cpuhp_setup_state_nocalls(CPUHP_AP_EXYNOS990_PMU_DYING,
+					"soc/exynos990-pmu:dying",
+					NULL, exynos990_cpuhp_dying);
+	if (ret)
+		return ret;
+	pmu_context->cpuhp_dying_state = CPUHP_AP_EXYNOS990_PMU_DYING;
+
+	ret = cpuhp_setup_state_nocalls(CPUHP_AP_EXYNOS990_PMU_STARTING,
+					"soc/exynos990-pmu:starting",
+					exynos990_cpuhp_starting, NULL);
+	if (ret)
+		goto err_cleanup;
+	pmu_context->cpuhp_starting_state = CPUHP_AP_EXYNOS990_PMU_STARTING;
+
+	ret = cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN,
+					"soc/exynos990-pmu:gate",
+					exynos990_cpuhp_gate_undo,
+					exynos990_cpuhp_gate);
+	if (ret < 0)
+		goto err_cleanup;
+	pmu_context->cpuhp_online_state = ret;
+
+	dev_info(dev, "Exynos 990 CPU hotplug PMU coordination ready\n");
+	return 0;
+
+err_cleanup:
+	exynos990_destroy_cpuhp();
+	return ret;
+}
+
+static const struct exynos_pmu_data exynos990_pmu_data = {
+	.cpuhp_init = exynos990_setup_cpuhp,
+	.cpuhp_exit = exynos990_destroy_cpuhp,
+};
+
 /*
  * PMU platform driver and devicetree bindings.
  */
@@ -151,6 +373,9 @@ static const struct of_device_id exynos_pmu_of_device_ids[] = {
 		.compatible = "samsung,exynos7-pmu",
 	}, {
 		.compatible = "samsung,exynos850-pmu",
+	}, {
+		.compatible = "samsung,exynos990-pmu",
+		.data = &exynos990_pmu_data,
 	},
 	{ /*sentinel*/ },
 };
@@ -575,6 +800,12 @@ static int exynos_pmu_probe(struct platform_device *pdev)
 			return ret;
 	}
 
+	if (pmu_context->pmu_data && pmu_context->pmu_data->cpuhp_init) {
+		ret = pmu_context->pmu_data->cpuhp_init(dev);
+		if (ret)
+			return ret;
+	}
+
 	if (pmu_context->pmu_data && pmu_context->pmu_data->pmu_init)
 		pmu_context->pmu_data->pmu_init();
 
@@ -585,6 +816,8 @@ static int exynos_pmu_probe(struct platform_device *pdev)
 	if (ret) {
 		if (pmu_context->pmu_data && pmu_context->pmu_data->pmu_cpuhp)
 			destroy_cpuhp_and_cpuidle();
+		if (pmu_context->pmu_data && pmu_context->pmu_data->cpuhp_exit)
+			pmu_context->pmu_data->cpuhp_exit();
 
 		return ret;
 	}
