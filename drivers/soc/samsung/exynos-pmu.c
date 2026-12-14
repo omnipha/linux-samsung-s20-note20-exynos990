@@ -35,6 +35,7 @@ struct exynos_pmu_context {
 	 * flags.
 	 */
 	raw_spinlock_t cpupm_lock;
+	spinlock_t cpuhp_lock;
 	unsigned long *in_cpuhp;
 	bool sys_insuspend;
 	bool sys_inreboot;
@@ -119,6 +120,88 @@ static const struct regmap_config regmap_pmu_intr = {
 };
 
 /*
+ * CPU_INFORM register "hint" values are required to be programmed in addition to
+ * the standard PSCI calls to have functional CPU hotplug and CPU idle states.
+ * This is required to workaround limitations in the el3mon/ACPM firmware.
+ */
+#define CPU_INFORM_CLEAR	0
+#define CPU_INFORM_C2		1
+
+static unsigned int exynos990_cpu_int_en_offset(unsigned int cpu)
+{
+	if (cpu < 4)
+		return EXYNOS990_CLUSTER0_OFFSET + (cpu * 0x80) +
+		       EXYNOS990_CPU_INT_EN_OFFSET;
+	if (cpu < 6)
+		return EXYNOS990_CLUSTER1_OFFSET + ((cpu - 4) * 0x80) +
+		       EXYNOS990_CPU_INT_EN_OFFSET;
+	return EXYNOS990_CLUSTER2_OFFSET + ((cpu - 6) * 0x80) +
+	       EXYNOS990_CPU_INT_EN_OFFSET;
+}
+
+static int exynos990_cpuhp_pmu_online(unsigned int cpu)
+{
+	unsigned long flags;
+	u32 reg, mask;
+
+	if (cpu >= 8)
+		return -EINVAL;
+
+	mask = BIT(cpu);
+	spin_lock_irqsave(&pmu_context->cpuhp_lock, flags);
+
+	regmap_write(pmu_context->pmureg, EXYNOS990_CPU_INFORM(cpu),
+		     CPU_INFORM_CLEAR);
+	regmap_update_bits(pmu_context->pmuintrgen, GS101_GRP2_INTR_BID_ENABLE,
+			   mask, 0);
+	regmap_read(pmu_context->pmuintrgen, GS101_GRP2_INTR_BID_UPEND, &reg);
+	regmap_write(pmu_context->pmuintrgen, GS101_GRP2_INTR_BID_CLEAR,
+		     reg & mask);
+	regmap_update_bits(pmu_context->pmureg,
+			   exynos990_cpu_int_en_offset(cpu),
+			   EXYNOS990_CPU_INT_EN_WFE_WFI, 0);
+
+	spin_unlock_irqrestore(&pmu_context->cpuhp_lock, flags);
+	return 0;
+}
+
+static int exynos990_cpuhp_pmu_offline(unsigned int cpu)
+{
+	unsigned long flags;
+	u32 reg, mask;
+
+	if (cpu >= 8)
+		return -EINVAL;
+
+	mask = BIT(cpu);
+	spin_lock_irqsave(&pmu_context->cpuhp_lock, flags);
+
+	regmap_write(pmu_context->pmureg, EXYNOS990_CPU_INFORM(cpu),
+		     CPU_INFORM_C2);
+	regmap_update_bits(pmu_context->pmuintrgen, GS101_GRP2_INTR_BID_ENABLE,
+			   mask, mask);
+	regmap_read(pmu_context->pmuintrgen, GS101_GRP1_INTR_BID_UPEND, &reg);
+	regmap_write(pmu_context->pmuintrgen, GS101_GRP1_INTR_BID_CLEAR,
+		     reg & mask);
+	regmap_read(pmu_context->pmuintrgen, GS101_GRP1_INTR_BID_UPEND, &reg);
+	regmap_write(pmu_context->pmuintrgen, GS101_GRP1_INTR_BID_CLEAR,
+		     reg & BIT(cpu + 8));
+	regmap_update_bits(pmu_context->pmureg,
+			   exynos990_cpu_int_en_offset(cpu),
+			   EXYNOS990_CPU_INT_EN_WFE_WFI,
+			   EXYNOS990_CPU_INT_EN_WFE_WFI);
+
+	spin_unlock_irqrestore(&pmu_context->cpuhp_lock, flags);
+	return 0;
+}
+
+static const struct exynos_pmu_data exynos990_pmu_data = {
+	.pmu_cpuhp = true,
+	.cpuhp_online = exynos990_cpuhp_pmu_online,
+	.cpuhp_offline = exynos990_cpuhp_pmu_offline,
+};
+
+/*
  * PMU platform driver and devicetree bindings.
  */
 static const struct of_device_id exynos_pmu_of_device_ids[] = {
@@ -151,6 +234,9 @@ static const struct of_device_id exynos_pmu_of_device_ids[] = {
 		.compatible = "samsung,exynos7-pmu",
 	}, {
 		.compatible = "samsung,exynos850-pmu",
+	}, {
+		.compatible = "samsung,exynos990-pmu",
+		.data = &exynos990_pmu_data,
 	},
 	{ /*sentinel*/ },
 };
@@ -226,8 +312,6 @@ EXPORT_SYMBOL_GPL(exynos_get_pmu_regmap_by_phandle);
  * the standard PSCI calls to have functional CPU hotplug and CPU idle states.
  * This is required to workaround limitations in the el3mon/ACPM firmware.
  */
-#define CPU_INFORM_CLEAR	0
-#define CPU_INFORM_C2		1
 
 /*
  * __gs101_cpu_pmu_ prefix functions are common code shared by CPU PM notifiers
@@ -412,10 +496,18 @@ static struct notifier_block exynos_cpupm_reboot_nb = {
 static int setup_cpuhp_and_cpuidle(struct device *dev)
 {
 	struct device_node *intr_gen_node __free(device_node) =
-		of_parse_phandle(dev->of_node, "google,pmu-intr-gen-syscon", 0);
+		of_parse_phandle(dev->of_node, "samsung,pmu-intr-gen-syscon", 0);
+	const struct exynos_pmu_data *pmu_data = pmu_context->pmu_data;
+	int (*online_cb)(unsigned int cpu);
+	int (*offline_cb)(unsigned int cpu);
 	struct resource intrgen_res;
 	void __iomem *virt_addr;
 	int ret, cpu;
+
+	if (!intr_gen_node)
+		intr_gen_node = of_parse_phandle(dev->of_node,
+						 "google,pmu-intr-gen-syscon",
+						 0);
 
 	if (!intr_gen_node) {
 		/*
@@ -432,6 +524,9 @@ static int setup_cpuhp_and_cpuidle(struct device *dev)
 	 * syscon provided regmap.
 	 */
 	ret = of_address_to_resource(intr_gen_node, 0, &intrgen_res);
+	if (ret)
+		return ret;
+
 	virt_addr = devm_ioremap(dev, intrgen_res.start,
 				 resource_size(&intrgen_res));
 	if (!virt_addr)
@@ -455,27 +550,33 @@ static int setup_cpuhp_and_cpuidle(struct device *dev)
 	if (!pmu_context->in_cpuhp)
 		return -ENOMEM;
 
+	online_cb = pmu_data->cpuhp_online ?: gs101_cpuhp_pmu_online;
+	offline_cb = pmu_data->cpuhp_offline ?: gs101_cpuhp_pmu_offline;
+
 	/* set PMU to power on */
 	for_each_online_cpu(cpu)
-		gs101_cpuhp_pmu_online(cpu);
+		online_cb(cpu);
 
 	/* register CPU hotplug callbacks */
 	pmu_context->cpuhp_prepare_state = CPUHP_INVALID;
 	pmu_context->cpuhp_online_state = CPUHP_INVALID;
 
 	ret = cpuhp_setup_state(CPUHP_BP_PREPARE_DYN, "soc/exynos-pmu:prepare",
-				gs101_cpuhp_pmu_online, NULL);
+				online_cb, NULL);
 	if (ret < 0)
 		return ret;
 
 	pmu_context->cpuhp_prepare_state = ret;
 
 	ret = cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "soc/exynos-pmu:online",
-				NULL, gs101_cpuhp_pmu_offline);
+				NULL, offline_cb);
 	if (ret < 0)
 		goto clean_cpuhp_state_prepare;
 
 	pmu_context->cpuhp_online_state = ret;
+
+	if (pmu_data->cpuhp_online)
+		return 0;
 
 	/* register CPU PM notifiers for cpuidle */
 	ret = cpu_pm_register_notifier(&gs101_cpu_pm_notifier);
@@ -502,8 +603,10 @@ clean_cpuhp_state_prepare:
 
 static void destroy_cpuhp_and_cpuidle(void)
 {
-	cpu_pm_unregister_notifier(&gs101_cpu_pm_notifier);
-	unregister_reboot_notifier(&exynos_cpupm_reboot_nb);
+	if (!pmu_context->pmu_data->cpuhp_online) {
+		cpu_pm_unregister_notifier(&gs101_cpu_pm_notifier);
+		unregister_reboot_notifier(&exynos_cpupm_reboot_nb);
+	}
 
 	if (pmu_context->cpuhp_prepare_state != CPUHP_INVALID)
 		cpuhp_remove_state(pmu_context->cpuhp_prepare_state);
@@ -566,6 +669,7 @@ static int exynos_pmu_probe(struct platform_device *pdev)
 	pmu_context->pmureg = regmap;
 	pmu_context->dev = dev;
 	raw_spin_lock_init(&pmu_context->cpupm_lock);
+	spin_lock_init(&pmu_context->cpuhp_lock);
 	pmu_context->sys_inreboot = false;
 	pmu_context->sys_insuspend = false;
 
