@@ -111,6 +111,12 @@
 		regulator-max-microvolt = <1800000>;
 		gpio = <&gpb0 6 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
+		/*
+		 * S5K3M5 and S5KHM1 share CIS MCLK0 (gpc0-0); keep the pin
+		 * muxed to CLK_CIS0 here while CMU_TOP gates the clock.
+		 */
+		pinctrl-names = "default";
+		pinctrl-0 = <&sensor_mclk0_fn>;
 	};
 
 	main_cam_2p8_reg: regulator-main-cam-2p8 {
@@ -1672,9 +1678,6 @@
 				compatible = "samsung,s5k3m5";
 				reg = <0x2d>;
 				clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK0>;
-				pinctrl-names = "default", "active";
-				pinctrl-0 = <&sensor_mclk0_out>;
-				pinctrl-1 = <&sensor_mclk0_fn>;
 				reset-gpios = <&gpm32 0 GPIO_ACTIVE_LOW>;
 				vdda-supply = <&tele_cam_2p8_reg>;
 				vddd-supply = <&s2mpb02_ldo4>;
@@ -1722,6 +1725,21 @@
 			pinctrl-names = "default";
 			pinctrl-0 = <&hsi2c13_bus>;
 			status = "okay";
+
+			s5khm1: camera@10 {
+				compatible = "samsung,s5khm1";
+				reg = <0x10>;
+				clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK0>;
+				reset-gpios = <&gpm22 0 GPIO_ACTIVE_LOW>;
+				vddio-supply = <&s2mpb02_ldo7>;
+				vdda-supply = <&main_cam_2p8_reg>;
+				vddphy-supply = <&s2mpb02_ldo1>;
+				vddmain-supply = <&main_cam_en_reg>;
+				afvdd-supply = <&s2mpb02_ldo14>;
+				ois3v3-supply = <&s2mpb02_ldo18>;
+				oisio-supply = <&s2mpb02_ldo10>;
+				oisvdd-supply = <&s2mpb02_ldo12>;
+			};
 		};
 	};
 
