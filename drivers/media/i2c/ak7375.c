@@ -62,7 +62,8 @@ static const struct ak73xx_chipdef ak7375_cdef = {
 	.focus_steps	= 1,
 	.ctrl_steps	= 64,
 	.ctrl_delay_us	= 1000,
-	.power_delay_us	= 10000,
+	/* 0x19 rear VCM on c2s needs >11 ms after supply enable before I2C ACK */
+	.power_delay_us	= 20000,
 };
 
 static const char * const ak7375_supply_names[] = {
