@@ -1371,6 +1371,34 @@
 			svdd-supply = <&reg_dummy>;
 		};
 	};
+
+	/*
+	 * USI_CMGP4 / hsi2c_45 (@ 0x15d70000) has no Linux CMU_CMGP clock
+	 * driver, so drive gpm14-0 (SCL) and gpm15-0 (SDA) via i2c-gpio
+	 * for the rear ultra-wide S5K2L3 sensor (issue #41).
+	 */
+	i2c_cam_wide: i2c-gpio-cam-wide {
+		compatible = "i2c-gpio";
+		sda-gpios = <&gpm15 0 GPIO_ACTIVE_HIGH>;
+		scl-gpios = <&gpm14 0 GPIO_ACTIVE_HIGH>;
+		i2c-gpio,delay-us = <2>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		s5k2l3: camera@10 {
+			compatible = "samsung,s5k2l3";
+			reg = <0x10>;
+			clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK4>;
+			pinctrl-names = "default", "active";
+			pinctrl-0 = <&sensor_mclk4_out>;
+			pinctrl-1 = <&sensor_mclk4_fn>;
+			reset-gpios = <&gpm33 0 GPIO_ACTIVE_LOW>;
+			vdda-supply = <&s2mpb02_ldo13>;
+			vddp-supply = <&s2mpb02_ldo11>;
+			vddd-supply = <&s2mpb02_ldo3>;
+			vddio-supply = <&s2mpb02_ldo8>;
+		};
+	};
 };
 
 &soc {
@@ -1465,6 +1493,13 @@
 						vin-supply = <&s2mpb02_buck2>;
 					};
 
+					s2mpb02_ldo3: s2mpb02-ldo3 {
+						regulator-name = "VDDD_1.05V_WIDESUB";
+						regulator-min-microvolt = <1025000>;
+						regulator-max-microvolt = <1025000>;
+						vin-supply = <&s2mpb02_buck2>;
+					};
+
 					s2mpb02_ldo4: s2mpb02-ldo4 {
 						regulator-name = "VDDD_1.05V_SUB";
 						regulator-min-microvolt = <1050000>;
@@ -1495,16 +1530,34 @@
 						regulator-always-on;
 					};
 
+					s2mpb02_ldo8: s2mpb02-ldo8 {
+						regulator-name = "VDDIO_1.8V_WIDESUB";
+						regulator-min-microvolt = <1800000>;
+						regulator-max-microvolt = <1800000>;
+					};
+
 					s2mpb02_ldo10: s2mpb02-ldo10 {
 						regulator-name = "VDD_AF_OIS_IO_1P8_SUB";
 						regulator-min-microvolt = <1800000>;
 						regulator-max-microvolt = <1800000>;
 					};
 
+					s2mpb02_ldo11: s2mpb02-ldo11 {
+						regulator-name = "VDDA_2.15V_WIDESUB";
+						regulator-min-microvolt = <2150000>;
+						regulator-max-microvolt = <2150000>;
+					};
+
 					s2mpb02_ldo12: s2mpb02-ldo12 {
 						regulator-name = "VDDD_2.8V_OIS_AF_SUB";
 						regulator-min-microvolt = <2800000>;
 						regulator-max-microvolt = <2800000>;
+					};
+
+					s2mpb02_ldo13: s2mpb02-ldo13 {
+						regulator-name = "VDDA_2.8V_WIDESUB";
+						regulator-min-microvolt = <2950000>;
+						regulator-max-microvolt = <2950000>;
 					};
 
 					s2mpb02_ldo14: s2mpb02-ldo14 {
