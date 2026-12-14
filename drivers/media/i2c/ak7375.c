@@ -36,6 +36,11 @@ struct ak73xx_chipdef {
 	 * I2C messages.
 	 */
 	u16 power_delay_us;
+	/*
+	 * Some variants (such as rear 0x19 on c2s) boot in sleep mode and need
+	 * a settle delay after writing mode_active before position writes ACK.
+	 */
+	u16 wake_delay_us;
 };
 
 static const struct ak73xx_chipdef ak7345_cdef = {
@@ -62,7 +67,10 @@ static const struct ak73xx_chipdef ak7375_cdef = {
 	.focus_steps	= 1,
 	.ctrl_steps	= 64,
 	.ctrl_delay_us	= 1000,
-	.power_delay_us	= 10000,
+	/* 0x19 rear VCM on c2s needs >11 ms after supply enable before I2C ACK */
+	.power_delay_us	= 20000,
+	/* 0x19 boots in sleep mode (0x20) and NACKs position writes for ~2.5 ms */
+	.wake_delay_us	= 3000,
 };
 
 static const char * const ak7375_supply_names[] = {
@@ -311,6 +319,9 @@ static int __maybe_unused ak7375_vcm_resume(struct device *dev)
 		dev_err(dev, "%s I2C failure: %d\n", __func__, ret);
 		return ret;
 	}
+
+	if (cdef->wake_delay_us)
+		usleep_range(cdef->wake_delay_us, cdef->wake_delay_us + 500);
 
 	for (val = ak7375_dev->focus->val % cdef->ctrl_steps;
 	     val <= ak7375_dev->focus->val;
