@@ -1458,6 +1458,14 @@
 						regulator-max-microvolt = <1300000>;
 					};
 
+					s2mpb02_bb: s2mpb02-bb {
+						regulator-name = "S2MPB02_BB";
+						regulator-min-microvolt = <2600000>;
+						regulator-max-microvolt = <4000000>;
+						regulator-boot-on;
+						regulator-always-on;
+					};
+
 					s2mpb02_ldo1: s2mpb02-ldo1 {
 						regulator-name = "VDDPHY_1.05V_CAM";
 						regulator-min-microvolt = <1050000>;
@@ -1630,8 +1638,8 @@
 			ak7375_rear: lens@c {
 				compatible = "asahi-kasei,ak7375";
 				reg = <0x0c>;
-				vdd-supply = <&s2mpb02_ldo12>;
-				vio-supply = <&s2mpb02_ldo10>;
+				vdd-supply = <&s2mpb02_ldo14>;
+				vio-supply = <&s2mpb02_ldo7>;
 			};
 		};
 	};
