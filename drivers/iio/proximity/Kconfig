@@ -259,6 +259,17 @@ config VL53L1X_I2C
 	  To compile this driver as a module, choose M here: the
 	  module will be called vl53l1x-i2c.
 
+config VL53L5_SPI
+	tristate "STMicroelectronics VL53L5 ToF laser AF sensor (SPI)"
+	depends on SPI
+	help
+	  Say Y here to build a minimal SPI probe and runtime-PM driver
+	  for STMicroelectronics VL53L5 Time-of-Flight laser autofocus
+	  sensors.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called vl53l5-spi.
+
 config AW96103
 	tristate "AW96103/AW96105 Awinic proximity sensor"
 	select REGMAP_I2C
