@@ -27,22 +27,22 @@ A row changes only when a new measurement on `mb008` supports it. Name the kerne
 |---|---|---|---|
 | Display | ✅ | deck, keel and rudder on 7.3.8 | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
 | Touch | ✅ | `s6sy761` detected; synthetic `Unknown-1` taps verified (`7.3.8-c2s-rescue #1`); real finger input unmeasured | [issue #57](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/57) |
-| S-Pen | 🟡 | `wacom_i2c` probe and event path measured; physical stroke unmeasured | [issue #45](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/45) |
-| Buttons | 🟡 | Power, volume up, volume down mapped to `gpio-keys`; wake and volume under keel/deck unmeasured | [issue #14](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/14) |
+| S-Pen | 🟡 | `wacom_i2c` probe and event path measured; physical stroke unmeasured | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97) |
+| Buttons | 🟡 | Power, volume up, volume down mapped to `gpio-keys`; wake and volume under keel/deck unmeasured | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97) |
 | Rotation | 🟡 | Manual output transform works; no IMU, no auto rotation | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
-| Backlight | 🟡 | `panel0-backlight` bound; brightness slider changed it on 7.1 (#14); not remeasured on 7.3.8 | [issue #43](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/43) |
+| Backlight | 🟡 | `panel0-backlight` bound; brightness slider changed it on 7.1 (#14); not remeasured on 7.3.8 | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97) |
 
 ## Connectivity
 
 | Component | Status | Notes | Evidence |
 |---|---|---|---|
 | Wi-Fi | ✅ | BCM4375 associated | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
-| Bluetooth | 🟡 | `hci0` up and BLE scan measured; pairing and audio transfer unmeasured | [issue #31](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/31) |
+| Bluetooth | 🟡 | `hci0` up and BLE scan measured; pairing and audio transfer unmeasured | [issue #99](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/99) |
 | USB gadget | ✅ | NCM and RNDIS bound | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
-| USB host | 🟡 | Role switch `device -> host -> device` measured, `xhci` comes up; no physical device (stick, mouse) tested | [issue #49](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/49) |
+| USB host | 🟡 | Role switch `device -> host -> device` measured, `xhci` comes up; no physical device (stick, mouse) tested | [issue #94](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/94) |
 | Modem | ⚪ | Shannon CPIF open | [issue #42](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/42) |
-| GPS | ⚪ | No GNSS device | [issue #47](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/47) |
-| NFC | 🟡 | `nxp-nci` device up, init and poll measured on 7.1; tag read unmeasured | [issue #48](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/48) |
+| GPS | ⚪ | No GNSS device; sits behind BCM4773 | [issue #96](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/96) |
+| NFC | 🟡 | `nxp-nci` device up, init and poll measured on 7.1; tag read unmeasured | [issue #98](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/98) |
 
 ## Sensors
 
@@ -50,9 +50,9 @@ A row changes only when a new measurement on `mb008` supports it. Name the kerne
 |---|---|---|---|
 | Light | ✅ | `tcs3407` live `in_illuminance_raw` | [issue #44](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/44) |
 | Proximity | 🟡 | `sx9360` grip live values; no display blank on approach | [issue #44](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/44) |
-| Hall | 🟡 | `hall-sensors` registered; cover open/close unmeasured | [issue #44](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/44) |
+| Hall | 🟡 | `hall-sensors` registered; cover open/close unmeasured | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97) |
 | Thermal | ✅ | `exynos-acpm-tmu` zones read | [issue #14](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/14) |
-| IMU | ⚪ | Accel, gyro, magnetometer, barometer sit behind BCM4773; no mainline driver, no firmware | [issue #44](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/44) |
+| IMU | ⚪ | Accel, gyro, magnetometer, barometer sit behind BCM4773; no mainline driver, no firmware | [issue #96](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/96) |
 | ToF | 🟡 | `vl53l5` chip id and power cycling measured (`#25`); ranging unmeasured | [issue #41](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/41) |
 
 ## Power
@@ -60,7 +60,7 @@ A row changes only when a new measurement on `mb008` supports it. Name the kerne
 | Component | Status | Notes | Evidence |
 |---|---|---|---|
 | Fuel gauge | ✅ | `max17050` capacity and voltage read | [issue #30](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/30) |
-| Charging | 🟡 | `max77705-charger` online; current and charge state measured under load on 7.1; unplugged discharge needs hands on the device | [issue #14](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/14) |
+| Charging | 🟡 | `max77705-charger` online; current and charge state measured under load on 7.1; unplugged discharge needs hands on the device | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97) |
 | Power off | ✅ | `PS_HOLD` cuts power; cold boot back to Debian | [issue #14](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/14) |
 
 ## Media
@@ -68,13 +68,13 @@ A row changes only when a new measurement on `mb008` supports it. Name the kerne
 | Component | Status | Notes | Evidence |
 |---|---|---|---|
 | GPU | ✅ | Panfrost Mali-G77, GLES2 accepted | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
-| Camera, wide | 🟡 | `s5k3m5` chip id and power cycling measured (`#23`); no image capture | [issue #41](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/41) |
-| Camera, periscope | 🟡 | `s5khm1` chip id and power cycling measured (`#23`); no image capture | [issue #41](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/41) |
+| Camera, main 108 MP | 🟡 | `s5khm1` chip id and power cycling measured (`#23`); no image capture | [issue #41](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/41) |
+| Camera, telephoto | 🟡 | `s5k3m5` chip id and power cycling measured (`#23`); no image capture | [issue #41](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/41) |
 | Camera, ultrawide | 🟡 | `s5k2l3` chip id and power cycling measured (`#24`); no image capture | [issue #41](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/41) |
 | Camera, front | 🟡 | `s5k3j1` chip id and power cycling measured (`#22`); no image capture | [issue #41](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/41) |
 | Audio, speaker | ⚪ | ABOX and CS35L41 open | [issue #15](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/15) |
 | Audio, earpiece | ⚪ | Not measured | [issue #15](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/15) |
 | Audio, microphone | ⚪ | Not measured | [issue #15](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/15) |
-| Haptics | 🟡 | `cs40l25a` effect upload and play measured on 7.1; felt vibration unmeasured, not remeasured on 7.3.8 | [issue #46](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/46) |
-| Torch | 🟡 | `white:torch` brightness change measured on 7.1 through the light sensor; light seen by eye unmeasured, not remeasured on 7.3.8 | [issue #46](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/46) |
+| Haptics | 🟡 | `cs40l25a` effect upload and play measured on 7.1; felt vibration unmeasured, not remeasured on 7.3.8 | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97) |
+| Torch | 🟡 | `white:torch` brightness change measured on 7.1 through the light sensor; light seen by eye unmeasured, not remeasured on 7.3.8 | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97) |
 | Fingerprint | ⚪ | `qbt2000` on `spi4`; no mainline driver, runs inside Samsung TEEGRIS | [issue #48](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/48) |
