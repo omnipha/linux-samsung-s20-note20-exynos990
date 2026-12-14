@@ -30,7 +30,7 @@ A row changes only when a new measurement on `mb008` supports it. Name the kerne
 | S-Pen | 🟡 | `wacom_i2c` probe and event path measured (`7.3.8-c2s-rescue #1`); physical stroke unmeasured | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97) |
 | Buttons | 🟡 | Power, volume up, volume down mapped to `gpio-keys` (`7.3.8-c2s-rescue #1`); wake and volume under keel/deck unmeasured | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97) |
 | Rotation | 🟡 | Manual output transform works (`7.3.8-c2s-rescue #1`); no IMU, no auto rotation | [Parity](kernel-7.3-rebase.md#parity-738-vs-71-rc4-issue-66) |
-| Backlight | 🟡 | `panel0-backlight` bound (`7.3.8-c2s-rescue #1`, `314/1023`); brightness slider changed it on 7.1 (#14); not remeasured on 7.3.8 | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97) |
+| Backlight | 🟡 | `panel0-backlight` `314 -> 400 -> 314` measured (`7.3.8-c2s-rescue+ #26`); visual brightness check needs hands at device | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97#issuecomment-7702549079) |
 
 ## Connectivity
 
@@ -75,6 +75,6 @@ A row changes only when a new measurement on `mb008` supports it. Name the kerne
 | Audio, speaker | ⚪ | ABOX and CS35L41 open | [issue #15](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/15) |
 | Audio, earpiece | ⚪ | Not measured | [issue #15](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/15) |
 | Audio, microphone | ⚪ | Not measured | [issue #15](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/15) |
-| Haptics | 🟡 | `cs40l25a` input device registered (`7.3.8-c2s-rescue #1`); effect upload and play measured on 7.1; felt vibration unmeasured | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97) |
-| Torch | 🟡 | `white:torch` brightness change measured on 7.1 (`d18c8db6`) via light sensor and toggled on `7.3.8-c2s-rescue+ #25`; eye check unmeasured | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97) |
+| Haptics | 🟡 | `cs40l25a` `EVIOCSFF`/`EV_FF`/`EVIOCRMFF` measured (`7.3.8-c2s-rescue+ #26`); felt vibration needs hands at device | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97#issuecomment-7702549079) |
+| Torch | 🟡 | `white:torch` `0 -> 1 -> 0` measured via `tcs3407` ALS (`7.3.8-c2s-rescue+ #26`); eye check needs hands at device | [issue #97](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/97#issuecomment-7702549079) |
 | Fingerprint | ⚪ | `qbt2000` on `spi4`; no mainline driver, runs inside Samsung TEEGRIS | [issue #48](https://github.com/omnipha/linux-samsung-s20-note20-exynos990/issues/48) |
