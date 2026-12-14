@@ -794,6 +794,13 @@ config VIDEO_S5C73M3
 	  This is a V4L2 sensor driver for Samsung S5C73M3
 	  8 Mpixel camera.
 
+config VIDEO_S5K3J1
+	tristate "Samsung S5K3J1 sensor support"
+	select V4L2_CCI_I2C
+	help
+	  This is a V4L2 sensor probe driver for the Samsung S5K3J1
+	  front camera sensor.
+
 config VIDEO_S5K3M5
 	tristate "Samsung S5K3M5 sensor support"
 	select V4L2_CCI_I2C
