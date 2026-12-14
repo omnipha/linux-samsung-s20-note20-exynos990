@@ -1668,6 +1668,21 @@
 			pinctrl-0 = <&hsi2c1_bus>;
 			status = "okay";
 
+			s5k3j1: camera@10 {
+				compatible = "samsung,s5k3j1";
+				reg = <0x10>;
+				clocks = <&cmu_top CLK_DOUT_CMU_CIS_CLK2>;
+				pinctrl-names = "default", "active";
+				pinctrl-0 = <&sensor_mclk2_out>;
+				pinctrl-1 = <&sensor_mclk2_fn>;
+				reset-gpios = <&gpm11 0 GPIO_ACTIVE_LOW>;
+				vdda-supply = <&s2mpb02_ldo15>;
+				vddd-supply = <&s2mpb02_ldo5>;
+				vddio-supply = <&s2mpb02_ldo6>;
+				afvdd-supply = <&s2mpb02_ldo16>;
+				lens-focus = <&ak7375_front>;
+			};
+
 			s5k3m5: camera@2d {
 				compatible = "samsung,s5k3m5";
 				reg = <0x2d>;
