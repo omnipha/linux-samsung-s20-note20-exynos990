@@ -863,6 +863,14 @@
 			label = "AUD";
 		};
 
+		pd_csis: power-domain@15861d80 {
+			compatible = "samsung,exynos990-pd";
+			reg = <0x15861d80 0x20>;
+			samsung,need-smc = <0x17010204>;
+			#power-domain-cells = <0>;
+			label = "CSIS";
+		};
+
 		pd_g3d: power-domain@15862200 {
 			compatible = "samsung,exynos990-pd";
 			reg = <0x15862200 0x20>;
@@ -899,6 +907,19 @@
 			clock-names = "oscclk", "dout_aud_cpu";
 
 			power-domains = <&pd_aud>;
+		};
+
+		cmu_csis: clock-controller@17000000 {
+			compatible = "samsung,exynos990-cmu-csis";
+			reg = <0x17000000 0x8000>;
+			#clock-cells = <1>;
+
+			clocks = <&oscclk>,
+				 <&cmu_top CLK_DOUT_CMU_CSIS_BUS>,
+				 <&cmu_top CLK_DOUT_CMU_CSIS_OIS_MCU>;
+			clock-names = "oscclk", "dout_csis_bus", "dout_csis_ois_mcu";
+
+			power-domains = <&pd_csis>;
 		};
 	};
 
