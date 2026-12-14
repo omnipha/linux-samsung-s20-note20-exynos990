@@ -1633,6 +1633,20 @@
 				vdd-supply = <&s2mpb02_ldo12>;
 				vio-supply = <&s2mpb02_ldo10>;
 			};
+
+			rear_eeprom: eeprom@50 {
+				compatible = "atmel,24c512";
+				reg = <0x50>;
+				vcc-supply = <&s2mpb02_ldo7>;
+				read-only;
+			};
+
+			rear3_eeprom: eeprom@54 {
+				compatible = "atmel,24c256";
+				reg = <0x54>;
+				vcc-supply = <&s2mpb02_ldo10>;
+				read-only;
+			};
 		};
 	};
 
@@ -1761,6 +1775,13 @@
 				reg = <0x0c>;
 				vdd-supply = <&s2mpb02_ldo16>;
 				vio-supply = <&s2mpb02_ldo6>;
+			};
+
+			front_eeprom: eeprom@51 {
+				compatible = "atmel,24c128";
+				reg = <0x51>;
+				vcc-supply = <&s2mpb02_ldo6>;
+				read-only;
 			};
 		};
 	};
