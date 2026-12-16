@@ -10,7 +10,9 @@
 // based power domain support is included.
 
 #include <linux/io.h>
+#include <linux/clk.h>
 #include <linux/err.h>
+#include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/pm_domain.h>
@@ -39,6 +41,13 @@ struct exynos_pm_domain {
 	struct generic_pm_domain pd;
 	u32 local_pwr_cfg;
 	u32 need_smc;
+	struct device *dev;
+	struct mutex optin_lock;
+	struct clk_bulk_data *clks;
+	int nr_clks;
+	bool boot_inert;
+	bool optin_armed;
+	bool optin_clks_on;
 };
 
 static int exynos_pd_tzpc(struct exynos_pm_domain *pd, bool power_on)
@@ -67,6 +76,9 @@ static int exynos_pd_power(struct generic_pm_domain *domain, bool power_on)
 	char *op;
 
 	pd = container_of(domain, struct exynos_pm_domain, pd);
+	if (pd->boot_inert && !pd->optin_armed)
+		return 0;
+
 	base = pd->base;
 
 	if (!power_on) {
@@ -128,6 +140,82 @@ static const struct exynos_pm_domain_config exynos990_cfg = {
 	.always_on		= true,
 };
 
+static ssize_t pd_optin_show(struct device *dev, struct device_attribute *attr,
+			     char *buf)
+{
+	struct exynos_pm_domain *pd = dev_get_drvdata(dev);
+	u32 status;
+
+	mutex_lock(&pd->optin_lock);
+	status = readl_relaxed(pd->base + 0x4);
+	mutex_unlock(&pd->optin_lock);
+
+	return sysfs_emit(buf, "armed=%d clks=%d status=%#x\n",
+			  pd->optin_armed, pd->optin_clks_on, status);
+}
+
+static ssize_t pd_optin_store(struct device *dev, struct device_attribute *attr,
+			      const char *buf, size_t count)
+{
+	struct exynos_pm_domain *pd = dev_get_drvdata(dev);
+	unsigned int mode;
+	int ret = 0;
+
+	ret = kstrtouint(buf, 0, &mode);
+	if (ret)
+		return ret;
+	if (mode > 2)
+		return -EINVAL;
+
+	mutex_lock(&pd->optin_lock);
+	if (mode == 0) {
+		if (pd->optin_armed) {
+			ret = exynos_pd_power_off(&pd->pd);
+			dev_info(dev, "pd_optin(0): power_off ret=%d status=%#x\n",
+				 ret, readl_relaxed(pd->base + 0x4));
+			pd->optin_armed = false;
+		}
+		if (pd->optin_clks_on) {
+			clk_bulk_disable_unprepare(pd->nr_clks, pd->clks);
+			pd->optin_clks_on = false;
+		}
+		mutex_unlock(&pd->optin_lock);
+		return ret ? ret : count;
+	}
+
+	if (mode == 2 && !pd->optin_clks_on) {
+		if (!pd->nr_clks) {
+			ret = devm_clk_bulk_get_all(pd->dev, &pd->clks);
+			if (ret < 0) {
+				dev_err(dev, "pd_optin(2): clk_bulk_get_all failed: %d\n",
+					ret);
+				mutex_unlock(&pd->optin_lock);
+				return ret;
+			}
+			pd->nr_clks = ret;
+		}
+		ret = clk_bulk_prepare_enable(pd->nr_clks, pd->clks);
+		if (ret) {
+			dev_err(dev, "pd_optin(2): clk_bulk_prepare_enable failed: %d\n",
+				ret);
+			mutex_unlock(&pd->optin_lock);
+			return ret;
+		}
+		pd->optin_clks_on = true;
+		dev_info(dev, "pd_optin(2): enabled %d clocks\n", pd->nr_clks);
+	}
+
+	pd->optin_armed = true;
+	ret = exynos_pd_power_on(&pd->pd);
+	dev_info(dev, "pd_optin(%u): power_on ret=%d status=%#x\n",
+		 mode, ret, readl_relaxed(pd->base + 0x4));
+	mutex_unlock(&pd->optin_lock);
+
+	return ret ? ret : count;
+}
+
+static DEVICE_ATTR(pd_optin, 0600, pd_optin_show, pd_optin_store);
+
 static const struct of_device_id exynos_pm_domain_of_match[] = {
 	{
 		.compatible = "samsung,exynos990-pd",
@@ -177,6 +265,9 @@ static int exynos_pd_probe(struct platform_device *pdev)
 	pd->pd.power_off = exynos_pd_power_off;
 	pd->pd.power_on = exynos_pd_power_on;
 	pd->local_pwr_cfg = pm_domain_cfg->local_pwr_cfg;
+	pd->dev = dev;
+	mutex_init(&pd->optin_lock);
+	pd->boot_inert = of_property_read_bool(np, "samsung,boot-inert");
 	of_property_read_u32(np, "samsung,need-smc", &pd->need_smc);
 
 	/*
@@ -189,7 +280,10 @@ static int exynos_pd_probe(struct platform_device *pdev)
 		exynos_pd_power_off(&pd->pd);
 
 	on = readl_relaxed(pd->base + 0x4) & pd->local_pwr_cfg;
-	if (pm_domain_cfg->always_on) {
+	if (pd->boot_inert) {
+		dev_info(dev, "PM domain %s boot status=%d (boot-inert opt-in)\n",
+			 pd->pd.name, !!on);
+	} else if (pm_domain_cfg->always_on) {
 		if (!on || pd->need_smc) {
 			ret = exynos_pd_power_on(&pd->pd);
 			if (ret) {
@@ -222,7 +316,14 @@ static int exynos_pd_probe(struct platform_device *pdev)
 	}
 
 	pm_runtime_enable(dev);
-	return ret;
+	platform_set_drvdata(pdev, pd);
+	if (pd->boot_inert) {
+		ret = device_create_file(dev, &dev_attr_pd_optin);
+		if (ret)
+			dev_warn(dev, "failed to create pd_optin attr: %d\n",
+				 ret);
+	}
+	return 0;
 }
 
 static struct platform_driver exynos_pd_driver = {
