@@ -2,6 +2,14 @@
 
 comment "Samsung media platform drivers"
 
+config VIDEO_EXYNOS990_CSIS_OPTIN
+	bool "Exynos 990 CSIS4/DCPHY4 boot-inert opt-in bringup probe"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on COMMON_CLK && REGULATOR && MFD_SYSCON
+	help
+	  Boot-inert sysfs opt-in driver for bringing up Exynos 990 CSIS4,
+	  CSIS_DMA2, and DCPHY4 step-by-step after boot.
+
 source "drivers/media/platform/samsung/exynos-gsc/Kconfig"
 source "drivers/media/platform/samsung/exynos4-is/Kconfig"
 source "drivers/media/platform/samsung/s3c-camif/Kconfig"

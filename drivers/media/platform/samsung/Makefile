@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
+obj-$(CONFIG_VIDEO_EXYNOS990_CSIS_OPTIN) += exynos990-csis-optin.o
 obj-y += exynos-gsc/
 obj-y += exynos4-is/
 obj-y += s3c-camif/

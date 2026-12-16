@@ -246,6 +246,14 @@
 				regulators {
 				};
 			};
+
+			acpm_subpmic_regulators: regulators-subpmic {
+				compatible = "samsung,s2mps22-acpm-regulator";
+				acpm-ipc-channel = <2>;
+
+				regulators {
+				};
+			};
 		};
 	};
 
@@ -926,6 +934,30 @@
 				      "dout_csis_ois_mcu", "lhm_axi_p_csis";
 
 			power-domains = <&pd_csis>;
+		};
+
+		sysreg_csis: syscon@17020000 {
+			compatible = "samsung,exynos990-sysreg-csis", "syscon";
+			reg = <0x17020000 0x1000>;
+		};
+
+		csis4_optin: csis-optin@17070000 {
+			compatible = "samsung,exynos990-csis-optin";
+			reg = <0x17070000 0x1000>,
+			      <0x170d2300 0x500>,
+			      <0x170d1000 0x1000>,
+			      <0x170c3000 0x500>;
+			reg-names = "csis", "phy", "bias", "dma";
+			interrupts = <GIC_SPI 186 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 190 IRQ_TYPE_LEVEL_HIGH>;
+			power-domains = <&pd_csis>;
+			clocks = <&cmu_csis CLK_GOUT_CSIS_CSIS4_ACLK>,
+				 <&cmu_csis CLK_GOUT_CSIS_CSIS_DMA_ACLK>,
+				 <&cmu_csis CLK_GOUT_CSIS_AD_APB_CSIS0_PCLKM>;
+			clock-names = "csis", "dma", "apb";
+			samsung,pmu-syscon = <&pmu_system_controller>;
+			samsung,sysreg-csis = <&sysreg_csis>;
+			status = "disabled";
 		};
 	};
 

@@ -926,6 +926,22 @@
 	};
 };
 
+&acpm_subpmic_regulators {
+	regulators {
+		ldo5s: ldo5s {
+			regulator-name = "VDD_MIPI_CSI_0P85_AP";
+			regulator-min-microvolt = <850000>;
+			regulator-max-microvolt = <850000>;
+		};
+
+		ldo6s: ldo6s {
+			regulator-name = "VDD_MIPI_CSI_1P8_AP";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+		};
+	};
+};
+
 &gpu {
 	mali-supply = <&g3d_reg>;
 	operating-points-v2 = <&gpu_opp_table>;
@@ -1844,4 +1860,10 @@
 
 &watchdog_cl2 {
 	timeout-sec = <30>;
+};
+
+&csis4_optin {
+	vdd-0p85-supply = <&ldo5s>;
+	vdd-1p8-supply = <&ldo6s>;
+	status = "okay";
 };
