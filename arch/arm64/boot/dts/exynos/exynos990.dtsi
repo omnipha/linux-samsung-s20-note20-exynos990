@@ -913,6 +913,21 @@
 
 			power-domains = <&pd_aud>;
 		};
+
+		cmu_csis: clock-controller@17000000 {
+			compatible = "samsung,exynos990-cmu-csis-optin";
+			reg = <0x17000000 0x8000>;
+			#clock-cells = <1>;
+
+			clocks = <&oscclk>,
+				 <&cmu_top CLK_DOUT_CMU_CSIS_BUS>,
+				 <&cmu_top CLK_DOUT_CMU_CSIS_OIS_MCU>,
+				 <&cmu_peric1 CLK_GOUT_PERIC1_LHM_AXI_P_CSIS_CLK>;
+			clock-names = "oscclk", "dout_csis_bus",
+				      "dout_csis_ois_mcu", "lhm_axi_p_csis";
+
+			power-domains = <&pd_csis>;
+		};
 	};
 
 	timer {

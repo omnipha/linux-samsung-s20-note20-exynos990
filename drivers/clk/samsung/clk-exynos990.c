@@ -5,7 +5,10 @@
  * Common Clock Framework support for Exynos990.
  */
 
+#include <linux/clk.h>
 #include <linux/clk-provider.h>
+#include <linux/io.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 
@@ -2818,3 +2821,154 @@ static int __init exynos990_cmu_init(void)
 }
 
 core_initcall(exynos990_cmu_init);
+
+/* ---- CMU_CSIS boot-inert opt-in probe (issue #95) ----------------------- */
+
+struct exynos990_cmu_csis_optin {
+	void __iomem *base;
+	struct device *dev;
+	struct mutex lock;
+	struct clk_bulk_data *clks;
+	int nr_clks;
+	bool clks_on;
+	bool gates_inited;
+};
+
+static const unsigned long csis_optin_gate_regs[] = {
+	0x2000, 0x2004, 0x2008, 0x200c, 0x2010, 0x2014, 0x2018, 0x201c,
+	0x2020, 0x2024, 0x2028, 0x202c, 0x2030, 0x2034, 0x2054, 0x2068,
+	0x206c, 0x2070, 0x20d4, 0x20d8, 0x20e4, 0x20e8, 0x20ec, 0x20f0,
+	0x20f4, 0x20f8, 0x20fc, 0x2100,
+};
+
+static ssize_t cmu_optin_show(struct device *dev, struct device_attribute *attr,
+			      char *buf)
+{
+	struct exynos990_cmu_csis_optin *st = dev_get_drvdata(dev);
+	ssize_t ret;
+
+	mutex_lock(&st->lock);
+	ret = sysfs_emit(buf, "clks=%d gates_inited=%d\n",
+			 st->clks_on, st->gates_inited);
+	mutex_unlock(&st->lock);
+
+	return ret;
+}
+
+static ssize_t cmu_optin_store(struct device *dev,
+			       struct device_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct exynos990_cmu_csis_optin *st = dev_get_drvdata(dev);
+	unsigned int mode;
+	int ret;
+	size_t i;
+
+	ret = kstrtouint(buf, 0, &mode);
+	if (ret)
+		return ret;
+	if (mode > 2)
+		return -EINVAL;
+
+	mutex_lock(&st->lock);
+	if (mode == 0) {
+		if (st->clks_on) {
+			clk_bulk_disable_unprepare(st->nr_clks, st->clks);
+			st->clks_on = false;
+			dev_info(dev, "cmu_optin(0): disabled %d clocks\n",
+				 st->nr_clks);
+		}
+		mutex_unlock(&st->lock);
+		return count;
+	}
+
+	if (!st->clks_on) {
+		ret = clk_bulk_prepare_enable(st->nr_clks, st->clks);
+		if (ret) {
+			dev_err(dev, "cmu_optin(%u): clk_bulk_prepare_enable failed: %d\n",
+				mode, ret);
+			mutex_unlock(&st->lock);
+			return ret;
+		}
+		st->clks_on = true;
+		dev_info(dev, "cmu_optin(%u): enabled %d clocks\n",
+			 mode, st->nr_clks);
+	}
+
+	if (mode == 1) {
+		dev_info(dev,
+			 "cmu_optin(1): 0x0600=%#x 0x0610=%#x 0x1800=%#x 0x2000=%#x 0x2004=%#x 0x2034=%#x 0x2054=%#x 0x2070=%#x 0x20f4=%#x\n",
+			 readl_relaxed(st->base + 0x0600),
+			 readl_relaxed(st->base + 0x0610),
+			 readl_relaxed(st->base + 0x1800),
+			 readl_relaxed(st->base + 0x2000),
+			 readl_relaxed(st->base + 0x2004),
+			 readl_relaxed(st->base + 0x2034),
+			 readl_relaxed(st->base + 0x2054),
+			 readl_relaxed(st->base + 0x2070),
+			 readl_relaxed(st->base + 0x20f4));
+	} else if (mode == 2) {
+		for (i = 0; i < ARRAY_SIZE(csis_optin_gate_regs); i++) {
+			unsigned long off = csis_optin_gate_regs[i];
+			u32 before = readl(st->base + off);
+			u32 after = (before | BIT(20)) & ~BIT(28);
+
+			writel(after, st->base + off);
+			dev_info(dev, "cmu_optin(2): %#lx %#x -> %#x (rb=%#x)\n",
+				 off, before, after, readl(st->base + off));
+		}
+		st->gates_inited = true;
+	}
+
+	mutex_unlock(&st->lock);
+	return count;
+}
+
+static DEVICE_ATTR(cmu_optin, 0600, cmu_optin_show, cmu_optin_store);
+
+static int exynos990_cmu_csis_optin_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct exynos990_cmu_csis_optin *st;
+	int ret;
+
+	st = devm_kzalloc(dev, sizeof(*st), GFP_KERNEL);
+	if (!st)
+		return -ENOMEM;
+
+	st->base = devm_platform_ioremap_resource(pdev, 0);
+	if (IS_ERR(st->base))
+		return PTR_ERR(st->base);
+
+	ret = devm_clk_bulk_get_all(dev, &st->clks);
+	if (ret < 0)
+		return dev_err_probe(dev, ret, "failed to get CMU_CSIS clocks\n");
+
+	st->nr_clks = ret;
+	st->dev = dev;
+	mutex_init(&st->lock);
+	platform_set_drvdata(pdev, st);
+
+	ret = device_create_file(dev, &dev_attr_cmu_optin);
+	if (ret)
+		return ret;
+
+	dev_info(dev, "CMU_CSIS boot-inert opt-in ready (%d clocks)\n",
+		 st->nr_clks);
+	return 0;
+}
+
+static const struct of_device_id exynos990_cmu_csis_optin_of_match[] = {
+	{ .compatible = "samsung,exynos990-cmu-csis-optin" },
+	{ },
+};
+
+static struct platform_driver exynos990_cmu_csis_optin_driver = {
+	.driver = {
+		.name = "exynos990-cmu-csis-optin",
+		.of_match_table = exynos990_cmu_csis_optin_of_match,
+		.suppress_bind_attrs = true,
+	},
+	.probe = exynos990_cmu_csis_optin_probe,
+};
+builtin_platform_driver(exynos990_cmu_csis_optin_driver);
