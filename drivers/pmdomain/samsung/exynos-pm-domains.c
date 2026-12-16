@@ -10,6 +10,7 @@
 // based power domain support is included.
 
 #include <linux/io.h>
+#include <linux/clk.h>
 #include <linux/err.h>
 #include <linux/platform_device.h>
 #include <linux/slab.h>
@@ -39,6 +40,8 @@ struct exynos_pm_domain {
 	struct generic_pm_domain pd;
 	u32 local_pwr_cfg;
 	u32 need_smc;
+	struct clk_bulk_data *clks;
+	int nr_clks;
 };
 
 static int exynos_pd_tzpc(struct exynos_pm_domain *pd, bool power_on)
@@ -179,6 +182,14 @@ static int exynos_pd_probe(struct platform_device *pdev)
 	pd->local_pwr_cfg = pm_domain_cfg->local_pwr_cfg;
 	of_property_read_u32(np, "samsung,need-smc", &pd->need_smc);
 
+	ret = devm_clk_bulk_get_all(dev, &pd->clks);
+	if (ret < 0) {
+		iounmap(pd->base);
+		return dev_err_probe(dev, ret,
+				     "failed to get power-domain clocks\n");
+	}
+	pd->nr_clks = ret;
+
 	/*
 	 * Some Samsung platforms with bootloaders turning on the splash-screen
 	 * and handing it over to the kernel, requires the power-domains to be
@@ -190,9 +201,24 @@ static int exynos_pd_probe(struct platform_device *pdev)
 
 	on = readl_relaxed(pd->base + 0x4) & pd->local_pwr_cfg;
 	if (pm_domain_cfg->always_on) {
+		/*
+		 * Exynos990 domains such as pd_csis require their parent/AXI
+		 * clocks enabled before power-on and TZPC restore SMC.
+		 */
+		if (pd->nr_clks) {
+			ret = clk_bulk_prepare_enable(pd->nr_clks, pd->clks);
+			if (ret) {
+				iounmap(pd->base);
+				return dev_err_probe(dev, ret,
+						     "failed to enable power-domain clocks\n");
+			}
+		}
 		if (!on || pd->need_smc) {
 			ret = exynos_pd_power_on(&pd->pd);
 			if (ret) {
+				if (pd->nr_clks)
+					clk_bulk_disable_unprepare(pd->nr_clks,
+								   pd->clks);
 				iounmap(pd->base);
 				return ret;
 			}
@@ -203,6 +229,8 @@ static int exynos_pd_probe(struct platform_device *pdev)
 
 	ret = pm_genpd_init(&pd->pd, NULL, !on);
 	if (ret) {
+		if (pm_domain_cfg->always_on && pd->nr_clks)
+			clk_bulk_disable_unprepare(pd->nr_clks, pd->clks);
 		iounmap(pd->base);
 		return ret;
 	}
