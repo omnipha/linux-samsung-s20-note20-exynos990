@@ -1172,37 +1172,58 @@ static struct samsung_pin_bank_data exynos990_pin_banks6[] = {
 	EXYNOS850_PIN_BANK_EINTG(7, 0x000, "gpv0", 0x00),
 };
 
+static const struct samsung_retention_data no_retention_data __initconst = {
+	.regs	 = NULL,
+	.nr_regs = 0,
+	.value	 = 0,
+	.refcnt	 = &exynos_shared_retention_refcnt,
+	.init	 = exynos_retention_init,
+};
+
 static const struct samsung_pin_ctrl exynos990_pin_ctrl[] __initconst = {
 	{
 		/* pin-controller instance 0 ALIVE data */
 		.pin_banks	= exynos990_pin_banks0,
 		.nr_banks	= ARRAY_SIZE(exynos990_pin_banks0),
 		.eint_wkup_init = exynos_eint_wkup_init,
+		.suspend	= exynos_pinctrl_suspend,
+		.resume		= exynos_pinctrl_resume,
+		.retention_data	= &no_retention_data,
 	}, {
 		/* pin-controller instance 1 CMGP data */
 		.pin_banks	= exynos990_pin_banks1,
 		.nr_banks	= ARRAY_SIZE(exynos990_pin_banks1),
 		.eint_wkup_init = exynos_eint_wkup_init,
+		.suspend	= exynos_pinctrl_suspend,
+		.resume		= exynos_pinctrl_resume,
 	}, {
 		/* pin-controller instance 2 HSI1 data */
 		.pin_banks	= exynos990_pin_banks2,
 		.nr_banks	= ARRAY_SIZE(exynos990_pin_banks2),
 		.eint_gpio_init = exynos_eint_gpio_init,
+		.suspend	= exynos_pinctrl_suspend,
+		.resume		= exynos_pinctrl_resume,
 	}, {
 		/* pin-controller instance 3 HSI2 data */
 		.pin_banks	= exynos990_pin_banks3,
 		.nr_banks	= ARRAY_SIZE(exynos990_pin_banks3),
 		.eint_gpio_init = exynos_eint_gpio_init,
+		.suspend	= exynos_pinctrl_suspend,
+		.resume		= exynos_pinctrl_resume,
 	}, {
 		/* pin-controller instance 4 PERIC0 data */
 		.pin_banks	= exynos990_pin_banks4,
 		.nr_banks	= ARRAY_SIZE(exynos990_pin_banks4),
 		.eint_gpio_init = exynos_eint_gpio_init,
+		.suspend	= exynos_pinctrl_suspend,
+		.resume		= exynos_pinctrl_resume,
 	}, {
 		/* pin-controller instance 5 PERIC1 data */
 		.pin_banks	= exynos990_pin_banks5,
 		.nr_banks	= ARRAY_SIZE(exynos990_pin_banks5),
 		.eint_gpio_init = exynos_eint_gpio_init,
+		.suspend	= exynos_pinctrl_suspend,
+		.resume		= exynos_pinctrl_resume,
 	}, {
 		/* pin-controller instance 6 VTS data */
 		.pin_banks	= exynos990_pin_banks6,
@@ -1544,14 +1565,6 @@ static const struct samsung_pin_bank_data exynosautov920_pin_banks7[] = {
 	EXYNOSV920_PIN_BANK_EINTG(4, 0x6000, "gpp9",  0x18, 0x20, 0x24),
 	EXYNOSV920_PIN_BANK_EINTG(4, 0x7000, "gpp12", 0x18, 0x20, 0x24),
 	EXYNOSV920_PIN_BANK_EINTG(8, 0x8000, "gpg1",  0x18, 0x24, 0x28),
-};
-
-static const struct samsung_retention_data no_retention_data __initconst = {
-	.regs	 = NULL,
-	.nr_regs = 0,
-	.value	 = 0,
-	.refcnt	 = &exynos_shared_retention_refcnt,
-	.init	 = exynos_retention_init,
 };
 
 static const struct samsung_pin_ctrl exynosautov920_pin_ctrl[] = {
