@@ -111,6 +111,7 @@ struct exynos990_csis_optin {
 	u32 width;
 	u32 height;
 	bool pack10;
+	u32 settle;
 
 	void *dma_cpu;
 	dma_addr_t dma_handle;
@@ -358,15 +359,49 @@ static void csis_optin_dump_regs(struct exynos990_csis_optin *ctx,
 	u32 mmu0v = readl_relaxed(ctx->sysmmu0_base + SYSMMU_VERSION);
 	u32 mmu1c = readl_relaxed(ctx->sysmmu1_base + SYSMMU_CTRL);
 	u32 mmu1v = readl_relaxed(ctx->sysmmu1_base + SYSMMU_VERSION);
+	u32 src0 = readl_relaxed(ctx->csis_base + CSIS_INT_SRC0);
+	u32 src1 = readl_relaxed(ctx->csis_base + CSIS_INT_SRC1);
+	u32 fssrc = readl_relaxed(ctx->csis_base + CSIS_FS_INT_SRC);
+	u32 fesrc = readl_relaxed(ctx->csis_base + CSIS_FE_INT_SRC);
+	u32 dmasrc = readl_relaxed(ctx->dma_base + DMA_INT_SRC);
 	u32 mux = 0, rst = 0;
+	u32 physt_and = physt, physt_or = physt, physt_chg = 0;
 
 	regmap_read(ctx->sysreg, SYSREG_DMA2_MUX_OFF, &mux);
 	regmap_read(ctx->sysreg, SYSREG_PHY_RESET_OFF, &rst);
 
+	if (!strcmp(tag, "step7")) {
+		int i;
+
+		for (i = 0; i < 200; i++) {
+			u32 s = readl_relaxed(ctx->csis_base + CSIS_PHY_STATUS);
+
+			physt_and &= s;
+			physt_or |= s;
+			if (s != physt)
+				physt_chg++;
+			usleep_range(80, 110);
+		}
+		dev_info(ctx->dev,
+			 "%s_phy: st_and=0x%08x st_or=0x%08x chg=%u/200 bias=[%08x %08x %08x %08x] gnr=[%08x %08x %08x] t0=[%08x %08x %08x]\n",
+			 tag, physt_and, physt_or, physt_chg,
+			 readl_relaxed(ctx->bias_base + 0x00),
+			 readl_relaxed(ctx->bias_base + 0x04),
+			 readl_relaxed(ctx->bias_base + 0x08),
+			 readl_relaxed(ctx->bias_base + 0x10),
+			 readl_relaxed(ctx->phy_base + 0x100),
+			 readl_relaxed(ctx->phy_base + 0x200),
+			 readl_relaxed(ctx->phy_base + 0x300),
+			 readl_relaxed(ctx->phy_base + 0x130),
+			 readl_relaxed(ctx->phy_base + 0x230),
+			 readl_relaxed(ctx->phy_base + 0x330));
+	}
+
 	dev_info(ctx->dev,
-		 "%s: ver=0x%08x cmn=0x%08x clk=0x%08x phy_st=0x%08x phy_cmn=0x%08x frm=%u dma_top=0x%08x dma_data=0x%08x dma_cmn=0x%08x dma_act=0x%08x dma_err=0x%08x mux=0x%08x rst=0x%08x mmu0=(0x%x,v0x%x) mmu1=(0x%x,v0x%x)\n",
-		 tag, ver, cmn, clk, physt, phycmn, frm, dmatop, dmadata,
-		 dmacmn, dmaact, dmaerr, mux, rst, mmu0c, mmu0v, mmu1c, mmu1v);
+		 "%s: ver=0x%08x cmn=0x%08x clk=0x%08x phy_st=0x%08x phy_cmn=0x%08x src=[%08x %08x fs=%08x fe=%08x] frm=%u dma_top=0x%08x dma_data=0x%08x dma_cmn=0x%08x dma_act=0x%08x dma_src=0x%08x dma_err=0x%08x mux=0x%08x rst=0x%08x mmu0=(0x%x,v0x%x) mmu1=(0x%x,v0x%x)\n",
+		 tag, ver, cmn, clk, physt, phycmn, src0, src1, fssrc, fesrc,
+		 frm, dmatop, dmadata, dmacmn, dmaact, dmasrc, dmaerr, mux,
+		 rst, mmu0c, mmu0v, mmu1c, mmu1v);
 }
 
 static int csis_optin_sw_reset(struct exynos990_csis_optin *ctx)
@@ -494,8 +529,8 @@ static int csis_optin_phy_cphy_init(struct exynos990_csis_optin *ctx)
 		writel_relaxed(0x00000200, lane + 0x011c);
 		writel_relaxed(0x00000638, lane + 0x0120);
 		writel_relaxed(0x00000040, lane + 0x0124);
-		/* Settle = 0x12, settle_clk_sel = 0 (>= 500 Msps C-PHY). */
-		writel_relaxed(0x00000012, lane + 0x0130);
+		/* Settle from csis_settle (default 7 for 2639 Msps C-PHY), settle_clk_sel = 0. */
+		writel_relaxed(ctx->settle & 0xffU, lane + 0x0130);
 		writel_relaxed(0x00000032, lane + 0x0134);
 		writel_relaxed(0x00000000, lane + 0x0140);
 		writel_relaxed(0x00001503, lane + 0x0164);
@@ -596,8 +631,8 @@ static int csis_optin_step6_arm_rx(struct exynos990_csis_optin *ctx)
 
 	csis_optin_dma_common_init(ctx);
 
-	/* CSIS4: C-PHY, 3 lanes (zero-based = 2), Q-channel off while active. */
-	writel_relaxed(CSIS_CMN_PHY_SEL | (2U << CSIS_CMN_LANE_SHIFT),
+	/* CSIS4: C-PHY, 3 lanes (zero-based = 2), preserve DESKEW_LEVEL=2, Q-channel off while active. */
+	writel_relaxed(CSIS_CMN_PHY_SEL | (2U << 13) | (2U << CSIS_CMN_LANE_SHIFT),
 		       ctx->csis_base + CSIS_CMN_CTRL);
 
 	val = readl_relaxed(ctx->csis_base + CSIS_DBG_OPTION_SUITE);
@@ -758,6 +793,32 @@ static ssize_t csis_geom_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(csis_geom);
 
+static ssize_t csis_settle_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct exynos990_csis_optin *ctx = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%u\n", ctx->settle);
+}
+
+static ssize_t csis_settle_store(struct device *dev,
+				 struct device_attribute *attr, const char *buf,
+				 size_t count)
+{
+	struct exynos990_csis_optin *ctx = dev_get_drvdata(dev);
+	u32 val;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+
+	if (kstrtou32(buf, 0, &val) || val > 255U)
+		return -EINVAL;
+
+	ctx->settle = val;
+	return count;
+}
+static DEVICE_ATTR_RW(csis_settle);
+
 static ssize_t csis_status_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
@@ -823,6 +884,7 @@ static BIN_ATTR_RO(frame_buf, SZ_4M);
 static struct attribute *exynos990_csis_optin_attrs[] = {
 	&dev_attr_csis_optin.attr,
 	&dev_attr_csis_geom.attr,
+	&dev_attr_csis_settle.attr,
 	&dev_attr_csis_status.attr,
 	NULL,
 };
@@ -854,6 +916,7 @@ static int exynos990_csis_optin_probe(struct platform_device *pdev)
 	ctx->dev = dev;
 	ctx->width = DEFAULT_WIDTH;
 	ctx->height = DEFAULT_HEIGHT;
+	ctx->settle = 7U;
 
 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
 	if (ret)
