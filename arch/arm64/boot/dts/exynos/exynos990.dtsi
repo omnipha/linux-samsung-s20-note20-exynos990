@@ -946,15 +946,29 @@
 			reg = <0x17070000 0x1000>,
 			      <0x170d2300 0x500>,
 			      <0x170d1000 0x1000>,
-			      <0x170c3000 0x500>;
-			reg-names = "csis", "phy", "bias", "dma";
+			      <0x170c3000 0x500>,
+			      <0x170c0000 0x200>,
+			      <0x17110000 0x100>,
+			      <0x17140000 0x100>;
+			reg-names = "csis", "phy", "bias", "dma", "dma_top",
+				    "sysmmu0", "sysmmu1";
 			interrupts = <GIC_SPI 186 IRQ_TYPE_LEVEL_HIGH>,
 				     <GIC_SPI 190 IRQ_TYPE_LEVEL_HIGH>;
 			power-domains = <&pd_csis>;
 			clocks = <&cmu_csis CLK_GOUT_CSIS_CSIS4_ACLK>,
 				 <&cmu_csis CLK_GOUT_CSIS_CSIS_DMA_ACLK>,
-				 <&cmu_csis CLK_GOUT_CSIS_AD_APB_CSIS0_PCLKM>;
-			clock-names = "csis", "dma", "apb";
+				 <&cmu_csis CLK_GOUT_CSIS_AD_APB_CSIS0_PCLKM>,
+				 <&cmu_csis CLK_GOUT_CSIS_PDP_TOP_ACLK>,
+				 <&cmu_csis CLK_GOUT_CSIS_SYSMMU_D0_S1>,
+				 <&cmu_csis CLK_GOUT_CSIS_SYSMMU_D0_S2>,
+				 <&cmu_csis CLK_GOUT_CSIS_SYSMMU_D1_S1>,
+				 <&cmu_csis CLK_GOUT_CSIS_SYSMMU_D1_S2>,
+				 <&cmu_csis CLK_GOUT_CSIS_XIU_D0_ACLK>,
+				 <&cmu_csis CLK_GOUT_CSIS_XIU_D1_ACLK>;
+			clock-names = "csis", "dma", "apb", "pdp_top",
+				      "sysmmu_d0_s1", "sysmmu_d0_s2",
+				      "sysmmu_d1_s1", "sysmmu_d1_s2",
+				      "xiu_d0", "xiu_d1";
 			samsung,pmu-syscon = <&pmu_system_controller>;
 			samsung,sysreg-csis = <&sysreg_csis>;
 			status = "disabled";
