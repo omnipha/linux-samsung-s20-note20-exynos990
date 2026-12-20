@@ -646,7 +646,7 @@
 
 		pmu_intr_gen: syscon@15870000 {
 			compatible = "samsung,exynos990-pmu-intr-gen", "syscon";
-			reg = <0x15870000 0x210>;
+			reg = <0x15870000 0x2000>;
 		};
 
 		sysreg_cpucl2: syscon@1d100000 {

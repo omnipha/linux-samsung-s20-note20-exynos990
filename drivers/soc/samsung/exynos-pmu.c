@@ -18,6 +18,7 @@
 #include <linux/delay.h>
 #include <linux/reboot.h>
 #include <linux/regmap.h>
+#include <linux/syscore_ops.h>
 
 #include <linux/soc/samsung/exynos-regs-pmu.h>
 #include <linux/soc/samsung/exynos-pmu.h>
@@ -30,6 +31,7 @@ struct exynos_pmu_context {
 	struct regmap *pmureg;
 	struct regmap *pmuintrgen;
 	void __iomem *pmuintrgen_base;
+	resource_size_t pmuintrgen_size;
 	void __iomem *cpucl2_sysreg_base;
 	/*
 	 * Serialization lock for CPU hot plug and cpuidle ACPM hint
@@ -40,6 +42,7 @@ struct exynos_pmu_context {
 	unsigned long *in_cpuhp;
 	bool sys_insuspend;
 	bool sys_inreboot;
+	bool syscore_registered;
 	int cpuhp_prepare_state;
 	int cpuhp_online_state;
 	int cpuhp_dying_state;
@@ -141,10 +144,12 @@ static bool exynos990_cluster_others_online(unsigned int cpu)
 }
 
 static void exynos990_clear_pending(void __iomem *base, unsigned int upend,
-				    unsigned int clear, u32 bit)
+				    unsigned int clear, u32 mask)
 {
-	if (readl(base + upend) & bit)
-		writel(bit, base + clear);
+	u32 pend = readl(base + upend) & mask;
+
+	if (pend)
+		writel(pend, base + clear);
 }
 
 static int exynos990_cpuhp_gate(unsigned int cpu)
@@ -253,8 +258,123 @@ static int exynos990_cpuhp_starting(unsigned int cpu)
 	return 0;
 }
 
+static int exynos990_syscore_suspend(void *data)
+{
+	void __iomem *igen = pmu_context->pmuintrgen_base;
+	u32 val, wstat1, wstat2, sys_ctrl;
+
+	raw_spin_lock(&pmu_context->cpupm_lock);
+	if (pmu_context->sys_inreboot || !igen) {
+		raw_spin_unlock(&pmu_context->cpupm_lock);
+		return 0;
+	}
+
+	wstat1 = readl(pmu_base_addr + EXYNOS990_WAKEUP_STAT);
+	wstat2 = readl(pmu_base_addr + EXYNOS990_WAKEUP2_STAT);
+	sys_ctrl = readl(pmu_base_addr + EXYNOS990_SYSTEM_CTRL);
+
+	writel(EXYNOS990_WAKEUP_EINT, pmu_base_addr + EXYNOS990_WAKEUP_INT_EN);
+	writel(0, pmu_base_addr + EXYNOS990_WAKEUP2_INT_EN);
+
+	writel(EXYNOS990_CPU_INFORM_SLEEP,
+	       pmu_base_addr + EXYNOS990_CPU_INFORM(0));
+
+	val = readl(igen + GS101_GRP2_INTR_BID_ENABLE);
+	writel(val | BIT(0), igen + GS101_GRP2_INTR_BID_ENABLE);
+
+	exynos990_clear_pending(igen, GS101_GRP1_INTR_BID_UPEND,
+				GS101_GRP1_INTR_BID_CLEAR, BIT(0));
+
+	val = readl(pmu_base_addr + exynos990_cpu_int_en[0]);
+	writel(val | EXYNOS990_CPU_INT_EN_WFE_WFI,
+	       pmu_base_addr + exynos990_cpu_int_en[0]);
+
+	raw_spin_unlock(&pmu_context->cpupm_lock);
+
+	pr_info("exynos990-pmu: sys_sleep enter (prev wstat=0x%x/0x%x sys_ctrl=0x%x inform0=%u int_en=0x%x)\n",
+		wstat1, wstat2, sys_ctrl,
+		readl(pmu_base_addr + EXYNOS990_CPU_INFORM(0)),
+		readl(pmu_base_addr + EXYNOS990_WAKEUP_INT_EN));
+	return 0;
+}
+
+static void exynos990_syscore_resume(void *data)
+{
+	void __iomem *igen = pmu_context->pmuintrgen_base;
+	u32 wstat1, wstat2, sys_ctrl, inform0, top_out, val;
+	int bit;
+
+	if (!igen)
+		return;
+
+	raw_spin_lock(&pmu_context->cpupm_lock);
+
+	wstat1 = readl(pmu_base_addr + EXYNOS990_WAKEUP_STAT);
+	wstat2 = readl(pmu_base_addr + EXYNOS990_WAKEUP2_STAT);
+	sys_ctrl = readl(pmu_base_addr + EXYNOS990_SYSTEM_CTRL);
+	inform0 = readl(pmu_base_addr + EXYNOS990_CPU_INFORM(0));
+	top_out = readl(pmu_base_addr + EXYNOS990_TOP_OUT);
+
+	writel(0, pmu_base_addr + EXYNOS990_WAKEUP_INT_EN);
+	writel(0, pmu_base_addr + EXYNOS990_WAKEUP2_INT_EN);
+
+	if (pmu_context->pmuintrgen_size >= 0x2000) {
+		exynos990_clear_pending(igen, EXYNOS990_GRP27_INTR_BID_UPEND,
+					EXYNOS990_GRP27_INTR_BID_CLEAR, U32_MAX);
+		exynos990_clear_pending(igen, EXYNOS990_GRP31_INTR_BID_UPEND,
+					EXYNOS990_GRP31_INTR_BID_CLEAR, U32_MAX);
+	}
+
+	val = readl(igen + GS101_GRP2_INTR_BID_ENABLE);
+	writel(val & ~BIT(0), igen + GS101_GRP2_INTR_BID_ENABLE);
+
+	exynos990_clear_pending(igen, GS101_GRP1_INTR_BID_UPEND,
+				GS101_GRP1_INTR_BID_CLEAR, BIT(0));
+	exynos990_clear_pending(igen, GS101_GRP2_INTR_BID_UPEND,
+				GS101_GRP2_INTR_BID_CLEAR, BIT(0));
+	if (pmu_context->pmuintrgen_size >= 0x2000)
+		exynos990_clear_pending(igen, EXYNOS990_GRP4_INTR_BID_UPEND,
+					EXYNOS990_GRP4_INTR_BID_CLEAR, BIT(0));
+
+	val = readl(pmu_base_addr + exynos990_cpu_int_en[0]);
+	writel(val & ~EXYNOS990_CPU_INT_EN_WFE_WFI,
+	       pmu_base_addr + exynos990_cpu_int_en[0]);
+
+	if (sys_ctrl & EXYNOS990_SYSTEM_CTRL_SLEEP_MASK)
+		writel(sys_ctrl & ~EXYNOS990_SYSTEM_CTRL_SLEEP_MASK,
+		       pmu_base_addr + EXYNOS990_SYSTEM_CTRL);
+
+	for (bit = 10; bit <= 19; bit++)
+		writel(bit, pmu_base_addr +
+		       (EXYNOS990_TOP_OUT | EXYNOS990_PMU_SET_BIT_ATOMIC));
+	writel(11, pmu_base_addr +
+	       (EXYNOS990_AUD_OUT | EXYNOS990_PMU_SET_BIT_ATOMIC));
+
+	writel(EXYNOS990_CPU_INFORM_CLEAR,
+	       pmu_base_addr + EXYNOS990_CPU_INFORM(0));
+
+	raw_spin_unlock(&pmu_context->cpupm_lock);
+
+	pr_info("exynos990-pmu: sys_sleep exit (wstat=0x%x/0x%x sys_ctrl=0x%x inform0=%u top_out=0x%x->0x%x)\n",
+		wstat1, wstat2, sys_ctrl, inform0, top_out,
+		readl(pmu_base_addr + EXYNOS990_TOP_OUT));
+}
+
+static const struct syscore_ops exynos990_syscore_ops = {
+	.suspend = exynos990_syscore_suspend,
+	.resume = exynos990_syscore_resume,
+};
+
+static struct syscore exynos990_syscore = {
+	.ops = &exynos990_syscore_ops,
+};
+
 static void exynos990_destroy_cpuhp(void)
 {
+	if (pmu_context->syscore_registered) {
+		unregister_syscore(&exynos990_syscore);
+		pmu_context->syscore_registered = false;
+	}
 	if (pmu_context->cpuhp_online_state != CPUHP_INVALID) {
 		cpuhp_remove_state_nocalls(pmu_context->cpuhp_online_state);
 		pmu_context->cpuhp_online_state = CPUHP_INVALID;
@@ -287,8 +407,9 @@ static int exynos990_setup_cpuhp(struct device *dev)
 	if (ret)
 		return ret;
 
+	pmu_context->pmuintrgen_size = resource_size(&res);
 	pmu_context->pmuintrgen_base = devm_ioremap(dev, res.start,
-						    resource_size(&res));
+						    pmu_context->pmuintrgen_size);
 	if (!pmu_context->pmuintrgen_base)
 		return -ENOMEM;
 
@@ -327,7 +448,18 @@ static int exynos990_setup_cpuhp(struct device *dev)
 		goto err_cleanup;
 	pmu_context->cpuhp_online_state = ret;
 
-	dev_info(dev, "Exynos 990 CPU hotplug PMU coordination ready\n");
+	register_syscore(&exynos990_syscore);
+	pmu_context->syscore_registered = true;
+
+	dev_info(dev,
+		 "Exynos 990 PMU hotplug + SYS_SLEEP ready (ps_hold=0x%x top_out=0x%x aud_out=0x%x sys_ctrl=0x%x int_en=0x%x wstat=0x%x/0x%x)\n",
+		 readl(pmu_base_addr + EXYNOS990_PS_HOLD_CONTROL),
+		 readl(pmu_base_addr + EXYNOS990_TOP_OUT),
+		 readl(pmu_base_addr + EXYNOS990_AUD_OUT),
+		 readl(pmu_base_addr + EXYNOS990_SYSTEM_CTRL),
+		 readl(pmu_base_addr + EXYNOS990_WAKEUP_INT_EN),
+		 readl(pmu_base_addr + EXYNOS990_WAKEUP_STAT),
+		 readl(pmu_base_addr + EXYNOS990_WAKEUP2_STAT));
 	return 0;
 
 err_cleanup:
